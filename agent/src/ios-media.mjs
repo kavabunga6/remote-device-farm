@@ -13,7 +13,7 @@ export function startIosMedia(slot, options, signal, launch = spawn) {
   const spawnOptions = { shell: false, env: { ...env, PATH: [dirname(idbPath), dirname(ffmpegPath), env.PATH].join(delimiter) } };
   const capture = launch(idbPath, ['video-stream', '--udid', slot.udid, '--format', 'mjpeg', '--fps', VIDEO_FPS, '--compression-quality', '0.9'],
     { ...spawnOptions, stdio: ['ignore', 'pipe', 'ignore'] });
-  const audio = audioLoopback ? ['-thread_queue_size','64','-f','avfoundation','-i',':BlackHole 2ch',
+  const audio = audioLoopback ? ['-f','avfoundation','-i',':BlackHole 2ch',
     '-map','0:v:0','-map','1:a:0','-c:a','aac','-b:a','128k'] : ['-map','0:v:0','-an'];
   const mux = launch(ffmpegPath, ['-nostdin','-hide_banner','-loglevel','error','-fflags','+genpts',
     '-probesize','64k','-analyzeduration','100000','-use_wallclock_as_timestamps','1','-framerate',VIDEO_FPS,'-f','mjpeg','-i','pipe:0', ...audio,
