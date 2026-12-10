@@ -204,16 +204,28 @@ test('WSS input has a new epoch, monotonic sequence and a peer-clock deadline; d
 });
 
 test('missing pongs closes a still-open stream and resets a gesture instead of replaying it after reconnect', async ({ page }) => {
-  await transportFixture(page);
   await page.clock.install();
+  await transportFixture(page);
   const box = await page.locator('.touch-layer').boundingBox();
   await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2); await page.mouse.down();
-  await page.evaluate(() => { (window as any).__transport.autoPong = false; });
-  await page.clock.runFor(8500);
+  await page.evaluate(() => {
+    const state = (window as any).__transport;
+    state.autoPong = false;
+    // Keep retries offline until the assertion. No offline event is dispatched:
+    // only the missing heartbeat can close the established socket.
+    state.online = false;
+  });
+  await page.clock.runFor(10_500);
+  await expect.poll(() => page.evaluate(() => (window as any).__transport.sockets[0].readyState)).toBe(3);
   await expect(page.getByRole('button', { name: 'Домой', exact: true })).toBeDisabled();
   await page.mouse.up();
   const before = await page.evaluate(() => (window as any).__transport.inputs.length);
-  await page.evaluate(() => { (window as any).__transport.autoPong = true; });
+  await page.evaluate(() => {
+    const state = (window as any).__transport;
+    state.autoPong = true;
+    state.online = true;
+    window.dispatchEvent(new Event('online'));
+  });
   await page.clock.runFor(1500);
   await expect(page.getByRole('button', { name: 'Домой', exact: true })).toBeEnabled();
   await page.mouse.up();
