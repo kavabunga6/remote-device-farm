@@ -22,7 +22,20 @@ export function startIosMedia(slot, options, signal, launch = spawn) {
     '-flush_packets','1','-f','mp4','pipe:1'], { ...spawnOptions, stdio: ['pipe','pipe','ignore'] });
   const children = [capture, mux];
   const closed = Promise.all(children.map(child => new Promise(resolve => child.once('close', resolve))));
-  const stop = () => { for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); };
+  let stopping = false;
+  const stop = () => {
+    if (stopping) return;
+    stopping = true;
+    // A companion spawned by idb can inherit a pipe. Close our ends before
+    // awaiting child 'close', even when a viewer leaves before the first frame.
+    capture.stdout.unpipe(mux.stdin);
+    capture.stdout.destroy();
+    mux.stdin.destroy();
+    mux.stdout.destroy();
+    for (const child of children) {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    }
+  };
   for (const child of children) { child.once('error', stop); child.once('exit', stop); }
   mux.stdin.on('error', stop);
   capture.stdout.on('error', stop);
@@ -88,12 +101,16 @@ export async function iosMediaCommand(entry, action, params, runtime) {
     const id = randomUUID();
     const output = new PassThrough({ highWaterMark: 256 * 1024 });
     const close = () => {
-      clearTimeout(reader.timer); readers.delete(id); output.destroy();
+      if (!readers.delete(id)) return;
+      clearTimeout(reader.timer);
+      entry.controller.signal.removeEventListener('abort', close);
+      output.destroy();
       if (!readers.size && entry.media) { entry.media.stopping = true; entry.media.stop(); }
     };
     const reader = { output, close, started: false, pending: false, rest: null,
       iterator: output[Symbol.asyncIterator](), timer: setTimeout(close, 20000) };
     readers.set(id, reader);
+    entry.controller.signal.addEventListener('abort', close, { once: true });
     return { reader: id };
   }
   const reader = readers.get(params.reader);

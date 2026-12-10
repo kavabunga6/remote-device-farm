@@ -1,6 +1,8 @@
-.ios-simulator-screen { position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; }
+.ios-device-view.viewer-panel { position: absolute; inset: 0; display: grid; --viewer-stage-track: minmax(0, 1fr); border: 0; border-radius: 0; box-shadow: none; background: var(--ui-inset); }
+.ios-simulator-screen { position: relative; grid-area: stage; min-width: 0; min-height: 0; display: grid; place-items: center; overflow: hidden; }
 .ios-simulator-screen :is(img, video) { position: absolute; inset: 0; margin: auto; width: auto; height: auto; max-width: 100%; max-height: 100%; user-select: none; }
 .ios-simulator-screen [data-interactive] { touch-action: none; cursor: pointer; }
+.ios-video-status { position: absolute; inset-block-end: 1rem; inset-inline: 0; text-align: center; color: var(--ui-subtle); pointer-events: none; }
 .ios-device-log { white-space: pre-wrap; overflow-wrap: anywhere; text-align: start; }
 .ios-log-panel > button { justify-self: start; }
 .ios-session-info { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: start; align-items: baseline; gap: .75rem 1rem; }

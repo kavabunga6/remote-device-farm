@@ -5,7 +5,7 @@ import './DeviceTextInput.css';
 
 const TEXT_LIMIT = 1000;
 
-export function DeviceTextInput({ active, canSend, onSend }: { active: boolean; canSend: boolean; onSend: (text: string) => boolean }) {
+export function DeviceTextInput({ active, canSend, onSend }: { active: boolean; canSend: boolean; onSend: (text: string) => boolean | Promise<boolean> }) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const popover = useRef<HTMLDivElement>(null);
@@ -79,11 +79,11 @@ export function DeviceTextInput({ active, canSend, onSend }: { active: boolean; 
         <h2 id={id + '-title'}>{label}</h2>
         <button type="button" className="icon-button" aria-label={t('ui.a7a4033657e8')} onClick={close}><Icon name="close" size={18} /></button>
       </header>
-      <form onSubmit={event => {
+      <form onSubmit={async event => {
         event.preventDefault();
-        if (!ready || !onSend(text)) return;
-        setText('');
-        close();
+        if (!ready || !await onSend(text) || !field.current) return;
+        setText(current => current === text ? '' : current);
+        if (popover.current?.matches(':popover-open')) close();
       }}>
         <input ref={field} type="text" dir="auto" value={text} maxLength={TEXT_LIMIT} autoComplete="off" spellCheck={false}
           aria-label={t('ui.dd844df0eed4')} placeholder={t('ui.4215fafd1015')} onChange={event => setText(event.target.value)} />

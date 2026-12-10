@@ -4,11 +4,12 @@ export type IconName =
   | 'globe' | 'pencil' | 'eye' | 'eyeOff' | 'grid' | 'phone' | 'server' | 'shield' | 'plus' | 'minus' | 'arrowRight' | 'chevronLeft'
   | 'chevronDown' | 'power' | 'rotate' | 'volume' | 'volumeOff' | 'headphones' | 'headphonesOff' | 'upload' | 'terminal' | 'more'
   | 'sidebarCollapse' | 'sidebarExpand' | 'grip'
-  | 'sliders' | 'expand' | 'collapse' | 'back' | 'home' | 'recent' | 'play' | 'refresh' | 'close' | 'check' | 'alert' | 'link' | 'monitor' | 'mapPin'
+  | 'gear' | 'sliders' | 'expand' | 'collapse' | 'back' | 'home' | 'recent' | 'play' | 'refresh' | 'close' | 'check' | 'alert' | 'link' | 'monitor' | 'mapPin'
   | 'user' | 'logout' | 'keyboard' | 'copy' | 'save' | 'download' | 'chart' | 'search' | 'menu' | 'info' | 'wifi' | 'wifiOff' | 'key' | 'camera' | 'record' | 'recordScreen' | 'stop' | 'trash' | 'arrowDown' | 'arrowUp' | 'pause' | 'wrap' | 'list' | 'star' | 'slots' | 'layers';
 
 const paths: Record<IconName, React.ReactNode> = {
   globe: <><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a17 17 0 0 1 0 18 17 17 0 0 1 0-18Z"/></>,
+  gear: <><polygon points="9.2,5.6 10.0,5.3 10.2,2.7 13.8,2.7 14.0,5.3 16.1,6.3 16.8,6.9 19.2,5.8 21.0,8.9 18.8,10.4 19.0,12.7 18.8,13.6 21.0,15.1 19.2,18.2 16.8,17.1 14.8,18.4 14.0,18.7 13.8,21.3 10.2,21.3 10.0,18.7 7.9,17.7 7.2,17.1 4.8,18.2 3.0,15.1 5.2,13.6 5.0,11.3 5.2,10.4 3.0,8.9 4.8,5.8 7.2,6.9"/><circle cx="12" cy="12" r="3"/></>,
   sliders: <><path d="M3 6h6m4 0h8M3 12h11m4 0h3M3 18h3m4 0h11"/><circle cx="11" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></>,
   expand: <path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/>,
   collapse: <path d="M3 8h5V3m13 5h-5V3M3 16h5v5m13-5h-5v5"/>,

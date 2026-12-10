@@ -67,7 +67,7 @@
   .session-layout .console-width-handle{display:none}
 }
 /* Keep the toolbar and the Android frame in separate tracks on every edge. */
-.session-layout .viewer-panel {
+.session-layout .viewer-panel, .ios-device-view.viewer-panel {
   --device-controls-width: 70px;
   --device-controls-height: 66px;
   --viewer-stage-padding: 12px;
@@ -157,8 +157,8 @@
 }
 .device-controls .device-control > svg { display: block; flex: none; }
 .device-controls .device-control > :is(svg, .activity-indicator) { width: 23px; height: 23px; }
-.device-controls button.device-control:hover:not(:disabled) { background: color-mix(in srgb, var(--control-fill), var(--ui-text) 9%); }
-.device-controls button.device-control:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.device-controls .device-control:hover:not(:disabled) { background: color-mix(in srgb, var(--control-fill), var(--ui-text) 9%); }
+.device-controls .device-control:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .device-controls button.device-control:disabled { opacity: .42; }
 .device-controls .device-control:is([data-state=receiving], [data-state=enabled], :has(+ .device-controls-position:popover-open)) { --control-ink: var(--accent-strong); --control-fill: var(--accent-soft); }
 .device-controls .device-control:is([data-state=waiting], [data-state=connecting], [data-state=unlock]) { --control-ink: #854d0e; --control-fill: #fef3c7; }

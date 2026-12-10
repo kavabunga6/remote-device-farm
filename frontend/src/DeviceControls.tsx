@@ -44,7 +44,7 @@ function ControlsPositionMenu({ position, select }: Pick<ReturnType<typeof useDe
   const panel = useRef<HTMLDivElement>(null);
   const label = t('device.controls.position');
   return <>
-    <Control icon="sliders" label={label} aria-haspopup="dialog" popoverTarget={id} />
+    <DeviceControl icon="sliders" label={label} aria-haspopup="dialog" popoverTarget={id} />
     <div ref={panel} id={id} className="device-controls-position" popover="auto" role="dialog" dir={getDirection()}
       aria-labelledby={id + '-title'} onToggle={event => {
         if (event.newState === 'open') event.currentTarget.querySelector<HTMLElement>('[aria-pressed=true]')?.focus({ preventScroll: true });
@@ -61,10 +61,24 @@ function ControlsPositionMenu({ position, select }: Pick<ReturnType<typeof useDe
   </>;
 }
 
-function Control({ icon, label, pending, children, title = label, ...props }: ControlProps) {
+export function DeviceControl({ icon, label, pending, children, title = label, ...props }: ControlProps) {
   return <button type="button" className="device-control" aria-label={label} title={title} {...props}>
     {pending ? <ActivityIndicator /> : <Icon name={icon} />}{children}
   </button>;
+}
+
+export function DeviceControlRail({ placement, workspaceMove, children }: {
+  placement: ReturnType<typeof useDeviceControlsPosition>; workspaceMove?: ReactNode; children: ReactNode;
+}) {
+  const horizontal = placement.edge === 'top' || placement.edge === 'bottom';
+  return <div className="device-controls" dir={getDirection()} role="group" aria-label={t('device.controls')}
+    ref={horizontal ? bindHorizontalWheel : undefined}>
+    <div className="control-group control-group-layout">
+      {workspaceMove}
+      <ControlsPositionMenu {...placement} />
+    </div>
+    {children}
+  </div>;
 }
 
 const androidNavigation = [
@@ -98,40 +112,34 @@ export function DeviceControls({ onKey, canControl, textInput, audio, placement,
   const seconds = capture.elapsedSeconds;
   const recordingTime = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
   const androidButton = ([icon, message, code]: (typeof androidNavigation | typeof androidHardware)[number]) =>
-    <Control key={code} icon={icon} label={t(message)} onClick={() => onKey(code)} disabled={!canControl} />;
+    <DeviceControl key={code} icon={icon} label={t(message)} onClick={() => onKey(code)} disabled={!canControl} />;
 
-  const horizontal = placement.edge === 'top' || placement.edge === 'bottom';
-  return <div className="device-controls" dir={getDirection()} role="group" aria-label={t('device.controls')}
-    ref={horizontal ? bindHorizontalWheel : undefined}>
-    <div className="control-group control-group-layout">
-      {workspaceMove}
-      <ControlsPositionMenu {...placement} />
-    </div>
+  return <DeviceControlRail placement={placement} workspaceMove={workspaceMove}>
     <div className="control-group">
       {androidNavigation.map(androidButton)}
-      {rotate && <Control icon="rotate" label={t('ui.4bfe24c8f020')} aria-pressed={rotate.landscape} data-state={rotate.landscape ? 'enabled' : undefined}
+      {rotate && <DeviceControl icon="rotate" label={t('ui.4bfe24c8f020')} aria-pressed={rotate.landscape} data-state={rotate.landscape ? 'enabled' : undefined}
         disabled={rotate.busy} onClick={rotate.onClick} />}
       {textInput}
     </div>
     <div className="control-group">
       {audio}
-      <Control icon={capture.recording ? 'stop' : 'recordScreen'} pending={capture.saving}
+      <DeviceControl icon={capture.recording ? 'stop' : 'recordScreen'} pending={capture.saving}
         title={t(capture.saving ? 'ui.8d839c3234cd' : capture.recording ? 'ui.ea0f675f3aab' : 'ui.c085454ef117')}
         label={t(capture.saving ? 'ui.8d839c3234cd' : capture.recording ? 'ui.29efbde7481a' : 'ui.4e087745e0a4')}
         aria-pressed={capture.recording} data-state={capture.recording ? 'recording' : undefined}
         onClick={capture.recording ? capture.stopRecording : capture.startRecording}
         disabled={capture.saving || (!capture.recording && (!captureReady || !capture.recordingSupported))}>
         {capture.recording && <span className="device-recording-time" dir="ltr" aria-hidden="true">{recordingTime}</span>}
-      </Control>
-      <Control icon="camera" label={t('ui.02ea85d55701')} onClick={() => void capture.takeScreenshot()}
+      </DeviceControl>
+      <DeviceControl icon="camera" label={t('ui.02ea85d55701')} onClick={() => void capture.takeScreenshot()}
         disabled={!captureReady || !capture.screenshotSupported} />
-      {upload && <Control icon="upload" pending={upload.pending} label={t('ui.f48012de6546')}
+      {upload && <DeviceControl icon="upload" pending={upload.pending} label={t('ui.f48012de6546')}
         title={t('ui.b59947f1458d')} onClick={upload.onClick} disabled={upload.disabled} />}
     </div>
     <div className="control-group">
-      {network && <Control icon={network.enabled ? 'wifi' : 'wifiOff'} aria-pressed={network.enabled} data-state={network.enabled ? 'enabled' : undefined}
+      {network && <DeviceControl icon={network.enabled ? 'wifi' : 'wifiOff'} aria-pressed={network.enabled} data-state={network.enabled ? 'enabled' : undefined}
         label={t(network.enabled ? 'ui.1866e096f838' : 'ui.fcfc99f6b5e8')} onClick={network.onClick} disabled={network.busy} />}
       {androidHardware.map(androidButton)}
     </div>
-  </div>;
+  </DeviceControlRail>;
 }

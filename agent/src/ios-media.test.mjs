@@ -3,6 +3,47 @@ import { spawn, spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { startIosMedia, iosMediaCommand } from './ios-media.mjs';
 
+import { PassThrough } from 'node:stream';
+import { EventEmitter } from 'node:events';
+
+test('abandoning a viewer before the first frame releases pipes and admits a new viewer', async () => {
+  const processes = [];
+  function launch(_file, _args, options) {
+    const child = new EventEmitter();
+    child.stdin = options.stdio[0] === 'pipe' ? new PassThrough() : null;
+    child.stdout = new PassThrough();
+    child.exitCode = null;
+    child.signalCode = null;
+    child.kill = signal => {
+      child.signalCode = signal;
+      child.emit('exit', null, signal);
+      // A pipe inherited by a descendant does not produce EOF when its parent exits.
+      if (child.stdout.destroyed && (!child.stdin || child.stdin.destroyed)) child.emit('close');
+    };
+    processes.push(child);
+    return child;
+  }
+  const entry = { slot: { udid: 'lease' }, controller: new AbortController(), operations: new Set() };
+  const runtime = { startMedia: (slot, signal) => startIosMedia(slot, {
+    idbPath: '/tools/idb', ffmpegPath: '/tools/ffmpeg', env: { PATH: '/bin' }
+  }, signal, launch) };
+  const open = () => iosMediaCommand(entry, 'ios-media-open', {}, runtime);
+  const first = await open();
+  const read = iosMediaCommand(entry, 'ios-media-read', first, runtime);
+  const rejected = assert.rejects(read);
+  await iosMediaCommand(entry, 'ios-media-close', first, runtime);
+  const second = await open();
+  assert.notEqual(first.reader, second.reader);
+  const pending = iosMediaCommand(entry, 'ios-media-read', second, runtime);
+  const cancelled = assert.rejects(pending);
+  entry.controller.abort();
+  await Promise.all([cancelled, rejected, ...entry.operations]);
+  assert.equal(entry.mediaReaders.size, 0);
+  assert.equal(entry.operations.size, 0);
+  assert.equal(processes.length, 4);
+  assert.ok(processes.every(child => child.stdout.destroyed && child.signalCode === 'SIGKILL'));
+});
+
 const hasCodecs = spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status === 0 &&
   spawnSync('ffprobe', ['-version'], { stdio: 'ignore' }).status === 0;
 

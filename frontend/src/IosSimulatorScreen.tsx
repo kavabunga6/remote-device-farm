@@ -47,6 +47,11 @@ function Screen({ sessionId, live, muted, showFps, connected, onGesture }: Props
     return () => { player.pause(); player.removeAttribute('src'); player.load(); };
   }, [base, live, failed, generation]);
   useEffect(() => {
+    if (!live || ready || failed) return;
+    const timeout = window.setTimeout(() => setFailed(true), 30_000);
+    return () => window.clearTimeout(timeout);
+  }, [live, ready, failed, generation]);
+  useEffect(() => {
     const el = box.current;
     if (!enabled || !el) return;
     let next = 0;
@@ -83,6 +88,7 @@ function Screen({ sessionId, live, muted, showFps, connected, onGesture }: Props
         onWaiting={() => setReady(false)} onError={() => setFailed(true)} onEnded={() => setFailed(true)}/>
       : <img src={base + '/screenshot'} alt={t('devices.kind.iosSimulator')} draggable={false}
         data-interactive={enabled || undefined} onLoad={() => setReady(true)} onError={() => setFailed(true)}/>}
+    {live && !ready && !failed && <span className="ios-video-status" role="status">{t('browser.stream.connecting')}</span>}
     {showFps && live && !failed && <VideoFrameRate key={generation} movie={movie}/>}
   </div>;
 }

@@ -63,11 +63,17 @@ for (const variant of [
     }).toBeLessThanOrEqual(4);
     await screen.hover(); await page.mouse.wheel(0, 180);
     await expect.poll(() => calls.some(c => c.action === 'swipe' && c.direction === 'up')).toBe(true);
-    await page.locator('#tool-tab-ios-controls').click();
-    const form = page.locator('#tool-panel-ios-controls .browser-text').first();
-    await form.locator('input').fill('Example');
-    await form.locator('input').press('Enter');
-    await expect.poll(() => calls.some(c => c.action === 'text' && c.text === 'Example')).toBe(true);
+    await expect(page.locator('#tool-tab-ios-controls')).toHaveCount(0);
+    await page.locator('#tool-tab-ios-information').click();
+    const rail = page.locator('.ios-device-view .device-controls');
+    const position = rail.locator('.control-group-layout button[popoverTarget], .control-group-layout button[popovertarget]').first();
+    await position.click();
+    await rail.locator('.device-controls-position button').nth(1).click();
+    await expect(page.locator('.ios-device-view')).toHaveAttribute('data-controls-edge', 'top');
+    const railBox = await rail.boundingBox(), screenBox = await screen.boundingBox();
+    expect(railBox && screenBox && railBox.y + railBox.height <= screenBox.y + 1).toBeTruthy();
+    await rail.locator('button[aria-expanded]').click();
+    const form = page.locator('.device-text-popover:popover-open form');
     const dimensions = await form.evaluate(el => {
       const a = el.querySelector('input')!.getBoundingClientRect(), b = el.querySelector('button')!.getBoundingClientRect();
       return { stagger: Math.abs(a.bottom - b.bottom), adjacent: Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top),
@@ -75,6 +81,9 @@ for (const variant of [
     });
     expect(dimensions.overflow).toBeLessThanOrEqual(1);
     if (dimensions.adjacent) expect(dimensions.stagger).toBeLessThanOrEqual(1);
+    await form.locator('input').fill('Example');
+    await form.locator('input').press('Enter');
+    await expect.poll(() => calls.some(c => c.action === 'text' && c.text === 'Example')).toBe(true);
     if (variant.language === 'en') {
       for (const [label, action] of [['Home','home'], ['Settings','settings']]) {
         await page.getByRole('button', { name: label, exact: true }).click();
@@ -101,9 +110,11 @@ for (const variant of [
     await page.locator('[data-workspace-choice=desk]').click();
     await expect(page.locator('[data-window=tools]')).toBeVisible();
     await expect(screen).toBeVisible();
+    await expect(page.locator('[data-window=device] .device-controls')).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath('simulator-desk.png'), animations: 'disabled' });
     await page.reload();
     await expect(page.locator('[data-window=device] .ios-simulator-screen img')).toBeVisible();
+    await expect(page.locator('[data-window=device] .ios-device-view')).toHaveAttribute('data-controls-edge', 'top');
     expect(h.android).toEqual([]); expect(h.commands).toEqual([]);
     await expect(page.locator('#tool-tab-browser-devtools')).toHaveCount(0);
   });
