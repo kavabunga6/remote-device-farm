@@ -1,4 +1,4 @@
-import { lazy, useMemo, useState } from 'react';
+import { lazy, useEffect, useMemo, useState } from 'react';
 import type { DeviceSession, Host, Profile, User } from './api';
 import { getLanguage, getLocale, localizeText, t } from './i18n';
 import { can, useAccess } from './permissions';
@@ -52,11 +52,14 @@ function SessionCard({ session, host, profile, onRelease, onRepeat, busy, canMan
   </article>;
 }
 
-export function Dashboard({ user, sessionLimitValue, hosts, profiles, adminProfiles, sessions, page, adminSection = 'sessions', loading, error, allowLocalUsers, browserLaunching = false, onRefresh, onCreate, onRequest, onOpen, onRelease, onKill, onReleaseAll }: {
+export function Dashboard({ onOverviewReady, user, sessionLimitValue, hosts, profiles, adminProfiles, sessions, page, adminSection = 'sessions', loading, error, allowLocalUsers, browserLaunching = false, onRefresh, onCreate, onRequest, onOpen, onRelease, onKill, onReleaseAll }: {
   user: User; sessionLimitValue: number; hosts: Host[]; profiles: Profile[]; adminProfiles: Profile[]; sessions: DeviceSession[]; page: Page; adminSection?: AdminSection; loading: boolean; error: string; allowLocalUsers: boolean;
   onRefresh: () => void; onCreate: () => void; onRequest: (kind?: 'browser' | 'ios') => void; onOpen: (id: string) => void; onRelease: (id: string) => void; onKill: (id: string) => void;
-  onReleaseAll: (sessions: DeviceSession[]) => Promise<boolean>; browserLaunching?: boolean;
+  onReleaseAll: (sessions: DeviceSession[]) => Promise<boolean>; browserLaunching?: boolean; onOverviewReady?: () => void | (() => void);
 }) {
+  useEffect(() => {
+    if (page === 'overview') return onOverviewReady?.();
+  }, [page, onOverviewReady]);
   const canViewDiagnostics = can(user, 'logs.view');
   const shownHosts = can(user, 'nodes.view') ? hosts : hosts.filter(host => host.status === 'online' && !host.disabled);
   const [bulkConfirm, setBulkConfirm] = useState(false);

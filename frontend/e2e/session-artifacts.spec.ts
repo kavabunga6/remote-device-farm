@@ -33,7 +33,7 @@ async function artifacts(page: Page, options: Parameters<typeof fixture>[1] = {}
 
 async function openArtifacts(page: Page) {
   await page.goto(`/#/session/${id}`);
-  await page.locator('.session-artifacts-disclosure > summary').click();
+  await page.getByRole('tab', { name: 'Session artifacts', exact: true }).click();
   return page.getByRole('region', { name: 'Session artifacts', exact: true });
 }
 
@@ -86,7 +86,7 @@ test('pending recorder is recoverable on reopening the panel and can be explicit
   const h = await artifacts(page), panel = await openArtifacts(page);
   await panel.getByRole('button', { name: 'Start server recording', exact: true }).click();
   await expect(panel.getByRole('button', { name: 'Stop server recording', exact: true })).toBeVisible();
-  await page.reload(); await page.locator('.session-artifacts-disclosure > summary').click();
+  await page.reload(); await page.getByRole('tab', { name: 'Session artifacts', exact: true }).click();
   await page.getByRole('button', { name: 'Stop server recording', exact: true }).click();
   await expect.poll(() => h.artifacts.actions).toEqual(['start', 'stop']);
 });
@@ -133,7 +133,7 @@ test('malformed diagnostic failure text is rejected rather than displayed', asyn
 for (const options of [{ owner: 'someone-else' }, { access: 'view' }, { access: 'control' }]) test(`artifact isolation ${JSON.stringify(options)}`, async ({ page }) => {
   const h = await artifacts(page, options); await page.goto(`/#/session/${id}`);
   await expect(page.locator('.browser-session [role=alert]')).toBeVisible();
-  await expect(page.locator('.session-artifacts-disclosure')).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: 'Session artifacts', exact: true })).toHaveCount(0);
   expect(h.artifacts.reads).toBe(0);
 });
 
@@ -170,7 +170,9 @@ test('retained artifacts remain reachable from ended rental history', async ({ p
 test('Android session uses the same lazy artifact panel without browser recording controls', async ({ page }) => {
   const h = await artifacts(page, { kind: 'usb-android', permissions: ['sessions.view', 'sessions.files'] });
   h.session.platform = 'android';
-  const panel = await openArtifacts(page);
+  await page.goto(`/#/session/${id}`);
+  await page.locator('.session-artifacts-disclosure > summary').click();
+  const panel = page.getByRole('region', { name: 'Session artifacts', exact: true });
   await expect(panel).toContainText('device.log');
   await expect(panel.getByRole('button', { name: /recording/ })).toHaveCount(0);
   expect(h.artifacts.reads).toBeGreaterThan(0);
@@ -179,7 +181,7 @@ test('Android session uses the same lazy artifact panel without browser recordin
 for (const [width, theme, scale, language] of [[1440, 'light', 1, 'en'], [1440, 'dark', 1, 'en'], [390, 'light', 1.5, 'ar'], [390, 'dark', 1.5, 'ar'], [1280, 'dark', 1.5, 'de']] as const) test(`artifact layout ${width} ${theme} ${language}`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
   await artifacts(page, { theme, scale, language });
-  await page.goto(`/#/session/${id}`); await page.locator('.session-artifacts-disclosure > summary').click();
+  await page.goto(`/#/session/${id}`); await page.locator('#tool-tab-browser-artifacts').click();
   await expect(page.locator('.session-artifacts-list li')).toHaveCount(2);
   const date = page.locator('.session-artifacts time').first();
   const expected = await page.evaluate(locale => new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date('2026-12-01T12:00:00Z')), language === 'en' ? 'en-US' : language === 'de' ? 'de-DE' : 'ar');

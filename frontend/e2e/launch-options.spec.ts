@@ -20,11 +20,12 @@ async function fixture(page: Page, occupied = false) {
   });
   for (const path of ['sessions', 'queue']) await page.route('**/api/' + path, route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: path === 'sessions' ? { sessions: [] } : { entries: [], maxEntries: 3 } });
+    expect(path).toBe(occupied ? 'queue' : 'sessions');
     state.requests.push(route.request().postDataJSON());
     return route.fulfill({ status: 400, json: { error: { code: 'invalid_launch_options', message: 'Invalid launch options in test' } } });
   });
   await page.goto('/');
-  await page.getByRole('button', { name: occupied ? 'Встать в очередь' : 'Android', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Android', exact: true }).click();
   const modal = page.getByRole('dialog');
   await modal.locator('#create-tab-settings').click();
   await openLaunchSection(modal, 'connection');

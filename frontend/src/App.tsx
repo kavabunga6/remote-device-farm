@@ -239,9 +239,8 @@ export default function App() {
     setMissingSession({ id, reason });
     void loadInventory();
   }, [loadInventory]);
-  useEffect(() => {
-    if (route.page !== 'overview' || !missingSession) return;
-    // Effects run after the Home page has committed; the toast survives SessionView unmounting.
+  const reportMissingSession = useCallback(() => {
+    if (!missingSession) return;
     const { id, reason } = missingSession;
     const finish = (outcome?: SessionOutcome) => {
       if (outcome) notifySessionOutcome(id, outcome);
@@ -262,7 +261,7 @@ export default function App() {
       if (!controller.signal.aborted) finish(sessionOutcomes.current.get(id));
     });
     return () => controller.abort();
-  }, [route.page, missingSession, notify, notifySessionOutcome]);
+  }, [missingSession, notify, notifySessionOutcome]);
 
   // Every click on a sidebar entry reloads the data and remounts the page, even when it is already open.
   const [refreshKey, setRefreshKey] = useState(0);
@@ -441,7 +440,7 @@ export default function App() {
             : allowedRoute.page === 'session' ? <SessionPage key={user.id + ':' + allowedRoute.id} sessionId={allowedRoute.id} freshLaunch={freshLaunch?.id === allowedRoute.id && freshLaunch?.scope === requestScope} onFreshLaunch={() => setFreshLaunch(undefined)} user={user} profiles={profiles} onBack={() => navigate({ page: 'overview' })} onNotFound={sessionNotFound} onRelease={session => setConfirm({ id: session.id, kind: 'release', session })} onKill={can(user, 'sessions.manageAll') ? session => setConfirm({ id: session.id, kind: 'kill', session }) : undefined} onObserved={observeSession} onUpdated={() => void loadInventory()} />
             : allowedRoute.page === 'tokens' ? <TokenManager user={user} onChanged={() => void loadInventory()} />
             : allowedRoute.page === 'account' ? <UserSettingsPage user={user} />
-            : <Dashboard user={user} sessionLimitValue={myLimits?.maxSessions ?? config.limits?.maxSessionsPerUser ?? 0} hosts={hosts} profiles={profiles} adminProfiles={adminProfiles} sessions={sessions} page={allowedRoute.page} adminSection={allowedRoute.page === 'admin' ? allowedRoute.section : undefined} loading={inventoryLoading} error={localizeText(inventoryError)} allowLocalUsers={config.authMethods.includes('local')} onRefresh={() => void loadInventory()} onCreate={() => setModal('create')} browserLaunching={resourceLaunching} onRequest={kind => { if (kind) { launchTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; setLaunchScope(requestScope); } setModal(kind === 'ios' ? 'ios-request' : kind === 'browser' ? 'browser-request' : 'resource'); }} onOpen={id => navigate({ page: 'session', id })} onRelease={id => setConfirm({ id, kind: 'release' })} onKill={id => setConfirm({ id, kind: 'kill' })} onReleaseAll={releaseAllSessions} />}
+            : <Dashboard onOverviewReady={reportMissingSession} user={user} sessionLimitValue={myLimits?.maxSessions ?? config.limits?.maxSessionsPerUser ?? 0} hosts={hosts} profiles={profiles} adminProfiles={adminProfiles} sessions={sessions} page={allowedRoute.page} adminSection={allowedRoute.page === 'admin' ? allowedRoute.section : undefined} loading={inventoryLoading} error={localizeText(inventoryError)} allowLocalUsers={config.authMethods.includes('local')} onRefresh={() => void loadInventory()} onCreate={() => setModal('create')} browserLaunching={resourceLaunching} onRequest={kind => { if (kind) { launchTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; setLaunchScope(requestScope); } setModal(kind === 'ios' ? 'ios-request' : kind === 'browser' ? 'browser-request' : 'resource'); }} onOpen={id => navigate({ page: 'session', id })} onRelease={id => setConfirm({ id, kind: 'release' })} onKill={id => setConfirm({ id, kind: 'kill' })} onReleaseAll={releaseAllSessions} />}
         </Suspense>
         </FeatureBoundary>
       </main>

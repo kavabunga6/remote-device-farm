@@ -69,7 +69,7 @@ async function expectReleasedSession(page: Page, reason: keyof typeof releaseRea
   expect(await page.evaluate(() => (window as TracedWindow).sessionTransitionTrace.missingToasts)).toEqual([]);
 }
 
-test('a delayed session response shows startup immediately without mounting an empty emulator', async ({ page }) => {
+test('a delayed session response shows loading until the device kind and startup stage are known', async ({ page }) => {
   await page.clock.install();
   const requested = deferred(), reply = deferred();
   await observeTransitions(page);
@@ -81,14 +81,15 @@ test('a delayed session response shows startup immediately without mounting an e
   try {
     await page.goto('/#/session/' + sessionId);
     await requested.promise;
-    const progress = page.locator('.session-startup-progress');
-    await expect(progress).toBeVisible();
+    const loading = page.locator('main .loading-box[role=status]');
+    await expect(loading).toBeVisible();
     // Several polling deadlines may pass while the first request is still unresolved.
     await page.clock.fastForward(15_000);
-    await expect(progress).toBeVisible();
+    await expect(loading).toBeVisible();
     await expect(page.locator('.workspace-grid, .workspace-mode-bar, .device-controls, .terminal-panel, .session-media')).toHaveCount(0);
     expect(await page.evaluate(() => (window as TracedWindow).sessionTransitionTrace.workspaceMounted)).toBe(false);
     reply.resolve();
+    const progress = page.locator('.session-startup-progress');
     await expect(progress).toHaveAttribute('data-stage', 'booting');
     await expect(progress).toContainText('Загружаем Android');
     await expect(progress.locator('.is-current .activity-indicator')).toHaveCount(1);
@@ -179,12 +180,12 @@ test('a delayed missing response cannot redirect or notify after leaving the ses
   try {
     await page.goto('/#/session/' + sessionId);
     await requested.promise;
+    const cancelled = page.waitForEvent('requestfailed', request => request.url().endsWith('/api/sessions/' + sessionId));
     await page.getByRole('link', { name: 'API-токены', exact: true }).click();
     await expect(page).toHaveURL(/#\/tokens$/);
     await expect(page.locator('.session-layout')).toHaveCount(0);
-    const responseReceived = page.waitForResponse(response => response.url().endsWith('/api/sessions/' + sessionId));
     reply.resolve();
-    await (await responseReceived).finished();
+    await cancelled;
     // Let the fetch continuation and its possible React updates finish before checking navigation.
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     await expect(page).toHaveURL(/#\/tokens$/);

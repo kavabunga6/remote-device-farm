@@ -42,11 +42,11 @@ async function fixture(page: Page, options: { role?: 'user'; busy?: boolean; the
     return route.fulfill({ status: 400, json: { error: { code: 'test_only', message: 'Тест: запрос перехвачен' } } });
   });
   await page.goto('/');
-  const modal = await open(page, options.busy);
+  const modal = await open(page);
   return { modal, state };
 }
-async function open(page: Page, busy = false) {
-  await page.getByRole('button', { name: busy ? 'Встать в очередь' : 'Android', exact: true }).first().click();
+async function open(page: Page) {
+  await page.getByRole('button', { name: 'Android', exact: true }).click();
   const modal = page.getByRole('dialog', { name: 'Новая сессия', exact: true });
   await openLaunchSection(modal, 'connection');
   await openLaunchSection(modal, 'storage');

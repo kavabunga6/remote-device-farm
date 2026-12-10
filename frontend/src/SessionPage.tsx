@@ -13,21 +13,23 @@ export function SessionPage(props: SessionPageProps & { freshLaunch?: boolean; o
   const { freshLaunch, onFreshLaunch, ...viewProps } = props;
   const { sessionId, user, onNotFound } = props;
   const [session, setSession] = useState<DeviceSession | null>(null);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    setSession(null); setError(false);
+    setSession(null); setError('');
     void api.session(sessionId, controller.signal).then(value => {
       if (!controller.signal.aborted) setSession(value);
     }).catch(cause => {
       if (controller.signal.aborted) return;
-      setSession(null); setError(true);
       if (cause instanceof ApiError && cause.status === 404) onNotFound(sessionId, cause.sessionEndReason);
+      else setError(cause instanceof ApiError ? cause.message : t('ui.b9f61453dd3f'));
     });
     return () => controller.abort();
-  }, [sessionId, user.id, onNotFound]);
+  }, [sessionId, user.id, onNotFound, attempt]);
   const loading = <div className="loading-box" role="status">{t('ui.f416ed081b69')}</div>;
-  if (error) return <div className="banner-error" role="alert">{t('browser.unavailable')}</div>;
+  if (error) return <div className="banner-error" role="alert"><span>{error}</span>
+    <button type="button" onClick={() => setAttempt(value => value + 1)}>{t('ui.5189135a6110')}</button></div>;
   if (!session || session.id !== sessionId) return loading;
   return <Suspense fallback={loading}>{session.deviceKind === 'browser'
     ? <BrowserSessionView {...viewProps} initialSession={session} freshBrowserLaunch={freshLaunch} onFreshBrowserLaunch={onFreshLaunch} />
