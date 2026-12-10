@@ -25,7 +25,7 @@ async function migrate(db: PGlite, file: string): Promise<void> {
   await db.exec(await readFile(new URL(`../migrations/${file}.sql`, import.meta.url), 'utf8'));
 }
 
-async function database(migrations = [...MIGRATIONS, TIMEOUT_REASON_MIGRATION]): Promise<PGlite> {
+async function database(migrations = [...MIGRATIONS, '045_launch_permissions', TIMEOUT_REASON_MIGRATION, '062_enabled_platforms']): Promise<PGlite> {
   const db = new PGlite();
   for (const file of migrations) await migrate(db, file);
   return db;

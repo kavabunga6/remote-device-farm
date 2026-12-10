@@ -22,7 +22,7 @@ const MIGRATIONS = ['001_init', '002_gpu_mode', '003_default_profile_resources',
 async function database(): Promise<PGlite> {
   const db = new PGlite();
   for (const file of MIGRATIONS) await db.exec(await readFile(new URL(`../migrations/${file}.sql`, import.meta.url), 'utf8'));
-  for (const file of ['036_profile_removal', '052_session_device_metadata', '053_device_provider_status'])
+  for (const file of ['036_profile_removal', '052_session_device_metadata', '053_device_provider_status', '062_enabled_platforms'])
     await db.exec(await readFile(new URL(`../migrations/${file}.sql`, import.meta.url), 'utf8'));
   await db.query('UPDATE launch_settings SET allow_launch_overrides=true');
   return db;

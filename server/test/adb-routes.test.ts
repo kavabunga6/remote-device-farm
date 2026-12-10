@@ -33,7 +33,7 @@ test('ADB key API returns the secret once, revokes old port on rotation, and acc
     await database.exec(await readFile(new URL('../migrations/011_node_management.sql', import.meta.url), 'utf8'));
     await database.exec(await readFile(new URL('../migrations/012_session_lifecycle.sql', import.meta.url), 'utf8'));
     await database.exec(await readFile(new URL('../migrations/018_teams.sql', import.meta.url), 'utf8'));
-    for (const file of ['002_gpu_mode.sql', '004_guest_resources.sql', '013_queue_notifications.sql', '020_profile_metadata.sql', '021_profile_gpu_variants.sql', '022_profile_gpu_memory.sql', '026_session_startup_progress.sql', '029_storage_limits.sql', '038_profile_secrets_docker_options.sql', '025_physical_devices.sql', '023_user_profile_presets.sql', '030_preset_storage.sql', '033_launch_options.sql', '040_emulator_image_registry.sql', '046_session_diagnostics.sql', '048_user_removal.sql', '049_access_roles.sql']) {
+    for (const file of ['002_gpu_mode.sql', '004_guest_resources.sql', '013_queue_notifications.sql', '020_profile_metadata.sql', '021_profile_gpu_variants.sql', '022_profile_gpu_memory.sql', '026_session_startup_progress.sql', '029_storage_limits.sql', '038_profile_secrets_docker_options.sql', '025_physical_devices.sql', '023_user_profile_presets.sql', '030_preset_storage.sql', '033_launch_options.sql', '040_emulator_image_registry.sql', '045_launch_permissions.sql', '046_session_diagnostics.sql', '048_user_removal.sql', '049_access_roles.sql', '062_enabled_platforms.sql']) {
       await database.exec(await readFile(new URL('../migrations/' + file, import.meta.url), 'utf8'));
     }
     await database.query(
