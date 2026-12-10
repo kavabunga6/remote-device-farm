@@ -118,6 +118,16 @@ test('production chunks render and stay lazy in desktop/light and mobile/dark Ch
           loaded.add(path);
         }
       });
+      await page.route('**/api/hosts', async route => {
+        const { hosts, enabledPlatforms } = await (await route.fetch()).json();
+        const browserHost = {
+          id: 'h1', name: 'Browser worker', status: 'online', lastSeenAt: new Date().toISOString(),
+          slots: 0, usedSlots: 0, disabled: false,
+          providers: [{ kind: 'browser', platform: 'web', status: 'ready' }],
+          devices: [{ id: 'chromium-slot', kind: 'browser', platform: 'web', model: 'Chromium', state: 'busy' }],
+        };
+        await route.fulfill({ json: { hosts: [...hosts, browserHost], enabledPlatforms } });
+      });
       await page.goto(origin + '/#/overview');
       await expect(page.locator('.overview-sessions')).toBeVisible();
       await expect(page.locator('.session-card').first()).toBeVisible();
