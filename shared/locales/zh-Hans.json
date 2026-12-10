@@ -1,4 +1,7 @@
 {
+  "launch.deviceTypes": "设备类型",
+  "launch.platformDisabled": "服务器设置中已禁用此设备类型。",
+  "launch.noAgent": "当前没有已连接的代理支持此设备类型。",
   "ios.runtime.inventory": "已安装的 iOS 运行时",
   "ios.runtime.empty": "未安装任何 iOS 运行时。",
   "ios.runtime.unavailable": "不可用",

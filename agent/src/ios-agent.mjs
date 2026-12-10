@@ -69,8 +69,15 @@ export function createIosAgent(config, provider = new IosSimulatorProvider({ ...
   };
   const runtime = createResourceAgentRuntime({ provider, config, protocol });
   return createResourceAgentConnection({ config, runtime,
-    commandErrorCode: (action, error) => action === 'start' && ['ios_disk_space', 'ENOSPC'].includes(error?.code)
-      ? 'ios_disk_space' : undefined });
+    commandErrorCode: (action, error) => {
+      if (action === 'start') {
+        if (error?.code === 'ENOSPC') return 'ios_disk_space';
+        return ['ios_disk_space', 'ios_prepare_failed', 'ios_boot_failed', 'ios_appium_start_failed', 'ios_appium_timeout'].includes(error?.code)
+          ? error.code : 'ios_start_failed';
+      }
+      if (action === 'stop' || action === 'kill') return 'ios_cleanup_pending';
+      return 'ios_command_failed';
+    } });
 }
 
 async function main() {

@@ -14,6 +14,8 @@ import { profileField } from '../user-profile.js';
 import { transaction } from '../db.js';
 import { desiredNodePolicy, parseNodeSettings } from '../node-policy.js';
 import { iosDiskSpaceBlocked, isIosOnlyNode } from '../ios-node.js';
+import { DEVICE_PLATFORMS } from '../generated/device-contract.js';
+import { enabledPlatforms } from '../platform-settings.js';
 import { listAgentInventory } from '../agent-inventory.js';
 import type { ServerContext } from '../server-context.js';
 import type { ImageManagement } from '../image-management.js';
@@ -79,7 +81,7 @@ export function registerAdminRoutes(app: Express, context: ServerContext, images
     const liveRows = rows.map(row => ({ ...row, status: row.status === 'online' && hub.hasAgent(String(row.id)) &&
       row.last_seen_at && now - new Date(String(row.last_seen_at)).getTime() <= 45_000 ? 'online' : 'offline' }));
     const visible = isAdmin ? liveRows : liveRows.filter(row => row.status === 'online' && row.disabled !== true);
-    res.json({ hosts: visible.map(row => {
+    res.json({ enabledPlatforms: await enabledPlatforms(pool), hosts: visible.map(row => {
       const full = hostJson({ ...row, ios_active_sessions: iosActive.get(row.id) });
       // Users only need what decides whether a profile fits; addresses, hardware and telemetry are for administrators.
       const host = isAdmin ? full : { ...full, metrics: pickUserMetrics(full.metrics as Record<string, unknown>),
@@ -171,6 +173,17 @@ export function registerAdminRoutes(app: Express, context: ServerContext, images
     });
     hub.disconnectHost(hostId);
     res.json({ ok: true });
+  }));
+  app.patch('/api/admin/device-types', requireAuth, requireAdmin, route(async (req, res) => {
+    const { platform, enabled } = req.body ?? {};
+    if (!DEVICE_PLATFORMS.includes(platform) || typeof enabled !== 'boolean')
+      throw new ApiError(400, 'invalid_device_type', uiMessage('error.invalid'));
+    const { rows } = await pool.query(
+      `UPDATE launch_settings SET enabled_platforms=CASE
+         WHEN NOT $2::boolean THEN array_remove(enabled_platforms,$1::text)
+         WHEN $1::text=ANY(enabled_platforms) THEN enabled_platforms ELSE array_append(enabled_platforms,$1::text) END
+       WHERE id=true RETURNING enabled_platforms`, [platform, enabled]);
+    res.json({ enabledPlatforms: rows[0].enabled_platforms });
   }));
   app.get('/api/admin/launch-settings', requireAuth, requireAdmin, route(async (_req, res) => {
     const { rows } = await pool.query('SELECT allow_launch_overrides FROM launch_settings WHERE id=true');

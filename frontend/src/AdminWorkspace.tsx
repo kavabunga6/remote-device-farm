@@ -15,12 +15,13 @@ const AdminOps = lazy(() => import('./AdminOps').then(module => ({ default: modu
 const AdminJournal = lazy(() => import('./AdminJournal').then(module => ({ default: module.AdminJournal })));
 
 type Props = {
+  enabledPlatforms: import('./generated/device-contract').DevicePlatform[];
   section: AdminSection;
   hosts: Host[];
   profiles: Profile[];
   sessions: DeviceSession[];
   allowLocalUsers: boolean;
-  onRefresh: () => void;
+  onRefresh: () => void | Promise<void>;
   onOpen: (id: string) => void;
   onKill: (id: string) => void;
 };
@@ -36,7 +37,7 @@ export function AdminWorkspace(props: Props) {
         {(section === 'profiles' || section === 'users') && <Suspense fallback={loading}><AdminTools key={section} section={section} profiles={props.profiles} allowLocalUsers={props.allowLocalUsers} onRefresh={props.onRefresh} /></Suspense>}
         {section === 'images' && <Suspense fallback={loading}><ImageManagement hosts={props.hosts} onChanged={props.onRefresh}/></Suspense>}
         {section === 'roles' && <Suspense fallback={loading}><RoleManagement onChanged={props.onRefresh} /></Suspense>}
-        {section === 'settings' && <Suspense fallback={loading}><ServerSettings /></Suspense>}
+        {section === 'settings' && <Suspense fallback={loading}><ServerSettings enabledPlatforms={props.enabledPlatforms} onChanged={props.onRefresh} /></Suspense>}
         {section === 'ops' && <Suspense fallback={loading}><AdminOps /></Suspense>}
         {section === 'journal' && <Suspense fallback={loading}><AdminJournal hosts={props.hosts} sessions={props.sessions} /></Suspense>}
       </FeatureBoundary>

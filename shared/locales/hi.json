@@ -1,4 +1,7 @@
 {
+  "launch.deviceTypes": "डिवाइस के प्रकार",
+  "launch.platformDisabled": "सर्वर की सेटिंग में इस प्रकार का डिवाइस बंद है।",
+  "launch.noAgent": "कोई भी जुड़ा हुआ एजेंट इस प्रकार के डिवाइस का समर्थन नहीं करता।",
   "ios.runtime.inventory": "इंस्टॉल किए गए iOS रनटाइम",
   "ios.runtime.empty": "कोई iOS रनटाइम इंस्टॉल नहीं है।",
   "ios.runtime.unavailable": "उपलब्ध नहीं",

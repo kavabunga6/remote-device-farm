@@ -134,6 +134,8 @@ async function dispatchPages(deps: DispatcherDeps, hosts: string[], boundary: Qu
       `SELECT q.*,q.created_at::text AS cursor_created_at,u.role,u.username
        FROM queue_entries q JOIN users u ON u.id=q.user_id
        WHERE q.state='waiting' AND u.removed_at IS NULL
+         AND EXISTS (SELECT 1 FROM launch_settings ls WHERE ls.id
+           AND (CASE q.resource_kind WHEN 'browser' THEN 'web' WHEN 'ios-simulator' THEN 'ios' ELSE 'android' END) = ANY(ls.enabled_platforms))
          AND ($1::timestamptz IS NULL OR (q.created_at,q.id)>($1::timestamptz,$2::uuid))
          AND (q.created_at,q.id)<=($3::timestamptz,$4::uuid)
        ORDER BY q.created_at,q.id LIMIT ${MAX_SCAN}`,

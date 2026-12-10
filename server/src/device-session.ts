@@ -1,3 +1,4 @@
+import { assertPlatformEnabled } from './platform-settings.js';
 import { devicePlatform, normalizeDeviceMetadata, normalizeProviderStatuses, PHYSICAL_DEVICE_KINDS, normalizeCapabilities, type PhysicalDeviceKind } from './generated/device-contract.js';
 import { assertStoredPermission } from './permissions.js';
 import { uiMessage } from './messages.js';
@@ -54,6 +55,7 @@ export async function createDeviceSession(
       if ((await client.query('SELECT session_id FROM rental_history WHERE session_id=$1', [id])).rowCount)
         throw new ApiError(409, 'session_conflict', uiMessage('error.invalid'));
     }
+    await assertPlatformEnabled(client, kind);
     if (!hub.hasAgent(hostId)) throw new ApiError(503, 'agent_offline', uiMessage('ui.75aecf4c8ac3', {}, 'en'));
     await assertUserActive(client, user.id);
     await assertStoredPermission(client, user.id, 'sessions.create');

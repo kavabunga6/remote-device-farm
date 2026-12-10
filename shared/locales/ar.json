@@ -1,4 +1,7 @@
 {
+  "launch.deviceTypes": "أنواع الأجهزة",
+  "launch.platformDisabled": "نوع الجهاز هذا معطّل في إعدادات الخادم.",
+  "launch.noAgent": "لا يوجد وكيل متصل يدعم هذا النوع من الأجهزة.",
   "ios.runtime.inventory": "حِزم تشغيل iOS المثبّتة",
   "ios.runtime.empty": "لا توجد حِزم تشغيل iOS مثبّتة.",
   "ios.runtime.unavailable": "غير متاح",

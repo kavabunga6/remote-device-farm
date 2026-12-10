@@ -1,5 +1,40 @@
 import { test, expect } from '@playwright/test';
 
+test('launch switches change only their platform and persist across navigation', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('rdf-language', 'en'));
+  await page.route('**/api/hosts', async route => {
+    const body = await (await route.fetch()).json();
+    const host = { ...body.hosts[0], status: 'online', disabled: false, lastSeenAt: new Date().toISOString(),
+      slots: 1, usedSlots: 1, providers: ['emulator', 'browser', 'ios-simulator'].map((kind, i) =>
+        ({ kind, platform: ['android', 'web', 'ios'][i], status: 'ready' })),
+      devices: [{ kind: 'browser', platform: 'web', id: 'browser-slot', state: 'busy', model: 'Chromium' },
+        { kind: 'ios-simulator', platform: 'ios', id: 'ios-slot', state: 'busy', model: 'iPhone' }] };
+    await route.fulfill({ json: { ...body, hosts: [host] } });
+  });
+  const button = (name: string) => page.locator('#page-heading-actions').getByRole('button', { name, exact: true });
+  await page.goto('/#/admin/settings');
+  const web = page.getByRole('switch', { name: 'Browser', exact: true });
+  try {
+    await web.uncheck();
+    await expect(web).not.toBeChecked();
+    await page.goto('/#/overview');
+    await expect(button('Android')).toBeEnabled();
+    await expect(button('Browser')).toBeDisabled();
+    await expect(button('iOS Simulator')).toBeEnabled();
+    await page.goto('/#/admin/settings');
+    await expect(web).not.toBeChecked();
+    await web.check();
+    await expect(web).toBeChecked();
+    await page.goto('/#/overview');
+    await expect(button('Browser')).toBeEnabled();
+    await page.route('**/api/hosts', route => route.fulfill({ json: { hosts: [], enabledPlatforms: ['android','web','ios'] } }));
+    await page.reload();
+    await expect(page.locator('#page-heading-actions button:disabled')).toHaveCount(3);
+  } finally {
+    await page.request.patch('/api/admin/device-types', { data: { platform: 'web', enabled: true } });
+  }
+});
+
 test('proxy password is write-only, retained by omission, and cleared explicitly', async ({ page }) => {
   let proxy = { enabled: true, url: 'http://proxy.example:3128', username: 'builder', passwordSet: true, noProxy: '' };
   const writes: Array<Record<string, unknown>> = [];

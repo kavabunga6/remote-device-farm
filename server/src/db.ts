@@ -71,6 +71,7 @@ export async function migrate(pool: Pool): Promise<void> {
     { version: 59, file: '059_unified_resource_requests.sql' },
     { version: 60, file: '060_session_artifacts.sql' },
     { version: 61, file: '061_ios_disk_reserve.sql' },
+    { version: 62, file: '062_enabled_platforms.sql' },
   ] as const;
   const client = await pool.connect();
   try {

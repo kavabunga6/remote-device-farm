@@ -1029,6 +1029,38 @@ paths:
                 $ref: "#/components/schemas/Error"
       operationId: postAdminUsersByIdPassword
       x-permission: users.password
+  /api/admin/device-types:
+    patch:
+      tags: [ Administration ]
+      operationId: setDeviceTypeEnabled
+      summary: Enable or pause new rentals for one platform
+      x-permission: server.settings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [platform, enabled]
+              properties:
+                platform: { type: string, enum: [android, web, ios] }
+                enabled: { type: boolean }
+      responses:
+        "200":
+          description: Platforms enabled for new rentals
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabledPlatforms]
+                properties:
+                  enabledPlatforms: { type: array, items: { type: string, enum: [android, web, ios] } }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
   /api/admin/outbound-proxy:
     get:
       tags: [ Administration ]
@@ -8215,11 +8247,14 @@ components:
     getHostsResponse:
       type: object
       properties:
+        enabledPlatforms:
+          type: array
+          items: { type: string, enum: [ android, web, ios ] }
         hosts:
           type: array
           items:
             $ref: "#/components/schemas/getHostsResponseHostsItem"
-      required: [ hosts ]
+      required: [ hosts, enabledPlatforms ]
     getProfilesResponse:
       type: object
       properties:

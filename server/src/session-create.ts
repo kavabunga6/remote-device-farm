@@ -1,3 +1,4 @@
+import { assertPlatformEnabled } from './platform-settings.js';
 import { normalizeProviderStatuses, sessionCapabilities } from './generated/device-contract.js';
 import { matchesResource } from './resource-matching.js';
 import type { ResourceSelector } from './resource-selector.js';
@@ -84,6 +85,7 @@ export async function createSession(
         throw new ApiError(409, 'session_limit', uiMessage('ui.13f8925bc580', { p0: limit }, 'en'));
       }
     }
+    await assertPlatformEnabled(client, 'emulator');
     await assertProfileAllowed(client, user, profileId);
     const host = await client.query(`SELECT * FROM hosts WHERE id=$1 FOR UPDATE`, [hostId]);
     if (!host.rows[0] || host.rows[0].status !== 'online' ||

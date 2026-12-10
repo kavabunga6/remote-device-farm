@@ -35,7 +35,7 @@ const ROUTES = [
  * and returns {status, body} with a parsed JSON body. It must target 127.0.0.1,
  * honor cancellation/timeouts, bound response sizes and never follow redirects. */
 export function createIosSimulatorRuntime({ appiumPath, workerRequest, appiumHome, workDir,
-  idbPath, ffmpegPath, audioLoopback = false, commandTimeoutMs = 180000, startupTimeoutMs = 30000 } = {}) {
+  idbPath, ffmpegPath, audioLoopback = false, commandTimeoutMs = 180000, startupTimeoutMs = 120000 } = {}) {
   if (typeof appiumPath !== 'string' || !path.posix.isAbsolute(appiumPath) || /[\x00-\x1f\x7f]/.test(appiumPath)) {
     throw new Error('A trusted absolute macOS Appium executable path is required');
   }
@@ -97,9 +97,17 @@ export function createIosSimulatorRuntime({ appiumPath, workerRequest, appiumHom
     server.once('error', () => reject(new Error(`Appium port ${port} is unavailable; no process was killed`)));
     server.listen({ host: '127.0.0.1', port, exclusive: true }, () => server.close(error => error ? reject(error) : resolve()));
   });
-  const groupExists = pid => {
+  const groupExists = async pid => {
     try { process.kill(-pid, 0); return true; }
-    catch (error) { if (error.code === 'ESRCH') return false; throw error; }
+    catch (error) {
+      if (error.code === 'ESRCH') return false;
+      if (error.code !== 'EPERM') throw error;
+      // A denied signal probe cannot prove that a group has exited. Verify against
+      // the macOS process table; never send a signal on the strength of this list.
+      const groups = (await execute('/bin/ps', ['-axo', 'pgid='])).trim().split(/\s+/);
+      if (groups.some(group => !/^\d+$/.test(group)) || groups.includes(String(pid))) throw error;
+      return false;
+    }
   };
   return {
     get versions() { return versions; },
@@ -269,9 +277,9 @@ export function createIosSimulatorRuntime({ appiumPath, workerRequest, appiumHom
             signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(2000)]) });
           if (response.status === 200 && response.body?.value?.ready === true) return;
         } catch (error) { signal?.throwIfAborted(); }
-        await delay(100, undefined, { signal });
+        await delay(350, undefined, { signal });
       }
-      throw new Error('Appium readiness timed out');
+      throw Object.assign(new Error('Appium readiness timed out'), { code: 'ios_appium_timeout' });
     },
     async stopAppium(handle, { keepWorkDir = false } = {}) {
       if (!handle.pid) {
@@ -279,22 +287,22 @@ export function createIosSimulatorRuntime({ appiumPath, workerRequest, appiumHom
       } else {
         // An unreaped direct child pins the process-group identity. If its leader has
         // exited but descendants remain, quarantine instead of risking a reused PGID.
-        if (groupExists(handle.pid) && (handle.child.exitCode !== null || handle.child.signalCode !== null)) {
+        if (await groupExists(handle.pid) && (handle.child.exitCode !== null || handle.child.signalCode !== null)) {
           throw new Error('Appium group leader exited with surviving processes; operator recovery required');
         }
-        if (groupExists(handle.pid)) {
+        if (await groupExists(handle.pid)) {
           try { process.kill(-handle.pid, 'SIGTERM'); }
           catch (error) { if (error.code !== 'ESRCH') throw error; }
           const deadline = Date.now() + 5000;
-          while (groupExists(handle.pid) && Date.now() < deadline) await delay(50);
-          if (groupExists(handle.pid)) {
+          while (await groupExists(handle.pid) && Date.now() < deadline) await delay(50);
+          if (await groupExists(handle.pid)) {
             if (handle.child.exitCode !== null || handle.child.signalCode !== null) throw new Error('Cannot verify Appium process-group ownership');
             try { process.kill(-handle.pid, 'SIGKILL'); }
             catch (error) { if (error.code !== 'ESRCH') throw error; }
             const killDeadline = Date.now() + 5000;
-            while (groupExists(handle.pid) && Date.now() < killDeadline) await delay(50);
+            while (await groupExists(handle.pid) && Date.now() < killDeadline) await delay(50);
           }
-          if (groupExists(handle.pid)) throw new Error('Appium process group is still running');
+          if (await groupExists(handle.pid)) throw new Error('Appium process group is still running');
         }
       }
       if (!keepWorkDir) await handle.removeWorkDir();
@@ -581,6 +589,7 @@ export class IosSimulatorProvider extends DeviceProvider {
     this.sessions.set(sessionId, entry);
     const combined = signal ? AbortSignal.any([signal, entry.controller.signal]) : entry.controller.signal;
     const starting = (async () => {
+      let stage = 'ios_prepare_failed';
       try {
         if (runtimeResource) await this.prepareManagedSimulator(entry, sessionId, combined, reserveGiB);
         else {
@@ -597,12 +606,14 @@ export class IosSimulatorProvider extends DeviceProvider {
           await this.runtime.erase(slot);
         }
         combined.throwIfAborted();
+        stage = 'ios_boot_failed';
         await this.runtime.boot(slot);
         await this.runtime.bootstatus(slot);
         combined.throwIfAborted();
         // Persist launch intent BEFORE spawning, including the crash-before-PID window.
         await this.store.markDirty(this.key(slot), sessionId, { canary: { simulatorMayBeActive: true, ...entry.simulator, appiumMayExist: true } });
         combined.throwIfAborted();
+        stage = 'ios_appium_start_failed';
         entry.launchAttempted = true;
         entry.handle = await this.runtime.startAppium(slot);
         await this.runtime.waitAppium(entry.handle, slot, combined);
@@ -611,6 +622,8 @@ export class IosSimulatorProvider extends DeviceProvider {
         if (!this.describe(entry).ready) throw new Error('Appium exited during startup');
         return this.describe(entry);
       } catch (error) {
+        const startCode = error.code === 'ios_disk_space' || error.code === 'ENOSPC' ? 'ios_disk_space'
+          : error.code === 'ios_appium_timeout' ? error.code : stage;
         if (error.code === 'ios_disk_space' && !entry.mutationAttempted) {
           slot.state = 'free';
           this.sessions.delete(sessionId);
@@ -621,8 +634,10 @@ export class IosSimulatorProvider extends DeviceProvider {
         entry.mutationUncertain = error.uncertain === true && (!this.managed || entry.mutationRecorded);
         entry.cleanupPending = true;
         try { await this.cleanup(sessionId, entry); }
-        catch (cleanupError) { throw new AggregateError([error, cleanupError], 'Simulator start and cleanup failed'); }
-        throw error;
+        catch (cleanupError) {
+          throw Object.assign(new AggregateError([error, cleanupError], 'Simulator start and cleanup failed'), { code: startCode });
+        }
+        throw Object.assign(new Error(error.message, { cause: error }), { code: startCode });
       }
     })();
     entry.starting = starting;
@@ -677,8 +692,12 @@ export class IosSimulatorProvider extends DeviceProvider {
         await this.runtime.request({ port: slot.port, method: 'DELETE', path: `/session/${entry.backendSession}`,
           signal: AbortSignal.timeout(15000) }).catch(() => {});
       }
-      if (entry.handle) await this.runtime.stopAppium(entry.handle, { keepWorkDir: this.managed });
-      else if (entry.launchAttempted) throw new Error('Appium launch outcome is unknown; operator recovery required');
+      if (entry.handle) {
+        if (!entry.appiumStopped) {
+          await this.runtime.stopAppium(entry.handle, { keepWorkDir: this.managed });
+          entry.appiumStopped = true;
+        }
+      } else if (entry.launchAttempted) throw new Error('Appium launch outcome is unknown; operator recovery required');
       if (entry.mutationUncertain) throw new Error('Simulator mutation outcome is unknown; operator recovery required');
       await this.runtime.assertPortFree(slot.port);
       if (this.managed) {
@@ -711,10 +730,9 @@ export class IosSimulatorProvider extends DeviceProvider {
       if (entry.startupPending) {
         await entry.starting?.catch(() => {});
         if (!this.sessions.has(sessionId)) return;
-        if (entry.slot.state === 'quarantined') throw new Error('Simulator cleanup failed; slot is quarantined');
       }
       await this.cleanup(sessionId, entry);
-    });
+    }).finally(() => { entry.stopping = undefined; });
     entry.controller.abort(new Error('Simulator session stopped'));
     return entry.stopping;
   }

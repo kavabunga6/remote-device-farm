@@ -55,6 +55,34 @@ async function fixture() {
 
 const start = { hostId: 'z-allowed', profileId: 'test-profile' };
 
+test('disabling a platform pauses queued launches and preserves existing sessions and other platforms', async () => {
+  const f = await fixture();
+  const toggle = (platform: string, enabled: boolean) => f.request('admin/device-types', { platform, enabled }, 'PATCH');
+  try {
+    assert.equal((await toggle('android', false)).status, 403);
+    const active = await f.request('sessions', start);
+    assert.equal(active.status, 202);
+    const id = (await active.json()).session.id;
+    assert.equal((await f.request('queue', start)).status, 201);
+    await f.as('admin');
+    assert.equal((await toggle('unknown', false)).status, 400);
+    const disabled = await toggle('android', false);
+    assert.equal(disabled.status, 200);
+    assert.deepEqual((await disabled.json()).enabledPlatforms.sort(), ['ios', 'web']);
+    for (const path of ['sessions', 'queue']) {
+      const blocked = await f.request(path, start);
+      assert.equal(blocked.status, 409);
+      assert.equal((await blocked.json()).error.code, 'platform_disabled');
+    }
+    await f.dispatch();
+    assert.equal((await f.db.query('SELECT state FROM queue_entries')).rows[0]?.state, 'waiting');
+    assert.equal((await f.db.query('SELECT id FROM sessions WHERE id=$1', [id])).rows[0]?.id, id);
+    assert.equal((await toggle('android', true)).status, 200);
+    await f.dispatch();
+    assert.equal((await f.db.query('SELECT state FROM queue_entries')).rows[0]?.state, 'assigned');
+  } finally { await f.close(); }
+});
+
 test('deny by default protects resources, storage and emulator arguments through direct and queue APIs', async () => {
   const f = await fixture();
   try {

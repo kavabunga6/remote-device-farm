@@ -1,4 +1,7 @@
 {
+  "launch.deviceTypes": "Jenis perangkat",
+  "launch.platformDisabled": "Jenis perangkat ini dinonaktifkan di pengaturan server.",
+  "launch.noAgent": "Tidak ada agen terhubung yang mendukung jenis perangkat ini.",
   "ios.runtime.inventory": "Runtime iOS yang terpasang",
   "ios.runtime.empty": "Tidak ada runtime iOS yang terpasang.",
   "ios.runtime.unavailable": "Tidak tersedia",

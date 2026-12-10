@@ -1,4 +1,7 @@
 {
+  "launch.deviceTypes": "ڈیوائس کی اقسام",
+  "launch.platformDisabled": "سرور کی ترتیبات میں اس قسم کی ڈیوائس بند ہے۔",
+  "launch.noAgent": "کوئی منسلک ایجنٹ اس قسم کی ڈیوائس کو سپورٹ نہیں کرتا۔",
   "ios.runtime.inventory": "نصب شدہ iOS رن ٹائمز",
   "ios.runtime.empty": "کوئی iOS رن ٹائم نصب نہیں ہے۔",
   "ios.runtime.unavailable": "دستیاب نہیں",

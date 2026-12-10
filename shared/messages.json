@@ -1,4 +1,7 @@
 {
+  "launch.deviceTypes": {"ru": "Типы устройств", "en": "Device types"},
+  "launch.platformDisabled": {"ru": "Этот тип устройств отключён в настройках сервера.", "en": "This device type is disabled in server settings."},
+  "launch.noAgent": {"ru": "Нет подключённого агента для этого типа устройств.", "en": "No connected agent supports this device type."},
   "ios.inspector": {"ru":"Дерево доступности","en":"Accessibility tree"},
   "ios.crashes": {"ru":"Отчёты о падениях","en":"Crash reports"},
   "ios.inspectRefresh": {"ru":"Снять дерево","en":"Capture tree"},

@@ -1,3 +1,4 @@
+import { assertPlatformEnabled } from './platform-settings.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { transaction } from './db.js';
 import { ApiError, boundedString } from './http-common.js';
@@ -58,6 +59,7 @@ export async function enqueueResourceRequest(context: Pick<ServerContext, 'pool'
         return { id: String(prior.rows[0].id), created: false };
       }
     }
+    await assertPlatformEnabled(client, selector?.kind ?? 'emulator');
     if (selector?.kind === 'emulator') {
       profileId = null;
       let after = '';

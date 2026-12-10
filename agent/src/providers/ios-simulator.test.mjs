@@ -456,6 +456,19 @@ test('cleanup process failure quarantines durably without erasing or reissuing t
   assert.equal(reloaded.canaryOf(key(A)).appiumMayExist, true);
 });
 
+test('a later stop retries incomplete cleanup without signalling a previously stopped worker', async t => {
+  const { provider, calls, store } = await fixture(t);
+  await provider.start('retry');
+  const erase = provider.runtime.erase;
+  provider.runtime.erase = async () => { throw new Error('erase failed temporarily'); };
+  await assert.rejects(provider.stop('retry'), /erase failed/);
+  assert.equal(store.isClean(key(A)), false);
+  provider.runtime.erase = erase;
+  await provider.stop('retry');
+  assert.equal(calls.filter(call => call[0] === 'stopAppium').length, 1);
+  assert.equal(store.isClean(key(A)), true);
+});
+
 test('failed shutdown or erase never marks a slot clean or reissues it', async t => {
   for (const operation of ['shutdown', 'erase']) {
     const { provider, store } = await fixture(t);
@@ -879,6 +892,7 @@ test('default runtime uses execFile simctl and isolated loopback Appium spawn; v
         if (args[1] === 'delete' && args[2] === B) managedDevice = undefined;
         if (args.includes('boot')) state = 'Booted';
         if (file === '/usr/sbin/lsof') stdout = listenerOwners;
+        if (file === '/bin/ps') stdout = alive ? ' 1\n 4321\n' : ' 1\n 1234\n';
         if (file === '/usr/bin/sw_vers') stdout = '15.5\n';
         if (args[0] === 'xcodebuild' && args[1] === '-version') stdout = 'Xcode 16.4\nBuild version 16F6\n';
         if (args.includes('--show-sdk-version')) stdout = '18.5\n';
@@ -924,9 +938,11 @@ test('default runtime uses execFile simctl and isolated loopback Appium spawn; v
       },
     } });
     t.after(() => { childMock.restore(); fsMock.restore(); netMock.restore(); });
+    let deniedProbe = false;
     const kill = mock.method(process, 'kill', (pid, signal) => {
       assert.equal(pid, -4321);
       calls.push(['kill', pid, signal]);
+      if (deniedProbe && signal === 0) throw Object.assign(new Error('probe denied'), { code: 'EPERM' });
       if (!alive) { const error = new Error('no process group'); error.code = 'ESRCH'; throw error; }
       if (signal === 'SIGKILL' || (signal === 'SIGTERM' && !ignoreTerm)) {
         alive = false;
@@ -975,7 +991,13 @@ test('default runtime uses execFile simctl and isolated loopback Appium spawn; v
     assert.equal(calls.some(c => c[0] === 'kill' && c[2] === 'SIGTERM'), true);
     assert.equal(child.signalCode, 'SIGTERM');
     assert.deepEqual(calls.at(-1), ['rm', '/private/work/appium-test', { recursive: true, force: true }]);
+    deniedProbe = true;
+    const beforeDenied = calls.filter(c => c[0] === 'kill' && c[2] !== 0).length;
+    await runtime.stopAppium(handle);
     alive = true;
+    await assert.rejects(runtime.stopAppium(handle), { code: 'EPERM' });
+    assert.equal(calls.filter(c => c[0] === 'kill' && c[2] !== 0).length, beforeDenied);
+    deniedProbe = false;
     child.exitCode = 1;
     const signalsBefore = calls.filter(c => c[0] === 'kill' && c[2] !== 0).length;
     const removalsBefore = calls.filter(c => c[0] === 'rm').length;

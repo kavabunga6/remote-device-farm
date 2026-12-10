@@ -1,6 +1,6 @@
 /* Personal sessions lead; pending and shared work form the secondary row. */
-.page-overview .page-heading { align-items: center; }
-.page-overview .heading-actions { flex-wrap: wrap; }
+.page-overview .page-heading { align-items: center; flex-wrap: wrap; }
+.page-overview .heading-actions { flex-wrap: wrap; max-width: 100%; }
 .sessions-page-content { display: grid; gap: 32px; min-width: 0; }
 .sessions-page-content > .overview-sessions { margin: 0; min-width: 0; }
 .sessions-section-heading { flex-wrap: wrap; gap: 12px 24px; margin-bottom: 16px; }

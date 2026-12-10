@@ -1,4 +1,4 @@
-import { normalizeProviderStatuses, sessionCapabilities } from './generated/device-contract';
+import { DEVICE_PLATFORMS, normalizeProviderStatuses, sessionCapabilities } from './generated/device-contract';
 import type { DeviceProviderStatus, DeviceDescriptor, DevicePlatform, PhysicalDeviceKind, DeviceAvailability } from './generated/device-contract';
 import { withRequestDeadline, RequestTimeoutError } from './request-deadline';
 import { knownErrorMessages, errorMessage, t } from './i18n';
@@ -507,6 +507,11 @@ function json(value: unknown): string {
   return JSON.stringify(value);
 }
 
+async function hostInventory(signal?: AbortSignal) {
+  const result = await request<{ hosts: HostPayload[]; enabledPlatforms?: DevicePlatform[] }>('/hosts', { signal });
+  return { hosts: result.hosts.map(hostFromPayload), enabledPlatforms: result.enabledPlatforms ?? [...DEVICE_PLATFORMS] };
+}
+
 export const api = {
   async navigationCounts(): Promise<NavigationCounts> {
     return (await request<{ counts: NavigationCounts }>('/navigation-counts')).counts;
@@ -531,9 +536,10 @@ export const api = {
     return result.user;
   },
   logout: () => request<void>('/logout', { method: 'POST' }),
+  hostInventory,
+  setPlatformEnabled: (platform: DevicePlatform, enabled: boolean) => request<{ enabledPlatforms: DevicePlatform[] }>('/admin/device-types', { method: 'PATCH', body: json({ platform, enabled }) }),
   async hosts(signal?: AbortSignal): Promise<Host[]> {
-    const result = await request<{ hosts: HostPayload[] }>('/hosts', { signal });
-    return result.hosts.map(hostFromPayload);
+    return (await hostInventory(signal)).hosts;
   },
   async profiles(): Promise<Profile[]> {
     const result = await request<{ profiles: Profile[] }>('/profiles');

@@ -1,6 +1,6 @@
 import { t } from './i18n';
 import type { Host } from './api';
-import { normalizeProviderStatuses } from './generated/device-contract';
+import { normalizeProviderStatuses, type DevicePlatform } from './generated/device-contract';
 
 /** Capacity that can accept a new session now. */
 export function availableSlots(host: Pick<Host, 'status' | 'disabled' | 'maxSessions' | 'activeSessions' | 'providers' | 'lastSeenAt'>, now = Date.now()): number {
@@ -15,6 +15,14 @@ export function emulatorAvailable(host: Pick<Host, 'status' | 'disabled' | 'last
 export function emulatorProviderAvailable(host: Pick<Host, 'providers'>): boolean {
   const providers = normalizeProviderStatuses(host.providers);
   return !providers.length || providers.some(provider => provider.kind === 'emulator' && provider.status === 'ready');
+}
+
+export function hasLaunchAgent(hosts: Host[], platform: DevicePlatform): boolean {
+  if (platform === 'android') return hosts.some(host => emulatorAvailable(host) && host.maxSessions > 0);
+  const kind = platform === 'ios' ? 'ios-simulator' : 'browser';
+  return hosts.some(host => hostState(host) === 'online' &&
+    host.providers?.some(provider => provider.kind === kind && provider.status === 'ready') &&
+    host.devices.some(device => device.kind === kind && (device.state === 'free' || device.state === 'busy' || device.state === 'cleaning')));
 }
 
 type HostLiveness = Pick<Host, 'status' | 'disabled' | 'lastSeenAt'>;

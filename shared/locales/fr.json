@@ -1,4 +1,7 @@
 {
+  "launch.deviceTypes": "Types d’appareils",
+  "launch.platformDisabled": "Ce type d’appareil est désactivé dans les paramètres du serveur.",
+  "launch.noAgent": "Aucun agent connecté ne prend en charge ce type d’appareil.",
   "ios.runtime.inventory": "Environnements d’exécution iOS installés",
   "ios.runtime.empty": "Aucun environnement d’exécution iOS n’est installé.",
   "ios.runtime.unavailable": "Indisponible",

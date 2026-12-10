@@ -109,6 +109,7 @@ package:com.abc.tool versionCode:7
 const send = (res, code, body) => { res.statusCode = code; res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(body)); };
 
 export default function mockApi() {
+  const enabledPlatforms = new Set(['android', 'web', 'ios']);
   let allowLaunchOverrides = false;
   const profilePermissions = list => list.map(profile => ({ ...profile, allowLaunchOverrides: profile.allowLaunchOverrides ?? null, launchOverridesAllowed: profile.allowLaunchOverrides ?? allowLaunchOverrides }));
   return {
@@ -122,6 +123,16 @@ export default function mockApi() {
         const m = req.method;
         const state = { user, sessions, host, profiles, tokens, now, adminUsers };
         for (const handler of featureMocks) if (handler(req, res, path, m, state, send)) return;
+        if (path === '/admin/device-types' && m === 'PATCH') {
+          let raw = '';
+          req.on('data', chunk => { raw += chunk; });
+          req.on('end', () => {
+            const { platform, enabled } = JSON.parse(raw);
+            if (enabled) enabledPlatforms.add(platform); else enabledPlatforms.delete(platform);
+            send(res, 200, { enabledPlatforms: [...enabledPlatforms] });
+          });
+          return;
+        }
         if (path === '/admin/launch-settings' && m === 'GET') return send(res, 200, { allowLaunchOverrides });
         if (path === '/admin/launch-settings' && m === 'PATCH') { let body=''; req.on('data', chunk => body+=chunk); req.on('end', () => { allowLaunchOverrides = JSON.parse(body).allowLaunchOverrides === true; send(res, 200, { allowLaunchOverrides }); }); return; }
         if (path === '/admin/registration-settings' && m === 'GET') return send(res, 200, { settings: registration });
@@ -138,7 +149,7 @@ export default function mockApi() {
           // The baseline live agent keeps reporting during a long test run.
           // Explicit stale timestamps and offline fixture states stay unchanged.
           const lastSeenAt = host.status === 'online' && host.lastSeenAt === iso(0) ? new Date().toISOString() : host.lastSeenAt;
-          return send(res, 200, { hosts: [{ ...host, lastSeenAt }] });
+          return send(res, 200, { enabledPlatforms: [...enabledPlatforms], hosts: [{ ...host, lastSeenAt }] });
         }
         if (path === '/profiles' || path === '/admin/profiles') return send(res, 200, { profiles: profilePermissions(profiles) });
         if (path === '/sessions' && m === 'GET') return send(res, 200, { sessions });

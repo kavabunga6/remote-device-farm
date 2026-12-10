@@ -4,6 +4,14 @@ import { fixture, id } from './browser-session-fixture';
 const isolated = 'https://devtools.example';
 const pages = [{ id: 'tab-a', type: 'page', title: 'First inspected page' }, { id: 'tab-b', type: 'page', title: 'Second inspected page' }];
 
+async function inspectorFrame(page: Page) {
+  const frame = () => page.frames().find(candidate => candidate.url().startsWith(isolated));
+  await expect.poll(() => Boolean(frame())).toBe(true);
+  const inspector = frame()!;
+  await inspector.waitForLoadState('domcontentloaded');
+  return inspector;
+}
+
 async function setup(page: Page, options: Parameters<typeof fixture>[1] = {}, capability = true) {
   const h = await fixture(page, { mode: 'manual', ...options });
   if (capability) h.session.capabilities.push('devtools');
@@ -58,7 +66,7 @@ test('DevTools requires a selected tab and explicit Open and embeds only the iso
   expect(decodeURIComponent(url.hash.slice(1))).toMatch(new RegExp(`^/api/sessions/${id}/devtools\\?ticket=[a-z0-9]+$`));
   await expect.poll(() => h.frameRequests.length).toBe(1); expect(new URL(h.frameRequests[0]).search).toBe('');
   await expect.poll(() => page.frames().some(candidate => candidate.url().startsWith(isolated))).toBe(true);
-  const content = page.frames().find(candidate => candidate.url().startsWith(isolated))!;
+  const content = await inspectorFrame(page);
   expect(await content.evaluate(() => { try { void window.parent.document.body; return 'accessible'; } catch { return 'blocked'; } })).toBe('blocked');
   const screen = (await page.locator('.browser-screen').boundingBox())!, dock = (await page.locator('.browser-tools').boundingBox())!, picture = (await frame.boundingBox())!;
   expect(dock.x).toBeGreaterThanOrEqual(screen.x + screen.width - 1); expect(dock.x + dock.width).toBeLessThanOrEqual(1921);
@@ -142,7 +150,7 @@ test('DevTools detaches, minimizes and returns to a tab without reloading its in
   await expect(page.locator('.browser-devtools iframe')).toBeVisible(); await expect.poll(() => h.frameRequests.length).toBe(1);
   expect(h.minted()).toBe(1);
   const frame = page.locator('.browser-devtools iframe'), firstUrl = await frame.getAttribute('src');
-  const inspector = page.frames().find(candidate => candidate.url().startsWith(isolated))!;
+  const inspector = await inspectorFrame(page);
   await inspector.evaluate(() => { document.body.dataset.contextMarker = 'preserved'; });
   await detachDevtools(page); await expect(widget.locator('.desk-widget-dock')).toBeVisible();
   await expect(page.locator('.browser-tools .browser-devtools')).toHaveCount(0);
@@ -169,7 +177,7 @@ test('dragging a DevTools tab previews the live tool without a title ghost or re
   const h = await setup(page); await page.goto(`/#/session/${id}`); await show(page); await page.locator('[data-workspace-choice=desk]').click();
   await page.locator('.browser-devtools select').selectOption('tab-a'); await page.locator('.browser-devtools-open').click();
   await expect(page.locator('.browser-devtools iframe')).toBeVisible(); await expect.poll(() => h.frameRequests.length).toBe(1);
-  const inspector = page.frames().find(candidate => candidate.url().startsWith(isolated))!;
+  const inspector = await inspectorFrame(page);
   await inspector.evaluate(() => { document.body.dataset.contextMarker = 'drag-context'; });
   const tab = page.locator('#tool-tab-browser-devtools'), rect = (await tab.boundingBox())!;
   await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2); await page.mouse.down();

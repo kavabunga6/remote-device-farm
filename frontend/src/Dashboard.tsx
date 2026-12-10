@@ -8,7 +8,8 @@ import { SessionStartupProgress } from './SessionStartupProgress';
 import { SessionStatusBadge } from './SessionStatusBadge';
 import { QueueWidget } from './QueueWidget';
 import { SharedWithMe } from './SharedWithMe';
-import { availableSlots } from './host-availability';
+import type { DevicePlatform } from './generated/device-contract';
+import { availableSlots, hasLaunchAgent } from './host-availability';
 import { HostCard } from './HostCard';
 import { browserLabel } from './browser-label';
 import { rememberLaunch } from './launch-preferences';
@@ -52,9 +53,9 @@ function SessionCard({ session, host, profile, onRelease, onRepeat, busy, canMan
   </article>;
 }
 
-export function Dashboard({ onOverviewReady, user, sessionLimitValue, hosts, profiles, adminProfiles, sessions, page, adminSection = 'sessions', loading, error, allowLocalUsers, browserLaunching = false, onRefresh, onCreate, onRequest, onOpen, onRelease, onKill, onReleaseAll }: {
-  user: User; sessionLimitValue: number; hosts: Host[]; profiles: Profile[]; adminProfiles: Profile[]; sessions: DeviceSession[]; page: Page; adminSection?: AdminSection; loading: boolean; error: string; allowLocalUsers: boolean;
-  onRefresh: () => void; onCreate: () => void; onRequest: (kind?: 'browser' | 'ios') => void; onOpen: (id: string) => void; onRelease: (id: string) => void; onKill: (id: string) => void;
+export function Dashboard({ enabledPlatforms, onOverviewReady, user, sessionLimitValue, hosts, profiles, adminProfiles, sessions, page, adminSection = 'sessions', loading, error, allowLocalUsers, browserLaunching = false, onRefresh, onCreate, onRequest, onOpen, onRelease, onKill, onReleaseAll }: {
+  enabledPlatforms: DevicePlatform[]; user: User; sessionLimitValue: number; hosts: Host[]; profiles: Profile[]; adminProfiles: Profile[]; sessions: DeviceSession[]; page: Page; adminSection?: AdminSection; loading: boolean; error: string; allowLocalUsers: boolean;
+  onRefresh: () => void | Promise<void>; onCreate: () => void; onRequest: (kind?: 'browser' | 'ios') => void; onOpen: (id: string) => void; onRelease: (id: string) => void; onKill: (id: string) => void;
   onReleaseAll: (sessions: DeviceSession[]) => Promise<boolean>; browserLaunching?: boolean; onOverviewReady?: () => void | (() => void);
 }) {
   useEffect(() => {
@@ -78,16 +79,20 @@ export function Dashboard({ onOverviewReady, user, sessionLimitValue, hosts, pro
   const limitReached = sessionLimit > 0 && sessions.filter(session => session.ownerId === user.id).length >= sessionLimit;
   const active = mine.filter(session => session.status === 'running' || session.status === 'starting').length;
   const freeSlots = hosts.reduce((sum, host) => sum + availableSlots(host), 0);
-  const noSlots = !loading && !error && freeSlots === 0;
-  const createDisabled = loading || Boolean(error) || limitReached;
-  const createDisabledReason = loading ? t('ui.272592acf39c') : error ? t('ui.931ba9cd6604') : limitReached ? t('ui.d3fde0b38635', { p0: sessionLimit }) : undefined;
+  const noSlots = !loading && !error && enabledPlatforms.includes('android') && hasLaunchAgent(hosts, 'android') && freeSlots === 0 &&
+    !hosts.some(host => (host.devices || []).some(device => device.platform !== 'android' && device.state === 'free' && enabledPlatforms.includes(device.platform) && hasLaunchAgent([host], device.platform)));
+  const commonReason = !can(user, 'sessions.create') ? t('roles.permissionDenied') : loading ? t('ui.272592acf39c') : error ? t('ui.931ba9cd6604') : limitReached ? t('ui.d3fde0b38635', { p0: sessionLimit }) : undefined;
+  const reason = (platform: DevicePlatform) => commonReason || (!enabledPlatforms.includes(platform) ? t('launch.platformDisabled')
+    : !hasLaunchAgent(hosts, platform) ? t('launch.noAgent') : undefined);
+  const createDisabledReason = reason('android'), browserReason = reason('web'), iosReason = reason('ios');
+  const createDisabled = Boolean(createDisabledReason);
   return <>
     <div className="page-heading"><div><div className="breadcrumbs">{t('ui.3ef4a346c6df')}<span>/</span> {page === 'overview' ? t('ui.6b8377e0a6fa') : page === 'hosts' ? t('ui.f3a46c2f2b5c') : <>{t('ui.fe82037c693a')}<span>/</span> {adminSectionInfo[adminSection].title}</>}</div><div className="page-title-row"><h1>{page === 'overview' ? t('ui.6b8377e0a6fa') : page === 'hosts' ? t('ui.8e4cb48e8703') : adminSectionInfo[adminSection].title}</h1></div><p>{page === 'overview' ? t('ui.1169c0c2f63f') : page === 'hosts' ? t('ui.feefbed8bd52') : adminSectionInfo[adminSection].description}</p></div>
       <div className="heading-actions" id="page-heading-actions">
-        {page === 'overview' && can(user, 'sessions.create') && <>
+        {page === 'overview' && <>
           <button type="button" className="button primary" onClick={onCreate} disabled={createDisabled} title={createDisabledReason} aria-describedby={noSlots ? 'slots-unavailable' : undefined}><Icon name="plus" size={19} />{t('ui.6d612a86bee4')}</button>
-          <button type="button" className="button primary" onClick={() => onRequest('browser')} disabled={createDisabled || browserLaunching} aria-busy={browserLaunching || undefined} title={createDisabledReason}><Icon name="globe" size={19} />{t('dashboard.launchBrowser')}</button>
-          {hosts.some(host => host.devices?.some(device => device.kind === 'ios-simulator')) && <button type="button" className="button primary" onClick={() => onRequest('ios')} disabled={createDisabled} title={createDisabledReason}><Icon name="phone" size={19}/>{t('devices.kind.iosSimulator')}</button>}
+          <button type="button" className="button primary" onClick={() => onRequest('browser')} disabled={Boolean(browserReason) || browserLaunching} aria-busy={browserLaunching || undefined} title={browserReason}><Icon name="globe" size={19} />{t('dashboard.launchBrowser')}</button>
+          <button type="button" className="button primary" onClick={() => onRequest('ios')} disabled={Boolean(iosReason)} title={iosReason}><Icon name="phone" size={19}/>{t('devices.kind.iosSimulator')}</button>
         </>}
       </div>
     </div>
@@ -127,6 +132,6 @@ export function Dashboard({ onOverviewReady, user, sessionLimitValue, hosts, pro
       <div className="overview-collaboration"><QueueWidget key={JSON.stringify([user.id, user.role, user.roleId, user.permissions])} /><SharedWithMe /></div>
     </div>}
     {page === 'hosts' && can(user, 'nodes.view') && <section className="content-section hosts-page"><div className="section-heading"><div><h2>{t('ui.c2870d5d5a76')}</h2><p>{can(user, 'nodes.manage') ? t('ui.f2e949304c42') : t('ui.e9397edfed57')}</p></div></div>{shownHosts.length ? <div className="hosts-grid">{shownHosts.map(host => <HostCard key={host.id} host={host} canManage={can(user, 'nodes.manage')} layout="row" />)}</div> : <EmptyState icon="server" title={t('ui.1aa02ebe1ebc')} detail={t('ui.1533ebea70f9')} />}</section>}
-    {page === 'admin' && <AdminWorkspace section={adminSection} hosts={hosts} profiles={adminProfiles} sessions={sessions} allowLocalUsers={allowLocalUsers} onRefresh={onRefresh} onOpen={onOpen} onKill={onKill} />}
+    {page === 'admin' && <AdminWorkspace enabledPlatforms={enabledPlatforms} section={adminSection} hosts={hosts} profiles={adminProfiles} sessions={sessions} allowLocalUsers={allowLocalUsers} onRefresh={onRefresh} onOpen={onOpen} onKill={onKill} />}
   </>;
 }

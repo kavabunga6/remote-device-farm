@@ -72,7 +72,10 @@ export async function fixture(page: Page, options: { mode?: 'manual' | 'automati
       providers: [{ kind: 'browser', platform: 'web', status: options.ready === false ? 'unavailable' : 'ready', code: null }],
        devices: [{ kind: 'browser', platform: 'web', id: 'chromium-slot', model: 'Chromium slot', browserName: 'chromium', browserVersion: '130', browserProfile: 'managed', state: 'free', capabilities: ['webdriver'] }, { kind: 'browser', platform: 'web', id: 'firefox-slot', model: 'Firefox slot', browserName: 'firefox', browserVersion: '131', browserProfile: 'managed', state: 'free', capabilities: ['webdriver'] }, { kind: 'usb-android', platform: 'android', id: 'phone', model: 'USB phone', state: 'free' }],
     }));
-    if (options.kind === 'ios-simulator') body.hosts[0].devices.push(simulator);
+    if (options.kind === 'ios-simulator') {
+      body.hosts[0].devices.push(simulator);
+      body.hosts[0].providers.push({ kind: 'ios-simulator', platform: 'ios', status: 'ready' });
+    }
     await route.fulfill({ json: body });
   });
   await page.route('**/api/sessions', route => {

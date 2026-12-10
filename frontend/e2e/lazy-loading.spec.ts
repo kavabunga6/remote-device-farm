@@ -21,7 +21,8 @@ async function addRentableDevice(page: Page) {
     const body = await (await route.fetch()).json();
     body.hosts = body.hosts.map((host: object) => ({
       ...host, status: 'online', disabled: false, lastSeenAt: new Date().toISOString(),
-      devices: [{ kind: 'usb-android', platform: 'android', id: 'lazy-loading-phone', model: 'Test phone', state: 'free', reason: null }],
+      providers: [{ kind: 'emulator', platform: 'android', status: 'ready' }, { kind: 'browser', platform: 'web', status: 'ready' }],
+      devices: [{ kind: 'browser', platform: 'web', id: 'lazy-browser', state: 'free', model: 'Chromium' }, { kind: 'usb-android', platform: 'android', id: 'lazy-loading-phone', model: 'Test phone', state: 'free', reason: null }],
     }));
     await route.fulfill({ json: body });
   });

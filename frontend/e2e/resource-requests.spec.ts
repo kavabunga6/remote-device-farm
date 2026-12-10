@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { fixture, id, permissions } from './browser-session-fixture';
 
 async function requests(page: Page, options: { theme?: string; scale?: number; language?: string } = {}) {
-  const h = await fixture(page, { ready: false, ...options });
+  const h = await fixture(page, options);
   const selector = { kind: 'browser', browserName: 'chromium', browserVersion: '130', browserProfile: 'managed' };
   const state = { request: null as any, fail: false, cancelAssigning: false, cancelAssigned: false, posts: [] as { key?: string; body: any }[] };
   const resource = { id: 'native-slot', kind: 'browser', platform: 'web', hostId: 'h1', deviceId: 'chromium-slot',
@@ -54,9 +54,8 @@ test('manual resource form stays styled and lazy without loading Android or lega
   const h = await requests(page);
   await page.goto('/');
   const actions = page.locator('#page-heading-actions');
-  await expect(actions.getByRole('button')).toHaveText(['Android', 'Browser']);
-  await expect(page.locator('.slots-notice')).toBeVisible();
-  await expect(page.locator('.slots-notice').getByRole('button')).toHaveCount(0);
+  await expect(actions.getByRole('button')).toHaveText(['Android', 'Browser', 'iOS Simulator']);
+  await expect(page.locator('.slots-notice')).toHaveCount(0);
   await expect(actions.getByRole('button', { name: 'Browser', exact: true })).toBeEnabled();
   const modal = await mountManualRequest(page);
   await expect(modal.locator('.resource-request-fields select')).toHaveCount(6);
@@ -218,8 +217,8 @@ test('sessions.create gates every resource request entry point', async ({ page }
   await fixture(page, { permissions: permissions.filter(value => value !== 'sessions.create') });
   let reads = 0; await page.route('**/api/resources', route => { reads++; return route.fulfill({ json: { resources: [] } }); });
   await page.goto('/');
-  await expect(page.locator('#page-heading-actions').getByRole('button', { name: 'Android', exact: true })).toHaveCount(0);
-  await expect(page.locator('#page-heading-actions').getByRole('button', { name: 'Browser', exact: true })).toHaveCount(0);
+  await expect(page.locator('#page-heading-actions').getByRole('button', { name: 'Android', exact: true })).toBeDisabled();
+  await expect(page.locator('#page-heading-actions').getByRole('button', { name: 'Browser', exact: true })).toBeDisabled();
   expect(reads).toBe(0);
 });
 
@@ -244,8 +243,8 @@ test('role revocation discards a delayed catalogue without resurrecting the requ
   await page.route('**/api/me', route => route.fulfill({ json: { user: { id: 'browser-owner', username: 'browser-owner', role: 'admin', permissions: ['sessions.view'] } } }));
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(modal).toHaveCount(0); release();
-  await expect(page.locator('#page-heading-actions').getByRole('button', { name: 'Android', exact: true })).toHaveCount(0);
-  await expect(page.locator('#page-heading-actions').getByRole('button', { name: 'Browser', exact: true })).toHaveCount(0);
+  await expect(page.locator('#page-heading-actions').getByRole('button', { name: 'Android', exact: true })).toBeDisabled();
+  await expect(page.locator('#page-heading-actions').getByRole('button', { name: 'Browser', exact: true })).toBeDisabled();
   expect(h.queue.posts).toHaveLength(0);
 });
 
@@ -392,9 +391,9 @@ for (const [width, theme, scale, language] of [
   await expect(page.locator('html')).toHaveAttribute('data-effective-theme', theme);
   await expect.poll(() => page.locator('html').evaluate(element => parseFloat(getComputedStyle(element).fontSize) / 16)).toBe(scale);
   const actions = page.locator('#page-heading-actions');
-  await expect(actions.getByRole('button')).toHaveText(['Android', 'Browser']);
+  await expect(actions.getByRole('button')).toHaveText(['Android', 'Browser', 'iOS Simulator']);
   const browserOnly = width > 540;
-  if (browserOnly) await actions.getByRole('button').last().click();
+  if (browserOnly) await actions.getByRole('button', { name: 'Browser', exact: true }).click();
   const modal = browserOnly ? page.getByRole('dialog').last() : await mountManualRequest(page);
   await expect(modal.locator('.resource-request-fields select')).toHaveCount(browserOnly ? 5 : 6);
   await expect(modal.locator('button[type=submit]')).toBeEnabled();

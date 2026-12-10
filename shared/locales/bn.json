@@ -1,4 +1,7 @@
 {
+  "launch.deviceTypes": "ডিভাইসের ধরন",
+  "launch.platformDisabled": "সার্ভারের সেটিংসে এই ধরনের ডিভাইস বন্ধ আছে।",
+  "launch.noAgent": "সংযুক্ত কোনো এজেন্ট এই ধরনের ডিভাইস সমর্থন করে না।",
   "ios.runtime.inventory": "ইনস্টল করা iOS রানটাইম",
   "ios.runtime.empty": "কোনো iOS রানটাইম ইনস্টল করা নেই।",
   "ios.runtime.unavailable": "অনুপলব্ধ",

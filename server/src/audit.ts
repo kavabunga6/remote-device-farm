@@ -43,6 +43,7 @@ function actionFor(req: Request): AuditTarget | null {
     const action = actions[method + ':' + operation];
     return action ? { action, targetType: 'session', targetId } : null;
   }
+  if (path === '/api/admin/device-types' && method === 'PATCH') return { action: 'admin.device_types_updated', targetType: 'farm' };
   if (path === '/api/admin/launch-settings' && method === 'PATCH') return { action: 'admin.launch_settings_updated', targetType: 'farm' };
   if (path === '/api/me/profile' && method === 'PATCH') return { action: 'account.profile_updated', targetType: 'user' };
   if (path === '/api/me/preferences' && method === 'PATCH') return { action: 'account.preferences_updated', targetType: 'user' };

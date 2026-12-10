@@ -1,4 +1,7 @@
 {
+  "launch.deviceTypes": "Gerätetypen",
+  "launch.platformDisabled": "Dieser Gerätetyp ist in den Servereinstellungen deaktiviert.",
+  "launch.noAgent": "Kein verbundener Agent unterstützt diesen Gerätetyp.",
   "ios.runtime.inventory": "Installierte iOS-Laufzeiten",
   "ios.runtime.empty": "Es sind keine iOS-Laufzeiten installiert.",
   "ios.runtime.unavailable": "Nicht verfügbar",

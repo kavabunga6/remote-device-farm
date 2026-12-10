@@ -5,10 +5,22 @@ import { useAccess } from './permissions';
 import { ActivityIndicator } from './ActivityIndicator';
 import { FormSaveActions } from './FormSaveActions';
 import { outboundProxyApi, type ProxySettings } from './outbound-proxy-api';
+import { api } from './api';
+import { DEVICE_PLATFORMS, type DevicePlatform } from './generated/device-contract';
 import './RegistrationSettings.css';
 import './ServerSettings.css';
 
-export function ServerSettings() {
+const platformLabels = { android: 'ui.6d612a86bee4', web: 'dashboard.launchBrowser', ios: 'devices.kind.iosSimulator' } as const;
+
+export function ServerSettings({ enabledPlatforms, onChanged }: { enabledPlatforms: DevicePlatform[]; onChanged: () => void | Promise<void> }) {
+  const [savingPlatform, setSavingPlatform] = useState<{ platform: DevicePlatform; enabled: boolean } | null>(null);
+  const [platformError, setPlatformError] = useState('');
+  async function changePlatform(platform: DevicePlatform, enabled: boolean) {
+    setSavingPlatform({ platform, enabled }); setPlatformError('');
+    try { await api.setPlatformEnabled(platform, enabled); await onChanged(); }
+    catch (cause) { setPlatformError(cause instanceof Error ? localizeText(cause.message) : t('ui.84a76ba76fa0')); }
+    finally { setSavingPlatform(null); }
+  }
   const can = useAccess();
   const [saved, setSaved] = useState<ProxySettings | null>(null);
   const [draft, setDraft] = useState<ProxySettings | null>(null);
@@ -35,7 +47,14 @@ export function ServerSettings() {
     } catch (cause) { setError(cause instanceof Error ? cause.message : t('ui.8f9c4884b8f9')); }
     finally { setBusy(false); }
   };
-  return <section className="server-settings" aria-labelledby="outbound-proxy-heading">
+  return <><section className="server-settings platform-settings" aria-labelledby="platforms-heading">
+    <header><h2 id="platforms-heading">{t('launch.deviceTypes')}</h2></header>
+    <div className="platform-options">{DEVICE_PLATFORMS.map(platform =>
+      <label key={platform}><input type="checkbox" role="switch" checked={savingPlatform?.platform === platform ? savingPlatform.enabled : enabledPlatforms.includes(platform)}
+        disabled={!can('server.settings') || savingPlatform !== null}
+        onChange={event => void changePlatform(platform, event.currentTarget.checked)} />{t(platformLabels[platform])}</label>)}</div>
+    {platformError && <p className="inline-error" role="alert">{platformError}</p>}
+  </section><section className="server-settings" aria-labelledby="outbound-proxy-heading">
     <header><h2 id="outbound-proxy-heading">{t('proxy.title')}</h2><p>{t('proxy.description')}</p></header>
     {!draft && !error && <p role="status"><ActivityIndicator />{t('ui.22a5d9112486')}</p>}
     {draft && <form id="outbound-proxy-form" onSubmit={event => void save(event)} aria-busy={busy}>
@@ -52,5 +71,5 @@ export function ServerSettings() {
     </form>}
     {error && <div className="inline-error" role="alert">{localizeText(error)}{!draft && <button type="button" className="button outline" onClick={() => setAttempt(value => value + 1)}>{t('ui.5189135a6110')}</button>}</div>}
     {done && <p className="proxy-saved" role="status">{t('proxy.saved')}</p>}
-  </section>;
+  </section></>;
 }

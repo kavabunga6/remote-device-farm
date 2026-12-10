@@ -3,6 +3,7 @@ import { Brand } from './Brand';
 import { LogoutDialog } from './LogoutDialog';
 import { localizeText, t } from './i18n';
 import { useInterfaceLanguage } from './LanguageControl';
+import type { DevicePlatform } from './generated/device-contract';
 import type { SessionLaunchOptions } from './api';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AccessProvider, can, roleLabel } from './permissions';
@@ -55,6 +56,7 @@ export default function App() {
   const [bootError, setBootError] = useState('');
   const [route, setRoute] = useState<Route>(routeFromHash);
   const [missingSession, setMissingSession] = useState<{ id: string; reason?: SessionEndReason } | null>(null);
+  const [enabledPlatforms, setEnabledPlatforms] = useState<DevicePlatform[]>([]);
   const [hosts, setHosts] = useState<Host[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [adminProfiles, setAdminProfiles] = useState<Profile[]>([]);
@@ -139,7 +141,7 @@ export default function App() {
     const expireSession = () => {
       inventoryRequest.current += 1;
       clearNotifications(); sessionOutcomes.current.clear(); setMissingSession(null);
-      selectAccount(null); setHosts([]); setProfiles([]); setAdminProfiles([]); setSessions([]); setNavigationCounts(null);
+      selectAccount(null); setEnabledPlatforms([]); setHosts([]); setProfiles([]); setAdminProfiles([]); setSessions([]); setNavigationCounts(null);
       setInventoryLoading(true); setInventoryError('');
       setModal(null); setConfirm(null); setLogoutOpen(false); navigate({ page: 'overview' });
     };
@@ -182,10 +184,10 @@ export default function App() {
       void api.navigationCounts().then(counts => {
         if (requestId === inventoryRequest.current) setNavigationCounts(counts);
       }).catch(() => {});
-      const [nextHosts, nextProfiles, nextSessions, nextAdminProfiles] = await Promise.all([api.hosts(), api.profiles(), can(user, 'sessions.view') ? api.sessions() : Promise.resolve([]), can(user, 'profiles.view') ? api.adminProfiles() : Promise.resolve([])]);
+      const [nextHosts, nextProfiles, nextSessions, nextAdminProfiles] = await Promise.all([api.hostInventory(), api.profiles(), can(user, 'sessions.view') ? api.sessions() : Promise.resolve([]), can(user, 'profiles.view') ? api.adminProfiles() : Promise.resolve([])]);
       if (requestId !== inventoryRequest.current) return;
       nextSessions.forEach(observeSession);
-      setHosts(nextHosts); setProfiles(nextProfiles); setSessions(nextSessions); setAdminProfiles(nextAdminProfiles);
+      setEnabledPlatforms(nextHosts.enabledPlatforms); setHosts(nextHosts.hosts); setProfiles(nextProfiles); setSessions(nextSessions); setAdminProfiles(nextAdminProfiles);
     } catch (cause) {
       if (requestId !== inventoryRequest.current) return;
       if (cause instanceof ApiError && cause.status === 401) window.dispatchEvent(new Event('rdf:unauthorized'));
@@ -440,7 +442,7 @@ export default function App() {
             : allowedRoute.page === 'session' ? <SessionPage key={user.id + ':' + allowedRoute.id} sessionId={allowedRoute.id} freshLaunch={freshLaunch?.id === allowedRoute.id && freshLaunch?.scope === requestScope} onFreshLaunch={() => setFreshLaunch(undefined)} user={user} profiles={profiles} onBack={() => navigate({ page: 'overview' })} onNotFound={sessionNotFound} onRelease={session => setConfirm({ id: session.id, kind: 'release', session })} onKill={can(user, 'sessions.manageAll') ? session => setConfirm({ id: session.id, kind: 'kill', session }) : undefined} onObserved={observeSession} onUpdated={() => void loadInventory()} />
             : allowedRoute.page === 'tokens' ? <TokenManager user={user} onChanged={() => void loadInventory()} />
             : allowedRoute.page === 'account' ? <UserSettingsPage user={user} />
-            : <Dashboard onOverviewReady={reportMissingSession} user={user} sessionLimitValue={myLimits?.maxSessions ?? config.limits?.maxSessionsPerUser ?? 0} hosts={hosts} profiles={profiles} adminProfiles={adminProfiles} sessions={sessions} page={allowedRoute.page} adminSection={allowedRoute.page === 'admin' ? allowedRoute.section : undefined} loading={inventoryLoading} error={localizeText(inventoryError)} allowLocalUsers={config.authMethods.includes('local')} onRefresh={() => void loadInventory()} onCreate={() => setModal('create')} browserLaunching={resourceLaunching} onRequest={kind => { if (kind) { launchTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; setLaunchScope(requestScope); } setModal(kind === 'ios' ? 'ios-request' : kind === 'browser' ? 'browser-request' : 'resource'); }} onOpen={id => navigate({ page: 'session', id })} onRelease={id => setConfirm({ id, kind: 'release' })} onKill={id => setConfirm({ id, kind: 'kill' })} onReleaseAll={releaseAllSessions} />}
+            : <Dashboard enabledPlatforms={enabledPlatforms} onOverviewReady={reportMissingSession} user={user} sessionLimitValue={myLimits?.maxSessions ?? config.limits?.maxSessionsPerUser ?? 0} hosts={hosts} profiles={profiles} adminProfiles={adminProfiles} sessions={sessions} page={allowedRoute.page} adminSection={allowedRoute.page === 'admin' ? allowedRoute.section : undefined} loading={inventoryLoading} error={localizeText(inventoryError)} allowLocalUsers={config.authMethods.includes('local')} onRefresh={() => loadInventory()} onCreate={() => setModal('create')} browserLaunching={resourceLaunching} onRequest={kind => { if (kind) { launchTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; setLaunchScope(requestScope); } setModal(kind === 'ios' ? 'ios-request' : kind === 'browser' ? 'browser-request' : 'resource'); }} onOpen={id => navigate({ page: 'session', id })} onRelease={id => setConfirm({ id, kind: 'release' })} onKill={id => setConfirm({ id, kind: 'kill' })} onReleaseAll={releaseAllSessions} />}
         </Suspense>
         </FeatureBoundary>
       </main>

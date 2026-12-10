@@ -209,13 +209,9 @@ test('Browser starts the confirmed profile and attaches manual control once', as
 
 test('Browser remains discoverable without ready resources', async ({ page }) => {
   const h = await fixture(page, { ready: false }); await page.goto('/');
-  await expect(page.locator('#page-heading-actions').getByRole('button')).toHaveText(['Android', 'Browser']);
-  await expect(page.getByRole('button', { name: 'Browser', exact: true })).toBeEnabled();
-  await page.getByRole('button', { name: 'Browser', exact: true }).click();
-  const modal = page.getByRole('dialog', { name: 'Browser', exact: true });
-  await expect(modal).toContainText('No matching resources are advertised in the catalogue yet.');
-  await expect(modal.locator('button[type=submit]')).toBeDisabled();
-  await expect(modal.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled();
+  await expect(page.locator('#page-heading-actions').getByRole('button')).toHaveText(['Android', 'Browser', 'iOS Simulator']);
+  await expect(page.getByRole('button', { name: 'Browser', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'iOS Simulator', exact: true })).toBeDisabled();
   expect(h.rentals).toEqual([]); expect(h.resourceRequests).toEqual([]);
 });
 
