@@ -6168,7 +6168,10 @@ components:
           maxItems: 64
           description: Unique target IDs in the current manual browser.
           items: { $ref: '#/components/schemas/BrowserDevToolsTarget' }
-        devtoolsOrigin: { type: string, format: uri, description: Configured separate HTTPS origin; no path, query, credentials or fragment. }
+        devtoolsOrigin:
+          type: string
+          format: uri
+          description: The configured HTTPS origin excludes paths, query strings, credentials and fragments.
     BrowserDevToolsTicketRequest:
       type: object
       additionalProperties: false
