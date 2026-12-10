@@ -28,7 +28,8 @@
 .settings-history .account-section-heading{margin-top:0}
 .settings-history-list{border:1px solid var(--ui-border);border-radius:12px;background:var(--ui-surface);overflow:hidden}
 .settings-history-empty{padding:30px 22px;color:var(--ui-muted);font-size:.875rem}
-.settings-rental{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:18px 22px;border-bottom:1px solid var(--ui-border);font-size:.8125rem}
+.settings-rental{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:20px;padding:18px 22px;border-bottom:1px solid var(--ui-border);font-size:.8125rem}
+.settings-rental>.session-artifacts-disclosure{flex-basis:100%;width:100%}
 .settings-rental:last-child{border-bottom:0}
 .settings-rental>div{display:grid;gap:5px;min-width:0}
 .settings-rental strong{font-size:.875rem;overflow-wrap:anywhere;color:var(--ui-text)}

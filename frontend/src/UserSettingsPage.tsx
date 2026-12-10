@@ -15,6 +15,7 @@ import './UserSettingsPage.css';
 import { FormSaveActions } from './FormSaveActions';
 import { useNotifications } from './notifications';
 import { CrashSnapshotDialog } from './tools/PerformancePanel';
+import { SessionArtifacts } from './SessionArtifacts';
 
 type SettingsSection = 'profile' | 'appearance' | 'security' | 'keys' | 'notifications' | 'history';
 function settingsSections(): ReadonlyArray<readonly [SettingsSection, string]> { return [['profile', t('ui.359497aff53e')], ['appearance', t('ui.1731619efa3a')], ['security', t('ui.64e2a7500e34')], ['keys', t('ui.cc48c41eb523')], ['notifications', t('ui.d4baf8f6b173')], ['history', t('ui.d9603f333a4a')]]; }
@@ -342,6 +343,7 @@ export function UserSettingsPage({ user }: { user: User }) {
               {rental.hasCrash && can(user, 'sessions.console') &&
                 <button type="button" className="button subtle settings-rental-crash" onClick={() => setCrashSession(rental.sessionId)}>{t('performance.crash')}</button>}
             </div>
+            {section === 'history' && <SessionArtifacts sessionId={rental.sessionId} ownerId={rental.ownerUserId} user={user} />}
           </article>)}
       </div>
       {rentalCursor && <button className="button outline settings-more" type="button" onClick={() => void loadMoreRentals()} disabled={loadingMore}>{loadingMore ? t('ui.22a5d9112486') : t('ui.c6826c783794')}</button>}

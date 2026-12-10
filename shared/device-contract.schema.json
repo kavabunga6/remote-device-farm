@@ -6,20 +6,27 @@
     "DevicePlatform": {
       "type": "string",
       "enum": [
-        "android"
+        "android",
+        "web",
+        "ios"
       ]
     },
     "DeviceKind": {
       "type": "string",
       "enum": [
         "emulator",
-        "usb-android"
+        "usb-android",
+        "browser",
+        "ios-simulator"
       ]
     },
     "PhysicalDeviceKind": {
+      "description": "Inventory-backed resource kinds. The legacy PhysicalDeviceKind name is retained for API compatibility and includes virtual automation resources.",
       "type": "string",
       "enum": [
-        "usb-android"
+        "usb-android",
+        "browser",
+        "ios-simulator"
       ]
     },
     "DeviceCapability": {
@@ -39,7 +46,10 @@
         "network",
         "screenshot",
         "tunnel",
-        "ui"
+        "ui",
+        "webdriver",
+        "crash-reports",
+        "devtools"
       ]
     },
     "DeviceAvailability": {
@@ -83,6 +93,50 @@
     "DeviceDescriptor": {
       "type": "object",
       "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "usb-android"
+              ]
+            },
+            "platform": {
+              "enum": [
+                "android"
+              ]
+            }
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "browser"
+              ]
+            },
+            "platform": {
+              "enum": [
+                "web"
+              ]
+            }
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "ios-simulator"
+              ]
+            },
+            "platform": {
+              "enum": [
+                "ios"
+              ]
+            }
+          }
+        }
+      ],
       "required": [
         "kind",
         "platform",
@@ -136,6 +190,23 @@
           "minimum": 1,
           "maximum": 1000
         },
+        "browserName": {
+          "type": "string",
+          "enum": [
+            "chromium",
+            "chrome",
+            "firefox",
+            "edge"
+          ]
+        },
+        "browserVersion": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "browserProfile": {
+          "type": "string",
+          "maxLength": 40
+        },
         "capabilities": {
           "$ref": "#/definitions/DeviceCapabilities"
         },
@@ -163,6 +234,51 @@
     "DeviceProviderStatus": {
       "type": "object",
       "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "emulator",
+                "usb-android"
+              ]
+            },
+            "platform": {
+              "enum": [
+                "android"
+              ]
+            }
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "browser"
+              ]
+            },
+            "platform": {
+              "enum": [
+                "web"
+              ]
+            }
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "ios-simulator"
+              ]
+            },
+            "platform": {
+              "enum": [
+                "ios"
+              ]
+            }
+          }
+        }
+      ],
       "required": [
         "kind",
         "platform",

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { once } from 'node:events';
 import test from 'node:test';
 import express from 'express';
 import { Client as LdapClient } from 'ldapts';
@@ -17,6 +16,7 @@ import { createServerContext } from '../src/server-context.js';
 import { registerAdminRoutes } from '../src/routes/admin-routes.js';
 import { registerAuthRoutes } from '../src/routes/auth-routes.js';
 import { registerUserSettingsRoutes } from '../src/routes/user-settings-routes.js';
+import { listenHttp } from './support/listen-http.js';
 
 test('user settings, managed identity, password rotation, rental history and safe audit pagination', async () => {
   const database = new PGlite();
@@ -66,8 +66,7 @@ test('user settings, managed identity, password rotation, rental history and saf
       else { console.error(error); res.status(500).json({ code: 'internal_error' }); }
     });
     server = createServer(app);
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
+    await listenHttp(server);
     const address = server.address();
     assert.ok(address && typeof address !== 'string');
     const base = 'http://127.0.0.1:' + address.port;

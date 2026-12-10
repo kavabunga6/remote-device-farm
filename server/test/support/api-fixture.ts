@@ -1,4 +1,3 @@
-import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -17,6 +16,7 @@ import { ImageBuildWorker } from '../../src/image-build-worker.js';
 import { ImagePrewarmWorker } from '../../src/image-prewarm.js';
 import { ImageManagement } from '../../src/image-management.js';
 import { attachWebSocket } from '../../src/websocket.js';
+import { listenHttp } from './listen-http.js';
 
 export const credentials = { username: 'contract-admin', password: 'Synthetic-test-password-42' };
 export const memberCredentials = { username: 'contract-member', password: 'Synthetic-test-password-43' };
@@ -114,6 +114,7 @@ export async function apiFixture({ port = 0, origin }: { port?: number; origin?:
   const dir = await mkdtemp(path.join(os.tmpdir(), 'rdf-api-contract-'));
   const pool = testPool(new PGlite());
   let hub: TestAgent | undefined;
+  let cleanup: (() => Promise<void>) | undefined;
   try {
     const config = loadConfig({
       DATABASE_URL: 'postgresql://localhost/contract',
@@ -158,27 +159,14 @@ export async function apiFixture({ port = 0, origin }: { port?: number; origin?:
     });
     const server = createServer(app),
       stopWebSocket = attachWebSocket(server, context);
-    server.listen(port, '127.0.0.1');
-    await once(server, 'listening');
-    const address = server.address();
-    if (!address || typeof address === 'string') throw new Error('Listener address is unavailable');
-    const heartbeat = setInterval(
-      () => void pool.query("UPDATE hosts SET last_seen_at=now() WHERE id='contract-node'"),
-      10_000,
-    );
-    heartbeat.unref();
     const activeHub = hub;
+    let heartbeat: ReturnType<typeof setInterval> | undefined;
     let closed = false;
-    return {
-      app,
-      context,
-      pool,
-      hub,
-      url: `http://127.0.0.1:${address.port}`,
-      async close() {
-        if (closed) return;
-        closed = true;
-        clearInterval(heartbeat);
+    cleanup = async () => {
+      if (closed) return;
+      closed = true;
+      clearInterval(heartbeat);
+      try {
         await Promise.all([
           stopAuth(),
           stopApplicationLog(),
@@ -188,16 +176,39 @@ export async function apiFixture({ port = 0, origin }: { port?: number; origin?:
           adbPortBroker.stop(),
           activeHub.dispose(),
         ]);
+      } finally {
         server.closeAllConnections();
-        await new Promise<void>((resolve) => server.close(() => resolve()));
-        await pool.end();
-        await rm(dir, { recursive: true, force: true });
-      },
+        try {
+          if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
+        } finally {
+          try { await pool.end(); }
+          finally { await rm(dir, { recursive: true, force: true }); }
+        }
+      }
+    };
+    const url = await listenHttp(server, port);
+    heartbeat = setInterval(
+      () => void pool.query("UPDATE hosts SET last_seen_at=now() WHERE id='contract-node'"),
+      10_000,
+    );
+    heartbeat.unref();
+    return {
+      app,
+      context,
+      pool,
+      hub,
+      url,
+      close: cleanup,
     };
   } catch (error) {
-    await hub?.dispose();
-    await pool.end();
-    await rm(dir, { recursive: true, force: true });
+    if (cleanup) await cleanup();
+    else {
+      try { await hub?.dispose(); }
+      finally {
+        try { await pool.end(); }
+        finally { await rm(dir, { recursive: true, force: true }); }
+      }
+    }
     throw error;
   }
 }

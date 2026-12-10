@@ -1,5 +1,6 @@
 import { diagnostic } from './diagnostics.js';
 import { AgentStreams } from './agent-streams.js';
+import { AgentMedia } from './agent-media.js';
 import { normalizeProviderStatuses } from './generated/device-contract.js';
 import { AgentRequests, type PendingAgentRequest } from './agent-requests.js';
 import { ApiError } from './http-common.js';
@@ -20,7 +21,8 @@ import { cleanStartupProgress, storedStartupProgress, START_CANCEL_TIMEOUT_MS, t
 
 type Tunnel = { socket: WebSocket; sessionId: string; hostId: string };
 type DeviceTunnel = { socket: Socket; sessionId: string; hostId: string };
-type AgentLink = { ws: WebSocket; hostId: string; lastHeartbeat: number; policyVersion: number; preparingSessions: Set<string> };
+type AgentLink = { ws: WebSocket; hostId: string; generation: string; lastHeartbeat: number; policyVersion: number; preparingSessions: Set<string> };
+export type DevToolsAgentEvent = { hostId: string; generation: string; type: 'devtools-data' | 'devtools-closed' | 'devtools-agent-closed'; sessionId?: string; channelId?: string; data?: string };
 const liveAgent = (link: AgentLink | undefined): link is AgentLink =>
   !!link && link.ws.readyState === WebSocket.OPEN && Date.now() - link.lastHeartbeat <= 45_000;
 const MAX_RELAY_BUFFER = 4 * 1024 * 1024;
@@ -38,6 +40,7 @@ export class AgentHub {
   private readonly tunnels = new Map<string, Tunnel>();
   private readonly deviceTunnels = new Map<string, DeviceTunnel>();
   private readonly sessionClosedListeners = new Set<(sessionId: string) => void>();
+  private readonly devtoolsListeners = new Set<(event: DevToolsAgentEvent) => void>();
   private readonly sessionHosts = new Map<string, string>();
   private readonly policyRefreshInFlight = new Map<string, AgentLink>();
   private readonly policyRetryAfter = new Map<string, number>();
@@ -49,9 +52,13 @@ export class AgentHub {
   private stopping?: Promise<void>;
 
   private readonly streams: AgentStreams;
+  private readonly media: AgentMedia;
 
   constructor(private readonly pool: Pool) {
     this.streams = new AgentStreams(this);
+    this.media = new AgentMedia(pool, this.sessionHosts,
+      link => !this.stopped && this.agents.get(link.hostId) === link && link.ws.readyState === WebSocket.OPEN,
+      (sessionId, hostId, message) => this.streams.relay(sessionId, hostId, message));
     this.staleTimer = setInterval(() => this.closeStaleAgents(), 15_000);
     this.staleTimer.unref();
   }
@@ -64,6 +71,7 @@ export class AgentHub {
   dispose(): Promise<void> {
     if (this.stopping) return this.stopping;
     this.stopped = true;
+    for (const link of this.agents.values()) this.devtoolsAgentClosed(link);
     clearInterval(this.staleTimer);
     const sockets = new Set([...this.agentSockets.keys(), ...[...this.agents.values()].map(link => link.ws)]);
     for (const timer of this.agentSockets.values()) clearTimeout(timer);
@@ -76,7 +84,9 @@ export class AgentHub {
     this.tunnels.clear();
     this.deviceTunnels.clear();
     this.sessionClosedListeners.clear();
+    this.devtoolsListeners.clear();
     this.sessionHosts.clear();
+    this.media.dispose();
     this.locallyStartedSessions.clear();
     this.policyRefreshInFlight.clear();
     this.policyRetryAfter.clear();
@@ -121,7 +131,19 @@ export class AgentHub {
     if (message.type === 'session-log') return this.onSessionLogMessage(ws, link, message);
     if (message.type === 'startup-progress') return this.onStartupProgressMessage(ws, link, message);
     if (message.type === 'result') return this.onResultMessage(ws, message);
-    if (['frame', 'video-config', 'video-frame', 'audio-config', 'audio-frame', 'audio-unavailable'].includes(String(message.type))) return this.onMediaMessage(link, message);
+    if (message.type === 'devtools-data' || message.type === 'devtools-closed') {
+      if (typeof message.sessionId !== 'string' || typeof message.channelId !== 'string' ||
+          !/^[a-f0-9-]{36}$/i.test(message.sessionId) || !/^[a-f0-9-]{36}$/i.test(message.channelId)) return;
+      if (message.type === 'devtools-data' && (typeof message.data !== 'string' || Buffer.byteLength(message.data) > 8 * 1024 * 1024)) {
+        ws.close(1009, 'DevTools message too large'); return;
+      }
+      const event: DevToolsAgentEvent = { hostId: link.hostId, generation: link.generation, type: message.type,
+        sessionId: message.sessionId, channelId: message.channelId,
+        ...(message.type === 'devtools-data' ? { data: message.data as string } : {}) };
+      for (const listener of this.devtoolsListeners) listener(event);
+      return;
+    }
+    if (['frame', 'video-config', 'video-frame', 'video-error', 'audio-config', 'audio-frame', 'audio-unavailable'].includes(String(message.type))) return this.onMediaMessage(link, message);
     if (message.type === 'tunnel-data') return this.onTunnelDataMessage(link, message);
     if (message.type === 'tunnel-close') return this.onTunnelCloseMessage(link, message);
   }
@@ -151,7 +173,8 @@ export class AgentHub {
     });
     await this.storeDevices(hostId, message.providers);
     if (this.stopped || ws.readyState >= WebSocket.CLOSING) return;
-    const link = { ws, hostId, lastHeartbeat: Date.now(), policyVersion, preparingSessions: new Set<string>() };
+    if (existing) this.devtoolsAgentClosed(existing);
+    const link = { ws, hostId, generation: randomUUID(), lastHeartbeat: Date.now(), policyVersion, preparingSessions: new Set<string>() };
     this.agents.set(hostId, link);
     // A brief transport reconnect must not cancel a long preparation already running on this node.
     for (const pending of this.pending.values()) if (pending.action === 'start' && pending.hostId === hostId) pending.ws = ws;
@@ -169,7 +192,7 @@ export class AgentHub {
     if (Array.isArray(message.activeSessions)) {
       const reported = parseActiveSessions(message.activeSessions);
       link.preparingSessions = new Set([...reported].filter(([, item]) => item.preparing).map(([id]) => id));
-      const known = await this.pool.query(`SELECT id,state FROM sessions WHERE host_id=$1 AND state IN ('starting','running','stopping')`, [hostId]);
+      const known = await this.pool.query(`SELECT id,state,device_kind FROM sessions WHERE host_id=$1 AND state IN ('starting','running','stopping')`, [hostId]);
       const knownIds = new Set<string>();
       for (const row of known.rows) {
         knownIds.add(row.id);
@@ -178,8 +201,15 @@ export class AgentHub {
           const active = reported.get(row.id)!;
           await this.storeSessionCapabilities(row.id, active);
           if (active.preparing) { await this.releaseStaleStartingSession(row.id); continue; }
+          if (['browser', 'ios-simulator'].includes(row.device_kind) && (!active.ready || !active.details?.capabilities?.includes('webdriver'))) {
+            if (row.state === 'running') {
+              await this.pool.query("UPDATE sessions SET state='stopping' WHERE id=$1 AND state='running'", [row.id]);
+              this.stopSession(hostId, row.id, true);
+            } else await this.releaseStaleStartingSession(row.id);
+            continue;
+          }
           if (row.state === 'starting' && this.hasPendingStart(row.id)) {
-            this.completeRecoveredStart(link, row.id, active);
+            this.completeRecoveredStart(link, row.id, active, row.device_kind);
             continue;
           }
           await this.pool.query(
@@ -241,7 +271,7 @@ export class AgentHub {
       const active = parseActiveSessions(message.activeSessions);
       const previouslyPreparing = link.preparingSessions;
       link.preparingSessions = new Set([...active].filter(([, item]) => item.preparing).map(([id]) => id));
-      const sessions = await this.pool.query(`SELECT id,state FROM sessions WHERE host_id=$1 AND state IN ('starting','running','stopping')`, [link.hostId]);
+      const sessions = await this.pool.query(`SELECT id,state,device_kind FROM sessions WHERE host_id=$1 AND state IN ('starting','running','stopping')`, [link.hostId]);
       const knownIds = new Set<string>();
       for (const row of sessions.rows) {
         knownIds.add(row.id);
@@ -257,9 +287,16 @@ export class AgentHub {
           const reported = active.get(row.id)!;
           await this.storeSessionCapabilities(row.id, reported);
           if (reported.preparing) { await this.releaseStaleStartingSession(row.id); continue; }
+          if (['browser', 'ios-simulator'].includes(row.device_kind) && (!reported.ready || !reported.details?.capabilities?.includes('webdriver'))) {
+            if (row.state === 'running') {
+              await this.pool.query("UPDATE sessions SET state='stopping' WHERE id=$1 AND state='running'", [row.id]);
+              this.stopSession(link.hostId, row.id, true);
+            } else await this.releaseStaleStartingSession(row.id);
+            continue;
+          }
           if (row.state === 'starting') {
             if (this.hasPendingStart(row.id)) {
-              this.completeRecoveredStart(link, row.id, reported);
+              this.completeRecoveredStart(link, row.id, reported, row.device_kind);
               continue;
             }
             const updated = await this.pool.query(
@@ -401,22 +438,18 @@ export class AgentHub {
       if (message.ok === true) entry.resolve((message.data && typeof message.data === 'object') ? message.data as Record<string, unknown> : {});
       else entry.reject(typeof message.code === 'string' && message.code.startsWith('input_')
         ? new StreamInputError(message.code, String(message.error || 'Input rejected'))
+        : message.code === 'browser_devtools_unavailable' && entry.action.startsWith('devtools-')
+          ? new ApiError(503, 'browser_devtools_unavailable', uiMessage('api.provider_unavailable'))
         : message.code === 'performance_busy'
           ? new ApiError(409, message.code, uiMessage('performance.busy'))
-        : message.code === 'device_capability_unavailable'
-          ? new ApiError(409, message.code, uiMessage('api.device_capability_unavailable', {}, 'en'))
+        : message.code === 'device_capability_unavailable' || message.code === 'capability_unavailable'
+          ? new ApiError(409, 'device_capability_unavailable', uiMessage('api.device_capability_unavailable', {}, 'en'))
           : new Error(String(message.error || 'agent rejected command')));
     });
   }
 
-  private async onMediaMessage(link: AgentLink, message: Record<string, unknown>): Promise<void> {
-    const sessionId = String(message.sessionId || '');
-    if (!await this.belongsToHost(sessionId, link.hostId)) return;
-    if (message.type === 'audio-unavailable') await this.pool.query('UPDATE sessions SET audio_enabled=false WHERE id=$1', [sessionId]);
-    if (typeof message.data === 'string' && message.data.length > 12_000_000) return;
-    this.streams.relay(sessionId, link.hostId, message);
-    return;
-
+  private onMediaMessage(link: AgentLink, message: Record<string, unknown>): Promise<void> | void {
+    return this.media.receive(link, message);
   }
 
   private async onTunnelDataMessage(link: AgentLink, message: Record<string, unknown>): Promise<void> {
@@ -504,25 +537,50 @@ export class AgentHub {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'alert-ack', id }));
   }
 
-  private async belongsToHost(sessionId: string, hostId: string): Promise<boolean> {
-    if (this.sessionHosts.get(sessionId) === hostId) return true;
-    const result = await this.pool.query(
-      `SELECT host_id FROM sessions WHERE id=$1 AND state IN ('starting','running')`, [sessionId],
-    );
-    if (result.rows[0]?.host_id !== hostId) return false;
-    this.sessionHosts.set(sessionId, hostId);
-    return true;
-  }
-
-  async command(hostId: string, sessionId: string, action: string, params: Record<string, unknown>, timeoutMs = 30_000, input?: InputMetadata, signal?: AbortSignal): Promise<Record<string, unknown>> {
+  async command(hostId: string, sessionId: string, action: string, params: Record<string, unknown>, timeoutMs = 30_000, input?: InputMetadata, signal?: AbortSignal, notAfter?: number): Promise<Record<string, unknown>> {
     if (this.stopped) throw new Error(diagnostic('agent.da4390b715'));
     const agent = this.agents.get(hostId);
     if (!liveAgent(agent)) throw new ApiError(503, 'agent_offline', uiMessage('api.agent_offline'));
     if (action === 'start') this.locallyStartedSessions.add(sessionId);
+    const now = Date.now();
+    // The trusted HTTP admission ceiling cannot be extended by dispatch latency
+    // or by an untrusted deadlineAt inside command params.
+    const deadlineAt = action === 'webdriver' || action === 'browser-input' || ['ios-control', 'ios-crashes', 'ios-inspect'].includes(action) || action.startsWith('ios-app-') || action.startsWith('devtools-') ? Math.min(now + timeoutMs, notAfter ?? Infinity) : undefined;
+    if (deadlineAt !== undefined) {
+      if (!Number.isSafeInteger(deadlineAt) || deadlineAt <= now) throw new ApiError(409, 'session_inactive', uiMessage('ui.9fa6e8e66b25'));
+      timeoutMs = deadlineAt - now;
+    }
     return this.pending.request({ ws: agent.ws, hostId, sessionId, action }, timeoutMs, (id, fail) => {
-      agent.ws.send(JSON.stringify({ type: 'command', id, sessionId, action, params, ...(input ? { input } : {}) }),
+      const payload = JSON.stringify({ type: 'command', id, sessionId, action, params,
+        ...(deadlineAt === undefined ? {} : { deadlineAt }), ...(input ? { input } : {}) });
+      if (action.startsWith('devtools-') && agent.ws.bufferedAmount + Buffer.byteLength(payload) > 18 * 1024 * 1024) {
+        fail(new Error('browser_devtools_backpressure')); return;
+      }
+      agent.ws.send(payload,
         error => { if (error) fail(error); });
     }, signal);
+  }
+
+  /** Bind cancellation to an already dispatched browser RPC, never a replacement agent link.
+   * This can stop worker side effects even while SQL is unavailable. It deliberately does not
+   * release a session or slot: durable reconciliation still owns confirmed resource release.
+   */
+  captureBrowserCommandCancellation(hostId: string, sessionId: string, signal: AbortSignal): (() => Promise<void>) | undefined {
+    const request = [...this.pending.values()].find(entry => entry.hostId === hostId && entry.sessionId === sessionId &&
+      entry.signal === signal && (['webdriver', 'browser-input', 'ios-control', 'ios-inspect', 'ios-crashes'].includes(entry.action) || entry.action.startsWith('ios-app-')));
+    if (!request) return undefined;
+    const ws = request.ws;
+    let task: Promise<void> | undefined;
+    return () => {
+      if (task) return task;
+      task = this.pending.request({ ws, hostId, sessionId, action: 'kill' }, START_CANCEL_TIMEOUT_MS, (id, fail) => {
+        if (this.stopped || ws.readyState !== WebSocket.OPEN) { fail(new Error('browser_cancellation_unavailable')); return; }
+        ws.send(JSON.stringify({ type: 'command', id, sessionId, action: 'kill', params: {} }),
+          error => { if (error) fail(error); });
+      }).then(() => {});
+      this.trackAgentTask(task);
+      return task;
+    };
   }
 
   private schedulePolicyApply(link: AgentLink, phase: 'apply' | 'refresh'): void {
@@ -571,15 +629,17 @@ export class AgentHub {
   }
 
   private completeRecoveredStart(link: AgentLink, sessionId: string,
-    active: ActiveSessionReport): void {
-    // A restarted agent has lost its original RPC, but only an explicit Android
-    // boot check may replace that response. A transport reconnect still preparing
-    // its container must retain the original promise and deadline.
-    if (active.preparing || !active.bootReady || !active.containerId || this.agents.get(link.hostId) !== link) return;
+    active: ActiveSessionReport, kind: string): void {
+    // Android still requires a boot-checked container. Only the explicit WebDriver
+    // resource kinds can recover from generic readiness without a container.
+    const ready = ['browser', 'ios-simulator'].includes(kind)
+      ? active.ready && active.details?.capabilities?.includes('webdriver')
+      : active.bootReady && !!active.containerId;
+    if (active.preparing || !ready || this.agents.get(link.hostId) !== link) return;
     for (const [id, pending] of this.pending) {
       if (pending.action !== 'start' || pending.sessionId !== sessionId || pending.hostId !== link.hostId || pending.ws !== link.ws) continue;
       this.trackAgentTask(this.pending.complete(id, entry => {
-        entry.resolve({ containerId: active.containerId, networkEnabled: active.networkEnabled, ...active.details });
+        entry.resolve({ ...(active.containerId ? { containerId: active.containerId } : {}), ready: active.ready, networkEnabled: active.networkEnabled, ...active.details });
       }));
     }
   }
@@ -590,6 +650,20 @@ export class AgentHub {
 
   hasAgent(hostId: string): boolean {
     return liveAgent(this.agents.get(hostId));
+  }
+
+  agentGeneration(hostId: string): string | undefined {
+    const link = this.agents.get(hostId);
+    return liveAgent(link) ? link.generation : undefined;
+  }
+
+  onDevTools(listener: (event: DevToolsAgentEvent) => void): () => void {
+    if (!this.stopped) this.devtoolsListeners.add(listener);
+    return () => { this.devtoolsListeners.delete(listener); };
+  }
+
+  private devtoolsAgentClosed(link: AgentLink): void {
+    for (const listener of this.devtoolsListeners) listener({ type: 'devtools-agent-closed', hostId: link.hostId, generation: link.generation });
   }
 
   disconnectHost(hostId: string): void {
@@ -607,6 +681,10 @@ export class AgentHub {
   requestKeyframe(sessionId: string, hostId: string, viewer: WebSocket): boolean { return this.streams.requestKeyframe(sessionId, hostId, viewer); }
 
   refreshStream(sessionId: string, hostId: string): void { return this.streams.refreshStream(sessionId, hostId); }
+
+  registerMediaConsumer(sessionId: string, hostId: string, listener: import('./agent-streams.js').MediaConsumer): () => void {
+    return this.streams.registerMediaConsumer(sessionId, hostId, listener);
+  }
 
   onSessionClosed(listener: (sessionId: string) => void): () => void {
     if (!this.stopped) this.sessionClosedListeners.add(listener);
@@ -698,6 +776,7 @@ export class AgentHub {
 
   closeSessionChannels(sessionId: string): void {
     this.sessionHosts.delete(sessionId);
+    this.media.cleanupSession(sessionId);
     for (const listener of this.sessionClosedListeners) listener(sessionId);
     for (const [id, tunnel] of this.deviceTunnels) {
       if (tunnel.sessionId !== sessionId) continue;
@@ -790,6 +869,8 @@ export class AgentHub {
   }
 
   private async agentClosed(link: AgentLink): Promise<void> {
+    this.devtoolsAgentClosed(link);
+    this.media.cleanupLink(link);
     if (this.agents.get(link.hostId) !== link) return;
     this.agents.delete(link.hostId);
     this.pending.rejectWhere(pending => pending.ws === link.ws && pending.action !== 'start', new Error(diagnostic('agent.c74f3d49fe')));

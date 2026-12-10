@@ -1,9 +1,11 @@
 import { diagnostic } from './diagnostics.js';
 import { loadAppStoreConfig, type AppStoreConfig } from './app-store.js';
+import { loadArtifactConfig, type ArtifactConfig } from './artifact-model.js';
 
 export type AuthMode = 'local' | 'ldap' | 'oidc' | 'none';
 
 export type Config = {
+  artifacts?: ArtifactConfig;
   // App library and install-from-URL.
   apps: AppStoreConfig;
   port: number;
@@ -13,6 +15,8 @@ export type Config = {
   bootstrapAgentId: string;
   adminToken?: string;
   publicUrl?: string;
+  // Isolated, self-hosted DevTools UI; never a general farm API/CORS origin.
+  devtoolsOrigin?: string;
   localAdminUsername?: string;
   localAdminPassword?: string;
   adminSubjects: Set<string>;
@@ -77,6 +81,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const allowedOrigins = new Set<string>();
   if (publicUrl) allowedOrigins.add(new URL(publicUrl).origin);
   if (env.FRONTEND_ORIGIN) allowedOrigins.add(new URL(env.FRONTEND_ORIGIN).origin);
+  let devtoolsOrigin: string | undefined;
+  if (env.DEVTOOLS_ORIGIN || publicUrl) {
+    const value = new URL(env.DEVTOOLS_ORIGIN || publicUrl!);
+    if (!env.DEVTOOLS_ORIGIN) { value.protocol = 'https:'; value.port = '8444'; value.pathname = '/'; value.search = ''; value.hash = ''; }
+    if (value.protocol !== 'https:' || value.username || value.password ||
+        value.pathname !== '/' || value.search || value.hash || allowedOrigins.has(value.origin))
+      throw new Error('invalid_devtools_origin');
+    devtoolsOrigin = value.origin;
+  }
   let adbPorts: Config['adbPorts'];
   if (env.ADB_PUBLIC_HOST || env.ADB_PORT_START || env.ADB_PORT_COUNT) {
     const start = Number(env.ADB_PORT_START);
@@ -104,6 +117,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const metricsToken = env.METRICS_TOKEN || undefined;
   if (metricsToken !== undefined && metricsToken.length < 16) throw new Error(diagnostic('config.05898c8f2f'));
   return {
+    artifacts: loadArtifactConfig(env),
     port,
     databaseUrl: env.DATABASE_URL,
     authMode,
@@ -111,6 +125,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     bootstrapAgentId: env.BOOTSTRAP_AGENT_ID,
     adminToken: env.ADMIN_TOKEN,
     publicUrl,
+    devtoolsOrigin,
     localAdminUsername: env.LOCAL_ADMIN_USERNAME,
     localAdminPassword: env.LOCAL_ADMIN_PASSWORD,
     adminSubjects: new Set((env.ADMIN_SUBJECTS || '').split(',').map(v => v.trim()).filter(Boolean)),

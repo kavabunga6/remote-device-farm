@@ -37,7 +37,7 @@ async function fixture(page: Page, options: { gpuHost?: boolean; slotMemoryMb?: 
     return route.fulfill({ status: 400, json: { error: { code: 'test_only', message: 'Тест: очередь перехвачена' } } });
   });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Новая сессия', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Android', exact: true }).click();
   const modal = page.getByRole('dialog', { name: 'Новая сессия' });
   await expect(modal.getByRole('button', { name: options.initialBusy ? 'Встать в очередь' : 'Запустить', exact: true })).toBeEnabled();
   return { modal, requests, queued, state };
@@ -76,7 +76,7 @@ test('GPU toggle keeps one image and resource limit and sends the chosen mode', 
   await modal.getByRole('button', { name: 'Отмена', exact: true }).click();
   const pageErrors = page.locator('body > .notification-stack .notification-error');
   await expect(pageErrors).toHaveCount(2);
-  await page.getByRole('button', { name: 'Новая сессия', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Android', exact: true }).click();
   await expect(modal.locator('.notification-error')).toHaveCount(0);
   await expect(pageErrors).toHaveCount(2);
 });

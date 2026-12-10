@@ -1,15 +1,25 @@
 import { diagnostic } from './diagnostics.js';
 import { uiMessage } from './messages.js';
-import { mergeLaunchStorage, type LaunchOptions } from './launch-options.js';
+import type { LaunchOptions } from './launch-options.js';
 import type { Pool } from 'pg';
 import type { AgentHub } from './agent.js';
 import type { Config } from './config.js';
 import { recordAuditEvent } from './audit.js';
-import { ApiError } from './http-common.js';
 import { notifyUser, pruneNotifications } from './notifications.js';
 import { createSession } from './session-create.js';
 import type { GpuMode } from './gpu-modes.js';
 import type { LifecyclePolicy } from './session-lifecycle.js';
+import { createDeviceSession, type NewDeviceSession } from './device-session.js';
+import { resourcePage } from './resource-catalog.js';
+import { allocateResources, assignmentState, createQueuedSession, waitingEntry, type WaitingEntry, type AssignDecision } from './resource-allocation.js';
+import type { MatchResource } from './resource-matching.js';
+import type { ResourceSelector } from './resource-selector.js';
+import { assertPermission, roleForUser } from './permissions.js';
+import { assertProfileAllowed } from './session-policy.js';
+import { ApiError } from './http-common.js';
+import { stopAbandonedResource } from './resource-requests.js';
+export { assignWaiting } from './resource-allocation.js';
+export { queuePosition } from './resource-matching.js';
 
 export const MAX_QUEUE_ENTRIES_PER_USER = 3;
 export const EXPIRING_WARNING_MINUTES = 5;
@@ -21,69 +31,25 @@ export type DispatcherDeps = {
   config: Pick<Config, 'queueTtlMinutes' | 'maxSessionsPerUser'> & Partial<Config>;
   policy: LifecyclePolicy;
   // Injected in tests.
-  create?: (user: { id: string; role: string }, input: { hostId: string; profileId: string; launchOptions?: LaunchOptions; gpuMode?: GpuMode; adbKeyId?: string | null; leaseTtlSeconds?: number; label?: string | null; sessionId: string }) => Promise<string>;
+  create?: (user: { id: string; role: string }, input: { hostId: string; profileId: string; launchOptions?: LaunchOptions; gpuMode?: GpuMode; adbKeyId?: string | null; leaseTtlSeconds?: number; label?: string | null; sessionId: string; selector?: ResourceSelector }) => Promise<string>;
+  createInventory?: (user: { id: string; role: string }, input: NewDeviceSession & { sessionId: string }) => Promise<string>;
 };
 
-type WaitingEntry = { id: string; userId: string; role: string; username: string; profileId: string; launchOptions?: LaunchOptions; gpuMode?: GpuMode; adbKeyId?: string | null; leaseTtlSeconds?: number; hostId: string | null; label: string | null };
-
-// Number of earlier waiting entries that compete for the same slots, plus one.
-// Slots belong to hosts, so entries compete when either accepts any host or both name the same host.
-export function queuePosition(
-  waiting: Array<{ id: string; hostId: string | null }>, entryId: string,
-): number {
-  const index = waiting.findIndex(entry => entry.id === entryId);
-  if (index < 0) return 0;
-  const mine = waiting[index]!;
-  let position = 1;
-  for (let i = 0; i < index; i++) {
-    const other = waiting[i]!;
-    if (other.hostId === null || mine.hostId === null || other.hostId === mine.hostId) position++;
-  }
-  return position;
-}
-
-type AssignState = { starved: Set<string>; overLimit: Set<string> };
-const assignmentState = (): AssignState => ({ starved: new Set(), overLimit: new Set() });
-
-type AssignDecision = { kind: 'assigned'; sessionId: string; hostId: string } | { kind: 'skipped' } | { kind: 'cancel'; code: string };
-
-// One pass over the waiting list in FIFO order. A host that an older entry could not get a slot on stays
-// reserved for that entry, so a younger entry never overtakes it on that host.
-export async function assignWaiting(
-  entries: WaitingEntry[], hosts: string[],
-  tryCreate: (entry: WaitingEntry, hostId: string) => Promise<string>,
-  onResult: (entry: WaitingEntry, decision: AssignDecision) => Promise<void>,
-  state: AssignState = assignmentState(),
-): Promise<void> {
-  const { starved, overLimit } = state;
-  for (const entry of entries) {
-    if (overLimit.has(entry.userId)) continue;
-    const candidates = (entry.hostId ? [entry.hostId] : hosts).filter(host => hosts.includes(host) && !starved.has(host));
-    let decision: AssignDecision = { kind: 'skipped' };
-    for (const hostId of candidates) {
-      try {
-        decision = { kind: 'assigned', sessionId: await tryCreate(entry, hostId), hostId };
-        break;
-      } catch (error) {
-        const code = error instanceof ApiError ? error.code : '';
-        if (code === 'no_free_slots') starved.add(hostId);
-        else if (code === 'session_limit') { overLimit.add(entry.userId); break; }
-        else if (code === 'storage_out_of_range' || code === 'resources_out_of_range' || code === 'invalid_launch_options' || code === 'profile_not_found' || code === 'profile_image_not_ready' || code === 'adb_key_not_found' || code === 'unsupported_profile_image' || (error instanceof ApiError && error.status === 403)) { decision = { kind: 'cancel', code: code || 'queue_not_allowed' }; break; }
-        // agent_offline, host_unavailable, profile_too_large, gpu_unavailable: try the next host.
-      }
-    }
-    if (decision.kind !== 'skipped') await onResult(entry, decision);
-  }
-}
-
 async function onlineHosts(pool: Pool, hub: DispatcherDeps['hub']): Promise<string[]> {
-  const { rows } = await pool.query(
-    `SELECT h.id, h.slots - (SELECT count(*) FROM host_slots s WHERE s.host_id=h.id AND s.session_id IS NOT NULL) AS free
-     FROM hosts h
-     WHERE h.status='online' AND NOT h.disabled AND h.removed_at IS NULL AND h.last_seen_at > now() - interval '45 seconds'
-     ORDER BY free DESC, h.id`,
-  );
-  return rows.map(row => String(row.id)).filter(id => hub.hasAgent(id));
+  const available: Array<{ id: string; free: number }> = [];
+  let after = '';
+  const upper = (await pool.query('SELECT max(id) AS id FROM hosts')).rows[0]?.id ?? '';
+  do {
+    const { rows } = await pool.query(
+      `SELECT h.id, (SELECT count(*) FROM host_slots s WHERE s.host_id=h.id AND s.session_id IS NULL) AS free
+       FROM hosts h
+       WHERE h.status='online' AND NOT h.disabled AND h.removed_at IS NULL AND h.last_seen_at > now() - interval '45 seconds'
+         AND h.id>$1 AND h.id<=$2 ORDER BY h.id LIMIT 200`, [after, upper],
+    );
+    available.push(...rows.filter(row => hub.hasAgent(String(row.id))).map(row => ({ id: String(row.id), free: Number(row.free) })));
+    if (rows.length < 200) return available.sort((a, b) => b.free - a.free).map(row => row.id);
+    after = String(rows.at(-1)!.id);
+  } while (true);
 }
 
 // A claim records the future session id before creation. After a crash, an existing session wins;
@@ -91,9 +57,9 @@ async function onlineHosts(pool: Pool, hub: DispatcherDeps['hub']): Promise<stri
 async function recoverAssigned(pool: Pool): Promise<void> {
   await pool.query(
     `UPDATE queue_entries q SET
-       state=CASE WHEN q.expires_at<=now() THEN 'expired' ELSE 'waiting' END,
+       state=CASE WHEN q.cancel_requested THEN 'cancelled' WHEN q.expires_at<=now() THEN 'expired' ELSE 'waiting' END,
        session_id=NULL,claimed_at=NULL,
-       resolved_at=CASE WHEN q.expires_at<=now() THEN now() ELSE NULL END
+       resolved_at=CASE WHEN q.cancel_requested OR q.expires_at<=now() THEN now() ELSE NULL END
      WHERE q.state='assigned' AND q.resolved_at IS NULL AND COALESCE(q.claimed_at,q.created_at)<now()-interval '2 minutes'
        AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id=q.session_id)
        AND NOT EXISTS (SELECT 1 FROM rental_history r WHERE r.session_id=q.session_id)`,
@@ -110,15 +76,15 @@ async function notifyAssigned(pool: Pool): Promise<void> {
   const pending = await pool.query(
     `SELECT q.user_id,q.session_id,p.name
      FROM queue_entries q JOIN sessions s ON s.id=q.session_id
-     JOIN profiles p ON p.id=q.profile_id
+     LEFT JOIN profiles p ON p.id=s.profile_id
      WHERE q.state='assigned' AND NOT EXISTS (
        SELECT 1 FROM notifications n WHERE n.session_id=q.session_id AND n.kind='queue.assigned')
      ORDER BY q.created_at,q.id LIMIT ${MAX_SCAN}`,
   );
   for (const row of pending.rows) {
     await notifyUser(pool, String(row.user_id), {
-      kind: 'queue.assigned', title: uiMessage('ui.b1f8d0f9fa2e'),
-      body: uiMessage('ui.bc5fd0c83e94', { p0: row.name }).trim(), sessionId: String(row.session_id),
+      kind: 'queue.assigned', title: uiMessage('ui.bc915d25ff15'),
+      body: uiMessage('ui.bc5fd0c83e94', { p0: row.name ?? '' }).trim(), sessionId: String(row.session_id),
     });
   }
 }
@@ -126,6 +92,8 @@ async function notifyAssigned(pool: Pool): Promise<void> {
 export async function runQueuePass(deps: DispatcherDeps): Promise<void> {
   const { pool } = deps;
   await recoverAssigned(pool);
+  const abandoned = await pool.query("SELECT id FROM queue_entries WHERE cancel_requested AND state='assigned'");
+  for (const row of abandoned.rows) await stopAbandonedResource(deps, String(row.id));
   await pool.query(
     "UPDATE queue_entries SET state='expired',resolved_at=now() WHERE state='waiting' AND expires_at <= now()",
   );
@@ -140,22 +108,26 @@ export async function runQueuePass(deps: DispatcherDeps): Promise<void> {
 
 type QueueCursor = { id: string; created: string };
 
-function waitingEntry(row: Record<string, unknown>): WaitingEntry {
-  return {
-    id: String(row.id), userId: String(row.user_id), role: String(row.role), username: String(row.username),
-    profileId: String(row.profile_id), hostId: row.host_id ? String(row.host_id) : null,
-    label: row.label ? String(row.label) : null,
-    launchOptions: mergeLaunchStorage(row.launch_options ?? {}, { diskGb: row.disk_gb == null ? undefined : Number(row.disk_gb), sdcardGb: row.sdcard_gb == null ? undefined : Number(row.sdcard_gb) }),
-    adbKeyId: row.adb_key_id == null ? null : String(row.adb_key_id),
-    leaseTtlSeconds: row.lease_ttl_seconds == null ? undefined : Number(row.lease_ttl_seconds),
-    gpuMode: row.gpu_mode === 'nvidia' ? 'nvidia' : row.gpu_mode === 'software' ? 'software' : undefined,
-  };
-}
-
 async function dispatchPages(deps: DispatcherDeps, hosts: string[], boundary: QueueCursor): Promise<void> {
   const state = assignmentState();
   const create = deps.create ?? ((user, input) => createSession(
     { pool: deps.pool, hub: deps.hub as AgentHub, config: deps.config as Config }, user, input));
+  const createInventory = deps.createInventory ?? ((user, input) => createDeviceSession(
+    { pool: deps.pool, hub: deps.hub as AgentHub, config: deps.config as Config }, user, input));
+  const catalogue = async function* (entry: WaitingEntry) {
+    let cursor: string | undefined;
+    do {
+      const role = await roleForUser(deps.pool, entry.userId);
+      if (!role) throw new ApiError(403, 'permission_denied', uiMessage('roles.permissionDenied'));
+      const user = { id: entry.userId, role: role.roleBuiltin === 'admin' ? 'admin' : 'user', ...role };
+      assertPermission(user, 'sessions.create');
+      const target = entry.selector?.kind === 'emulator' ? entry.selector.profileId : `device-${entry.selector?.kind}`;
+      if (target) await assertProfileAllowed(deps.pool, user, target);
+      const page = await resourcePage(deps.pool, user, { includeBusy: false, selector: entry.selector, cursor });
+      yield page.resources;
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor);
+  };
   let after: QueueCursor | undefined;
   do {
     const waiting = await deps.pool.query(
@@ -168,35 +140,21 @@ async function dispatchPages(deps: DispatcherDeps, hosts: string[], boundary: Qu
       [after?.created ?? null, after?.id ?? null, boundary.created, boundary.id],
     );
     if (!waiting.rows.length) return;
-    await assignWaiting(waiting.rows.map(waitingEntry), hosts,
-      (entry, hostId) => createQueuedSession(deps.pool, create, entry, hostId),
-      (entry, decision) => resolveQueueEntry(deps.pool, entry, decision), state);
-    if (waiting.rows.length < MAX_SCAN || state.starved.size === hosts.length) return;
+    await allocateResources(waiting.rows.map(waitingEntry), hosts, catalogue,
+      (entry, resource) => createQueuedSession(deps.pool, entry, user => resource.kind === 'emulator'
+        ? create(user, { hostId: resource.hostId, profileId: resource.profileId!, launchOptions: entry.launchOptions,
+          gpuMode: entry.gpuMode, adbKeyId: entry.adbKeyId, leaseTtlSeconds: entry.leaseTtlSeconds, label: entry.label, sessionId: entry.id, selector: entry.selector })
+        : createInventory(user, { hostId: resource.hostId, kind: resource.kind as NewDeviceSession['kind'],
+          deviceId: resource.deviceId!, sessionId: entry.id, label: entry.label, leaseTtlSeconds: entry.leaseTtlSeconds, selector: entry.selector })),
+      async (entry, decision) => {
+        await resolveQueueEntry(deps.pool, entry, decision);
+        if (decision.kind === 'assigned') await stopAbandonedResource(deps, entry.id);
+      }, state);
+    if (waiting.rows.length < MAX_SCAN) return;
     // Text preserves PostgreSQL microseconds that a JavaScript Date would truncate.
     const last = waiting.rows.at(-1)!;
     after = { id: String(last.id), created: String(last.cursor_created_at) };
   } while (true);
-}
-
-async function createQueuedSession(pool: Pool, create: NonNullable<DispatcherDeps['create']>, entry: WaitingEntry, hostId: string): Promise<string> {
-  const claim = await pool.query(
-    "UPDATE queue_entries SET state='assigned',session_id=id,claimed_at=now() WHERE id=$1 AND state='waiting' RETURNING id",
-    [entry.id],
-  );
-  if (!claim.rowCount) throw new ApiError(409, 'queue_entry_gone', uiMessage('ui.a575eeaa6cc5', {}, 'en'));
-  try {
-    return await create({ id: entry.userId, role: entry.role },
-      { hostId, profileId: entry.profileId, launchOptions: entry.launchOptions, gpuMode: entry.gpuMode, adbKeyId: entry.adbKeyId, leaseTtlSeconds: entry.leaseTtlSeconds, label: entry.label, sessionId: entry.id });
-  } catch (error) {
-    // A synchronous error after the session transaction committed must not free this claim.
-    const existing = await pool.query('SELECT id FROM sessions WHERE id=$1 UNION ALL SELECT session_id AS id FROM rental_history WHERE session_id=$1', [entry.id]);
-    if (existing.rowCount) return entry.id;
-    await pool.query(
-      "UPDATE queue_entries SET state='waiting',session_id=NULL,claimed_at=NULL WHERE id=$1 AND state='assigned' AND session_id=$1",
-      [entry.id],
-    );
-    throw error;
-  }
 }
 
 async function resolveQueueEntry(pool: Pool, entry: WaitingEntry, decision: AssignDecision): Promise<void> {

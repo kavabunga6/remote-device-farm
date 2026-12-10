@@ -48,6 +48,18 @@ test('disabled, offline, stale and zero-capacity nodes do not masquerade as a bu
   assert.equal(launchReadiness(profile(), [host('pending', { policyPending: true })], 'nvidia').state, 'ready');
 });
 
+test('explicit non-emulator providers never offer an Android launch or queue despite configured slot counts', () => {
+  for (const kind of ['browser', 'ios-simulator', 'usb-android']) for (const activeSessions of [0, 32]) {
+    const result = launchReadiness(profile(), [host('non-emulator', { maxSessions: 32, activeSessions, providers: [{ kind, status: 'ready' }] })], 'software');
+    assert.equal(result.state, 'blocked');
+    assert.deepEqual(codes(result.issues), ['provider_unavailable']);
+    assert.deepEqual(codes(result.nodes[0].issues), ['provider_unavailable']);
+  }
+  for (const providers of [undefined, [], [{ kind: 'emulator', status: 'ready' }, { kind: 'browser', status: 'unavailable' }]]) {
+    assert.equal(launchReadiness(profile(), [host('emulator', { providers })], 'software').state, 'ready');
+  }
+});
+
 test('both modes use the same memory and ignore legacy GPU memory overrides', () => {
   const p = profile({ gpuMemoryMb: 6144 });
   assert.equal(launchReadiness(p, [host()], 'software').state, 'ready');

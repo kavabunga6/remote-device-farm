@@ -31,7 +31,7 @@ test('GPU count, index, duplicate rows and numeric bounds are enforced', () => {
 test('agent hello and heartbeat retain live telemetry through database and host API mapping', async () => {
   const db = new PGlite();
   try {
-    for (const version of ['001_init', '005_host_settings', '011_node_management']) await db.exec(await readFile(new URL('../migrations/' + version + '.sql', import.meta.url), 'utf8'));
+    for (const version of ['001_init', '005_host_settings', '011_node_management', '025_physical_devices']) await db.exec(await readFile(new URL('../migrations/' + version + '.sql', import.meta.url), 'utf8'));
     const client = { query: db.query.bind(db), release: () => {} };
     const pool = { connect: async () => client, query: db.query.bind(db) } as unknown as Pool;
     const logs = new ApplicationLog(); const off = connectServiceLog(pool, logs);

@@ -89,3 +89,24 @@ test('paused nodes permit administrator cleanup while a lost heartbeat disables 
   await expect(retry).toBeDisabled();
   await expect(page.locator('.device-state-quarantined')).toHaveCount(1);
 });
+
+for (const status of ['ready', 'unavailable'] as const) test(`browser-only provider is Browser, not USB, when ${status}`, async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('rdf.language', 'en'));
+  let hostId = '';
+  await page.route('**/api/hosts', async route => {
+    const host = (await (await route.fetch()).json()).hosts[0]; hostId = host.id;
+    await route.fulfill({ json: { hosts: [{ ...host, status: 'online', disabled: false, lastSeenAt: new Date().toISOString(), slots: 32, usedSlots: 0,
+      providers: [{ kind: 'browser', platform: 'web', status, code: status === 'unavailable' ? 'inventory-unavailable' : null }],
+      devices: ['cleaning', 'unverified', 'quarantined'].map(state => ({ kind: 'browser', platform: 'web', id: 'browser-' + state, model: 'Chromium', state, capabilities: ['webdriver'] })),
+    }] } });
+  });
+  await page.goto('/#/admin/nodes');
+  await expect(page.locator('.node-pool-summary')).toContainText('0 / 0'); await expect(page.locator('.host-slot')).toHaveCount(0);
+  await expect(page.locator('.device-inventory tbody tr')).toHaveCount(3);
+  await expect(page.locator('.device-inventory button')).toHaveCount(0);
+  if (status === 'unavailable') await expect(page.locator('.node-overview .node-provider-row strong')).toHaveText('Browser');
+  await page.evaluate(id => { location.hash = '/admin/nodes?host=' + encodeURIComponent(id); }, hostId);
+  const provider = page.getByRole('dialog').locator('.node-provider-row');
+  await expect(provider).toHaveAttribute('data-state', status); await expect(provider.locator('strong')).toHaveText('Browser');
+  await expect(page.getByRole('dialog').locator('.node-provider-status')).not.toContainText('USB');
+});

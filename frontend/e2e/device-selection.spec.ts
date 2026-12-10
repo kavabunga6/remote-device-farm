@@ -23,7 +23,7 @@ async function fixture(page: Page, role: 'user' | 'admin' = 'user', theme = 'lig
     return route.fulfill({ status: 400, json: { error: { code: 'test_only', message: 'Запуск перехвачен тестом' } } });
   });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Новая сессия', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Android', exact: true }).first().click();
   const modal = page.getByRole('dialog', { name: 'Новая сессия', exact: true });
   await expect(modal.getByRole('button', { name: 'Запустить', exact: true })).toBeEnabled();
   return { modal, requests, retiredRequests };

@@ -46,7 +46,7 @@ async function fixture(page: Page, options: { role?: 'user'; busy?: boolean; the
   return { modal, state };
 }
 async function open(page: Page, busy = false) {
-  await page.getByRole('button', { name: busy ? 'Встать в очередь' : 'Новая сессия', exact: true }).first().click();
+  await page.getByRole('button', { name: busy ? 'Встать в очередь' : 'Android', exact: true }).first().click();
   const modal = page.getByRole('dialog', { name: 'Новая сессия', exact: true });
   await openLaunchSection(modal, 'connection');
   await openLaunchSection(modal, 'storage');

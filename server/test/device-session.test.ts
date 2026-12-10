@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import type { ServerContext } from '../src/server-context.js';
 import { sessionJson, ApiError } from '../src/http-common.js';
-import { createDeviceSession } from '../src/device-session.js';
+import { createDeviceSession, parseDeviceKind } from '../src/device-session.js';
 import { testPool } from './support/api-fixture.js';
 
 const U1 = '11111111-1111-4111-8111-111111111111';
@@ -20,6 +20,7 @@ async function setup(devices: unknown[]) {
   }
   await db.query("INSERT INTO hosts(id,name,slots,status,last_seen_at,devices,provider_capabilities) VALUES('h1','H1',1,'online',now(),$1,$2)",
     [JSON.stringify(devices), JSON.stringify({ 'usb-android': ['video', 'touch', 'shell'] })]);
+  await db.query("UPDATE hosts SET provider_status=$1 WHERE id='h1'", [JSON.stringify([{ kind: 'usb-android', status: 'ready' }])]);
   const commands: Array<{ hostId: string; sessionId: string; action: string; params: unknown }> = [];
   const pool = testPool(db);
   const context = {
@@ -99,4 +100,98 @@ test('session metadata exposes the profile device type without inferring it from
   assert.equal(sessionJson(row).deviceType, 'tv');
   assert.equal(sessionJson({ ...row, profile_device_type: 'mobile' }).deviceType, 'mobile');
   assert.equal(sessionJson({ ...row, profile_device_type: null }).deviceType, undefined);
+});
+
+test('WebDriver resources reuse rental leases, limits, uniqueness and profile restrictions', async t => {
+  for (const kind of ['browser', 'ios-simulator'] as const) await t.test(kind, async () => {
+    const { pool, context, commands } = await setup([
+      { kind, id: 'resource', state: 'free', capabilities: ['webdriver', 'shell'] },
+      { kind, id: 'second', state: 'free', capabilities: ['webdriver'] },
+    ]);
+    context.hub.command = async (hostId, sessionId, action, params) => {
+      commands.push({ hostId, sessionId, action, params });
+      return { ready: true, capabilities: ['webdriver'] };
+    };
+    try {
+      assert.equal(parseDeviceKind(kind), kind);
+      await pool.query('UPDATE hosts SET provider_status=$1,provider_capabilities=$2 WHERE id=$3', [
+        JSON.stringify([{ kind, status: 'ready', platform: kind === 'browser' ? 'web' : 'ios' }]),
+        JSON.stringify({ [kind]: ['webdriver'] }), 'h1',
+      ]);
+      // Registry maintenance must not block resources with no launch image.
+      await pool.query("INSERT INTO image_cleanup_jobs(id,scope,state,payload) VALUES('33333333-3333-4333-8333-333333333333','registry','running','{}')");
+      const id = await createDeviceSession(context, { id: U1, role: 'user' }, { hostId: 'h1', kind, deviceId: 'resource', leaseTtlSeconds: 300 });
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const row = (await pool.query('SELECT * FROM sessions WHERE id=$1', [id])).rows[0];
+        if (row.state === 'running') break;
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      const row = (await pool.query('SELECT * FROM sessions WHERE id=$1', [id])).rows[0];
+      assert.equal(row.state, 'running');
+      assert.equal(row.container_id, null);
+      assert.equal(row.profile_id, `device-${kind}`);
+      assert.equal(row.lease_ttl_seconds, 300);
+      assert.ok(row.lease_expires_at);
+      assert.deepEqual(row.capabilities, ['webdriver']);
+      const profile = (await pool.query('SELECT name,enabled FROM profiles WHERE id=$1', [row.profile_id])).rows[0];
+      assert.equal(profile.enabled, false);
+      assert.doesNotMatch(profile.name, /Android/);
+      assert.deepEqual(commands[0], { hostId: 'h1', sessionId: id, action: 'start', params: { kind, deviceSerial: 'resource' } });
+      await assert.rejects(createDeviceSession(context, { id: U2, role: 'user' }, { hostId: 'h1', kind, deviceId: 'resource' }),
+        (error: unknown) => error instanceof ApiError && error.code === 'device_unavailable');
+      context.config.maxSessionsPerUser = 1;
+      await assert.rejects(createDeviceSession(context, { id: U1, role: 'user' }, { hostId: 'h1', kind, deviceId: 'second' }),
+        (error: unknown) => error instanceof ApiError && error.code === 'session_limit');
+      await pool.query("INSERT INTO teams(id,name) VALUES('44444444-4444-4444-8444-444444444444','Restricted')");
+      await pool.query("INSERT INTO team_members(team_id,user_id) VALUES('44444444-4444-4444-8444-444444444444',$1)", [U2]);
+      await pool.query("INSERT INTO profiles(id,name,android_version,image,cpu,memory_mb,disk_gb,enabled) VALUES('other','Other','device','',1,1,1,false)");
+      await pool.query("INSERT INTO team_profiles(team_id,profile_id) VALUES('44444444-4444-4444-8444-444444444444','other')");
+      await assert.rejects(createDeviceSession(context, { id: U2, role: 'user' }, { hostId: 'h1', kind, deviceId: 'second' }),
+        (error: unknown) => error instanceof ApiError && error.code === 'profile_not_allowed');
+      await assert.rejects(pool.query("INSERT INTO sessions(id,owner_user_id,host_id,profile_id,state) VALUES('55555555-5555-4555-8555-555555555555',$1,'h1',$2,'starting')", [U2, row.profile_id]), /image_maintenance/);
+      await pool.query("UPDATE access_roles SET permissions=array_remove(permissions,'sessions.create') WHERE builtin='user'");
+      await assert.rejects(createDeviceSession(context, { id: U2, role: 'user' }, { hostId: 'h1', kind, deviceId: 'second' }),
+        (error: unknown) => error instanceof ApiError && error.status === 403);
+    } finally { await pool.end(); }
+  });
+});
+
+test('new providers fail closed for absent, unknown, unavailable, mismatched and noncapable advertisements', async () => {
+  const { pool, context, commands } = await setup([]);
+  try {
+    for (const kind of ['browser', 'ios-simulator'] as const) {
+      const platform = kind === 'browser' ? 'web' : 'ios';
+      for (const state of ['absent', 'unknown', 'unavailable', 'wrong-platform', 'provider-capability', 'device-capability', 'device-platform']) {
+        await pool.query('UPDATE hosts SET devices=$1,provider_status=$2,provider_capabilities=$3 WHERE id=$4', [
+          JSON.stringify([{ kind, platform: state === 'device-platform' ? 'android' : platform, id: 'r', state: 'free', capabilities: state === 'device-capability' ? [] : ['webdriver'] }]),
+          JSON.stringify(state === 'absent' ? [] : [{ kind, platform: state === 'wrong-platform' ? 'android' : platform, status: ['unknown', 'unavailable'].includes(state) ? state : 'ready' }]),
+          JSON.stringify({ [kind]: state === 'provider-capability' ? [] : ['webdriver'] }), 'h1',
+        ]);
+        await assert.rejects(createDeviceSession(context, { id: U1, role: 'user' }, { hostId: 'h1', kind, deviceId: 'r' }),
+          (error: unknown) => error instanceof ApiError && error.code === 'provider_unavailable', `${kind}: ${state}`);
+      }
+    }
+    assert.equal(commands.length, 0);
+    assert.equal((await pool.query('SELECT * FROM sessions')).rowCount, 0);
+  } finally { await pool.end(); }
+});
+
+test('an incompatible WebDriver start reply cannot make a resource running', async () => {
+  const { pool, context, commands } = await setup([{ kind: 'browser', id: 'r', state: 'free', capabilities: ['webdriver'] }]);
+  context.hub.command = async (hostId, sessionId, action, params) => {
+    commands.push({ hostId, sessionId, action, params });
+    return { containerId: 'old-android-provider' };
+  };
+  context.hub.releaseSession = async () => {};
+  try {
+    await pool.query('UPDATE hosts SET provider_status=$1,provider_capabilities=$2 WHERE id=$3', [
+      JSON.stringify([{ kind: 'browser', platform: 'web', status: 'ready' }]), JSON.stringify({ browser: ['webdriver'] }), 'h1',
+    ]);
+    const id = await createDeviceSession(context, { id: U1, role: 'user' }, { hostId: 'h1', kind: 'browser', deviceId: 'r' });
+    for (let attempt = 0; attempt < 100 && !commands.some(command => command.action === 'kill'); attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.ok(commands.some(command => command.action === 'kill' && command.sessionId === id));
+    assert.equal((await pool.query('SELECT state FROM sessions WHERE id=$1', [id])).rows[0].state, 'stopping');
+  } finally { await pool.end(); }
 });

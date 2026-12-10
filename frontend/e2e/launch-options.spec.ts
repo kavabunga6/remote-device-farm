@@ -24,7 +24,7 @@ async function fixture(page: Page, occupied = false) {
     return route.fulfill({ status: 400, json: { error: { code: 'invalid_launch_options', message: 'Invalid launch options in test' } } });
   });
   await page.goto('/');
-  await page.getByRole('button', { name: occupied ? 'Встать в очередь' : 'Новая сессия', exact: true }).first().click();
+  await page.getByRole('button', { name: occupied ? 'Встать в очередь' : 'Android', exact: true }).first().click();
   const modal = page.getByRole('dialog');
   await modal.locator('#create-tab-settings').click();
   await openLaunchSection(modal, 'connection');

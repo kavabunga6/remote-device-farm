@@ -29,6 +29,18 @@ export function serverOperations() {
   for (const file of files(path.join(root, 'server/src'))) {
     const tree = source(file);
     walk(tree, (node) => {
+      // Upgrade handlers have no Express app.get call. Resolve this literal
+      // WebSocket path from the real handler instead of exempting its contract.
+      if (path.basename(file) === 'websocket.ts' && ts.isVariableDeclaration(node) &&
+          ts.isIdentifier(node.name) && node.name.text === 'devtoolsPath') {
+        const call = node.initializer;
+        const expression = call && ts.isCallExpression(call) && ts.isPropertyAccessExpression(call.expression) &&
+          call.expression.name.text === 'exec' ? call.expression.expression : undefined;
+        const literal = expression && ts.isRegularExpressionLiteral(expression) ? expression.text : '';
+        const parts = literal.match(/^\/\^((?:\\\/[A-Za-z0-9_-]+)+)\\\/\([^()]+\)((?:\\\/[A-Za-z0-9_-]+)+)\$\/[i]?$/);
+        if (!parts) throw new Error(`Unresolved DevTools WebSocket route in ${file}`);
+        result.push({ method: 'GET', path: parts[1].replace(/\\\//g, '/') + '/{id}' + parts[2].replace(/\\\//g, '/'), node, tree, file, transport: 'websocket' });
+      }
       if (
         !ts.isCallExpression(node) ||
         !ts.isPropertyAccessExpression(node.expression) ||
@@ -46,27 +58,35 @@ export function serverOperations() {
 
 // Resolve URL structure, including encoded path parameters and query-only helpers.
 // Unsupported expressions fail closed: a new helper needs an explicit extractor rule.
-export function resolvePath(node, constants = new Map()) {
+export function resolvePath(node, constants = new Map(), visiting = new Set()) {
   if (!node) return null;
-  if (ts.isParenthesizedExpression(node)) return resolvePath(node.expression, constants);
+  if (visiting.has(node) || visiting.size >= 64) return null;
+  const next = new Set([...visiting, node]);
+  if (ts.isParenthesizedExpression(node)) return resolvePath(node.expression, constants, next);
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
   if (ts.isIdentifier(node))
-    return constants.has(node.text) ? resolvePath(constants.get(node.text), constants) : '{}';
-  if (ts.isTemplateExpression(node))
-    return (
-      node.head.text +
-      node.templateSpans.map((span) => resolvePath(span.expression, constants) + span.literal.text).join('')
-    );
+    return constants.has(node.text) ? resolvePath(constants.get(node.text), constants, next) : '{}';
+  if (ts.isTemplateExpression(node)) {
+    let result = node.head.text;
+    for (const span of node.templateSpans) {
+      // Query-only expressions cannot alter the already resolved HTTP path.
+      if (result.includes('?')) return result;
+      const value = resolvePath(span.expression, constants, next);
+      if (value === null) return null;
+      result += value + span.literal.text;
+    }
+    return result;
+  }
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-    const left = resolvePath(node.left, constants);
+    const left = resolvePath(node.left, constants, next);
     if (left === null) return null;
     if (left.includes('?')) return left;
-    const right = resolvePath(node.right, constants);
+    const right = resolvePath(node.right, constants, next);
     return right === null ? null : left + right;
   }
   if (ts.isConditionalExpression(node)) {
-    const a = resolvePath(node.whenTrue, constants),
-      b = resolvePath(node.whenFalse, constants);
+    const a = resolvePath(node.whenTrue, constants, next),
+      b = resolvePath(node.whenFalse, constants, next);
     if (a === b) return a;
     if ([a, b].every((value) => value !== null && /^(\?|&|$)/.test(value))) return '?';
     return null;
@@ -75,6 +95,19 @@ export function resolvePath(node, constants = new Map()) {
     const name = node.expression.getText();
     if (name === 'encodeURIComponent' || name === 'String') return '{}';
     if (name === 'pageQuery') return '?';
+    // Trace an actual local, expression-bodied URL builder. Never infer a route
+    // from an arbitrary helper name, execute code, or silently ignore its call.
+    const fn = ts.isIdentifier(node.expression) ? constants.get(name) : undefined;
+    if (fn && ts.isArrowFunction(fn) && !ts.isBlock(fn.body) && fn.parameters.length === node.arguments.length &&
+        fn.parameters.every(parameter => ts.isIdentifier(parameter.name) && !parameter.dotDotDotToken && !parameter.initializer)) {
+      const bound = new Map(constants);
+      for (let index = 0; index < fn.parameters.length; index++) {
+        const value = resolvePath(node.arguments[index], constants, next);
+        if (value === null) return null;
+        bound.set(fn.parameters[index].name.text, ts.factory.createStringLiteral(value));
+      }
+      return resolvePath(fn.body, bound, next);
+    }
   }
   return null;
 }
@@ -170,10 +203,10 @@ export function clientOperations() {
         if (helpers.get(name)?.positional && ts.isStringLiteral(options)) method = options.text;
         else if (ts.isObjectLiteralExpression(options)) {
           const member = options.properties.find(
-            (p) => ts.isPropertyAssignment(p) && p.name.getText(tree) === 'method',
+            (p) => (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && p.name.getText(tree) === 'method',
           );
           if (member) {
-            if (!ts.isStringLiteral(member.initializer))
+            if (!ts.isPropertyAssignment(member) || !ts.isStringLiteral(member.initializer))
               throw new Error(`Unresolved client method in ${file}`);
             method = member.initializer.text;
           }

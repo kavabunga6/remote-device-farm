@@ -8,6 +8,7 @@ export type StreamMessage = {
   mime?: string;
   width?: number;
   height?: number;
+  frameRate?: number;
   rotation?: number;
   codec?: string;
   timestamp?: number;

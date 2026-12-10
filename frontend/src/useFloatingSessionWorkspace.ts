@@ -866,6 +866,14 @@ function createWorkspace(viewport: HTMLDivElement, plane: HTMLElement, canvas: H
 
   const observer = new ResizeObserver(restartSizing);
   observer.observe(viewport);
+  // Visibility changes must update layers/snapping without reinitializing saved bounds.
+  const visibilityObserver = new MutationObserver(records => {
+    if (!records.some(({ target }) => target instanceof HTMLElement &&
+      workspaceWindowName(target.dataset.window) && getPanel(target.dataset.window) === target)) return;
+    if (gesture && gesture.kind !== 'pan' && !visible(gesture.name)) finishGesture();
+    paint();
+  });
+  visibilityObserver.observe(canvas, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
   const savedCamera = readDeskCamera();
   zoom = savedCamera?.zoom ?? 1;
   onDeskZoom(zoom);
@@ -928,6 +936,7 @@ function createWorkspace(viewport: HTMLDivElement, plane: HTMLElement, canvas: H
     dispose() {
       listeners.abort();
       observer.disconnect();
+      visibilityObserver.disconnect();
       finishGesture();
       if (viewport.isConnected && viewport.hasAttribute('data-desk')) saveDeskCamera();
       showAlignmentGuides();

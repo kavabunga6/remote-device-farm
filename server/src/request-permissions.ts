@@ -20,14 +20,22 @@ export function requestPermission(method: string, path: string): string | undefi
  if (path.startsWith('/api/admin/ops')) return 'ops.view';
  if (/^\/api\/admin\/(audit|rentals|logs|session-diagnostics|application-log)(?:\/|$)/.test(path)) return 'logs.view';
  if (path === '/api/sessions') return read ? 'sessions.view' : 'sessions.create';
+ if (path.startsWith('/api/artifacts/')) return 'sessions.files';
  const session = /^\/api\/sessions\/[^/]+(?:\/(.*))?$/.exec(path);
- if (session) {
+  if (session) {
   const action = session[1] ?? '';
+   if (action === 'artifacts') return read ? 'sessions.view' : 'sessions.files';
+   if (action.startsWith('artifacts/')) return 'sessions.files';
   if (!action) return read ? 'sessions.view' : method === 'DELETE' ? 'sessions.stop' : 'sessions.control';
   if (action === 'kill') return 'sessions.manageAll';
   if (action === 'shares' || action.startsWith('shares/')) return 'sessions.share';
   if (action === 'webviews' || action === 'network-inspector' || action.startsWith('network-inspector/')) return 'sessions.console';
   if (action.startsWith('appium/')) return 'sessions.console';
+  if (action === 'ios/media') return 'sessions.view';
+  if (action === 'ios/apps' || action === 'ios/apps/launch') return 'sessions.files';
+  if (action === 'ios/logs' || action === 'ios/inspector') return 'sessions.console';
+  if (action === 'ios/crashes' || action.startsWith('ios/crashes/')) return read ? 'sessions.console' : 'sessions.files';
+  if (action === 'ios/control') return 'sessions.control';
   if (action === 'adb') return 'sessions.console';
   if (action === 'performance' || action.startsWith('performance/')) return 'sessions.console';
   if (action === 'ui') return read ? 'sessions.view' : 'sessions.control';

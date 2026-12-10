@@ -197,7 +197,7 @@ test(`a page error stays behind an open launch dialog in ${theme} theme at ${wid
   await page.getByRole('button', { name: 'Все сессии', exact: true }).click();
   await page.setViewportSize({ width, height: 900 });
   const originalToast = await toast.elementHandle();
-  await page.getByRole('button', { name: 'Новая сессия', exact: true }).click();
+  await page.getByRole('button', { name: 'Android', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Новая сессия' });
   await expect(dialog).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-effective-theme', theme);

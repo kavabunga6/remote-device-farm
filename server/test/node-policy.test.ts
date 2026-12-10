@@ -34,7 +34,7 @@ test('node settings are typed and profiles fit per-slot ceilings', () => {
 test('new agent applies policy by ACK and stale heartbeat cannot overwrite slots; old agent stays compatible', async () => {
   const db = new PGlite();
   try {
-    for (const version of ['001_init', '005_host_settings', '011_node_management']) {
+    for (const version of ['001_init', '005_host_settings', '011_node_management', '025_physical_devices']) {
       await db.exec(await readFile(new URL(`../migrations/${version}.sql`, import.meta.url), 'utf8'));
     }
     const client = { query: db.query.bind(db), release: () => {} };

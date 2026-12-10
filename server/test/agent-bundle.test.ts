@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { once } from 'node:events';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import { registerAgentBundleRoutes } from '../src/routes/agent-bundle-routes.js';
 import { ApiError } from '../src/http-common.js';
+import { listenHttp } from './support/listen-http.js';
 
 test('anonymous archive and metadata disclose distribution files only; legacy aliases stay protected', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'rdf-agent-package-'));
@@ -20,7 +20,7 @@ test('anonymous archive and metadata disclose distribution files only; legacy al
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     res.status(error instanceof ApiError ? error.status : 500).json({ error: { code: (error as ApiError).code } });
   });
-  const server = createServer(app); server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  const server = createServer(app); await listenHttp(server);
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   try {
     assert.equal((await fetch(base + '/api/downloads/agent')).status, 503);

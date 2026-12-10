@@ -66,8 +66,8 @@ export function registerAdminRoutes(app: Express, context: ServerContext, images
     );
     // The agent's inventory can be up to one heartbeat old; a device with an active session is busy right now.
     const busy = await pool.query(
-      "SELECT host_id,device_id FROM sessions WHERE device_id IS NOT NULL AND state IN ('starting','running','stopping')");
-    const taken = new Set(busy.rows.map(row => `${row.host_id}\u0000${row.device_id}`));
+      "SELECT host_id,device_kind,device_id FROM sessions WHERE device_id IS NOT NULL AND state IN ('starting','running','stopping')");
+    const taken = new Set(busy.rows.map(row => `${row.host_id}\u0000${row.device_kind}\u0000${row.device_id}`));
     const isAdmin = hasPermission(current(res).user, 'nodes.view');
     // Users only see nodes that can take a session right now; offline and paused ones are an administrator's concern.
     const now = Date.now();
@@ -81,7 +81,7 @@ export function registerAdminRoutes(app: Express, context: ServerContext, images
         agentName: full.name, reportedSlots: full.slots, slotCap: null, manualSlots: full.slots };
       return { ...host, devices: host.devices.map(item => {
         const device = item as Record<string, unknown>;
-        const state = taken.has(`${host.id}\u0000${device.id}`) && device.state === 'free' ? 'busy' : device.state;
+        const state = taken.has(`${host.id}\u0000${device.kind}\u0000${device.id}`) && device.state === 'free' ? 'busy' : device.state;
         return isAdmin ? { ...device, state } : { ...device, state, reason: null };
       }) };
     }) });

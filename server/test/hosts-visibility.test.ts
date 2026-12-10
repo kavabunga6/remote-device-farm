@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import express from 'express';
@@ -12,6 +11,7 @@ import { migrate } from '../src/db.js';
 import { ApiError } from '../src/http-common.js';
 import { createServerContext } from '../src/server-context.js';
 import { registerAdminRoutes } from '../src/routes/admin-routes.js';
+import { listenHttp } from './support/listen-http.js';
 
 const OWNER = '11111111-1111-4111-8111-111111111111';
 const ADMIN = '33333333-3333-4333-8333-333333333333';
@@ -35,7 +35,7 @@ async function fixture() {
     if (error instanceof SyntaxError && (error as { type?: string }).type === 'entity.parse.failed') { res.status(400).json({ error: { code: 'invalid_json' } }); return; }
     res.status(error instanceof ApiError ? error.status : 500).json({ error: { code: error instanceof ApiError ? error.code : 'internal_error' } });
   });
-  const server = createServer(app); server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  const server = createServer(app); await listenHttp(server);
   const address = server.address(); assert.ok(address && typeof address !== 'string');
   const request = () => fetch(`http://127.0.0.1:${address.port}/api/hosts`);
   const close = async () => { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); await db.close(); };

@@ -4,6 +4,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { repository, rewriteDocumentationLink } from './links.mjs';
 import { prepareDownloads } from './downloads.mjs';
+import { docsBundleBudget, localSearchAsset } from './bundle-budget.mjs';
+import messages from '../../shared/messages.json' with { type: 'json' };
 
 const docsRoot = fileURLToPath(new URL('..', import.meta.url));
 await prepareDownloads(docsRoot);
@@ -60,6 +62,9 @@ export default defineConfig({
       ] },
       { text: 'Работа с устройствами', items: [
         { text: 'Сессии, экран и ADB', link: '/guides/sessions' },
+        { text: messages['browser.title'].ru, link: '/guides/browser-sessions' },
+        { text: messages['resources.title'].ru, link: '/guides/resource-requests' },
+        { text: messages['artifacts.title'].ru, link: '/guides/session-artifacts' },
         { text: 'Образы и профили', link: '/guides/images' },
         { text: 'Собственный Docker-образ', link: '/emulator-images' },
         { text: 'Диагностика и ошибки', link: '/troubleshooting' },
@@ -73,6 +78,7 @@ export default defineConfig({
         { text: 'Чек-лист релиза', link: '/release-checklist' },
       ] },
       { text: 'API и интеграции', collapsed: false, items: [
+        { text: 'Ферма для QA-команды', link: '/guides/company-qa' },
         { text: 'API и общий CLI', link: '/api/' },
         { text: 'Состав и статус интеграций', link: '/ci/' },
         { text: 'Maestro', link: '/ci/maestro' },
@@ -106,7 +112,10 @@ export default defineConfig({
     skipToContentLabel: 'Перейти к содержимому',
     notFound: { title: 'Страница не найдена', quote: 'Выберите раздел слева или найдите нужную тему через поиск.', linkLabel: 'Открыть документацию', linkText: 'К началу' },
   },
-  vite: { server: { host: '127.0.0.1', port: 5174, strictPort: true, fs: { allow: [docsRoot] } } },
+  vite: {
+    plugins: [localSearchAsset(), docsBundleBudget()],
+    server: { host: '127.0.0.1', port: 5174, strictPort: true, fs: { allow: [docsRoot] } },
+  },
   async buildEnd({ outDir }) {
     await mkdir(path.join(outDir, 'api'), { recursive: true });
     await copyFile(path.join(docsRoot, 'api/openapi.yaml'), path.join(outDir, 'api/openapi.yaml'));

@@ -35,11 +35,82 @@ test('every production HTTP route and UI API call is documented', () => {
     'POST /api/me/password',
     'POST /api/apps',
     'GET /api/admin/emulator-images',
+    'GET /api/sessions/{}/webdriver/{}',
+    'POST /api/sessions/{}/webdriver/{}',
+    'DELETE /api/sessions/{}/webdriver/{}',
+    'GET /api/sessions/{}/devtools/targets',
+    'POST /api/sessions/{}/devtools/tickets',
   ])
     assert.ok(
       clients.some((c) => operationKey(c.method, c.path) === key),
       key,
     );
+});
+
+test('local URL builders resolve real DevTools paths and reject unknown, recursive or executable helpers', () => {
+  const expression = (text: string) => (ts.createSourceFile('url.ts', text, ts.ScriptTarget.Latest, true).statements[0] as ts.ExpressionStatement).expression;
+  const constants = new Map([['route', expression('(sessionId) => `/sessions/${encodeURIComponent(checkLease(sessionId))}/devtools`')]]);
+  assert.equal(resolvePath(expression('`${route(sessionId)}/targets?driverId=${encodeURIComponent(driverId)}`'), constants)?.split('?')[0], '/sessions/{}/devtools/targets');
+  assert.equal(resolvePath(expression('`${route(sessionId)}/tickets`'), constants), '/sessions/{}/devtools/tickets');
+  assert.equal(resolvePath(expression('`${unknown(sessionId)}/tickets`'), constants), null);
+  assert.equal(resolvePath(expression('`/api/path?${queryOnly()}`'), constants), '/api/path?');
+  assert.equal(resolvePath(expression('route(id)'), new Map([['route', expression('(id) => route(id)')]])), null);
+  assert.equal(resolvePath(expression('route(id)'), new Map([['route', expression('(id) => { sideEffect(); return "/api/hidden"; }')]])), null);
+  const ws = serverOperations().find(operation => operation.path === '/api/sessions/{id}/devtools');
+  assert.equal(ws?.transport, 'websocket');
+  const removed = structuredClone(doc); delete removed.paths['/api/sessions/{id}/devtools'];
+  assert.ok(checkCoverage(serverOperations(), clients, removed).some(message => message.includes('Undocumented server operation: GET /api/sessions/{id}/devtools')));
+});
+
+test('DevTools documents full-control permissions, exact targets and ephemeral ticket-only WebSocket admission', () => {
+  for (const [path, method] of [['/api/sessions/{id}/devtools/targets', 'get'], ['/api/sessions/{id}/devtools/tickets', 'post'], ['/api/sessions/{id}/devtools', 'get']]) {
+    const operation = doc.paths[path!][method!];
+    assert.equal(operation['x-permission'], 'sessions.control');
+    assert.deepEqual(operation['x-additional-permissions'], ['sessions.files', 'sessions.console']);
+    assert.equal(operation['x-external'], undefined);
+  }
+  const ws = doc.paths['/api/sessions/{id}/devtools'].get;
+  assert.deepEqual(ws.security, [{ devtoolsTicket: [] }]);
+  assert.equal(doc.components.securitySchemes.devtoolsTicket.name, 'ticket');
+  assert.ok(ws.responses['101']);
+  assert.equal(doc.components.schemas.BrowserDevToolsTicket.properties.ticket.pattern, '^[A-Za-z0-9_-]{43}$');
+  assert.equal(doc.components.schemas.BrowserDevToolsTarget.additionalProperties, false);
+  assert.deepEqual(doc.components.schemas.BrowserDevToolsTarget.properties.type.enum, ['page']);
+  const compile = schemaValidator(doc);
+  const target = { id: 'page.1', type: 'page', title: 'Synthetic page' };
+  const checkTarget = compile({ $ref: '#/components/schemas/BrowserDevToolsTarget' });
+  assert.equal(checkTarget(target), true);
+  for (const extra of [{ type: 'service_worker' }, { id: 'page..1' }, { webSocketDebuggerUrl: 'ws://private.invalid:9222/' }])
+    assert.equal(checkTarget({ ...target, ...extra }), false);
+  const checkRequest = compile({ $ref: '#/components/schemas/BrowserDevToolsTicketRequest' });
+  assert.equal(checkRequest({ driverId: 'manual.1', targetId: 'page.1' }), true);
+  assert.equal(checkRequest({ driverId: 'manual.1', targetId: 'page.1', url: 'ws://private.invalid:9222/' }), false);
+  const checkTicket = compile({ $ref: '#/components/schemas/BrowserDevToolsTicket' });
+  const id = '11111111-2222-4333-8444-555555555555';
+  const ticket = { ticket: 'a'.repeat(43), expiresAt: '2026-01-01T00:00:00.000Z', wsPath: `/api/sessions/${id}/devtools`, devtoolsOrigin: 'https://debugger.example.invalid:8444' };
+  assert.equal(checkTicket(ticket), true);
+  assert.equal(checkTicket({ ...ticket, wsPath: 'ws://private.invalid:9222/devtools/page/1' }), false);
+  assert.equal(checkTicket({ ...ticket, ticket: 'a'.repeat(42) }), false);
+  assert.deepEqual(validate({ method: 'GET', url: ticket.wsPath + '?ticket=' + ticket.ticket, status: 101, body: undefined }), []);
+  assert.ok(validate({ method: 'GET', url: ticket.wsPath, status: 101, body: undefined }).includes('Missing query parameter: ticket'));
+});
+test('WebDriver template calls require every wildcard method in both server and OpenAPI', () => {
+  const node = (ts.createSourceFile('url.ts', '`/sessions/${encodeURIComponent(sessionId)}/webdriver/${path}`',
+    ts.ScriptTarget.Latest, true).statements[0] as ts.ExpressionStatement).expression;
+  assert.equal(resolvePath(node), '/sessions/{}/webdriver/{}');
+  for (const method of ['GET', 'POST', 'DELETE']) {
+    const key = `${method} /api/sessions/{}/webdriver/{}`;
+    assert.ok(clients.some(client => operationKey(client.method, client.path) === key));
+    const missing = structuredClone(doc);
+    delete missing.paths['/api/sessions/{id}/webdriver/{command}'][method.toLowerCase()];
+    assert.ok(checkCoverage(serverOperations(), clients, missing).some(message =>
+      message.includes('Client operation') && message.includes(key)));
+    const withoutRoute = serverOperations().filter(route => operationKey(route.method, route.path) !== key);
+    assert.ok(checkCoverage(withoutRoute, clients, doc).some(message =>
+      message.includes('Client operation') && message.includes(key)));
+  }
+  assert.ok(checkCoverage(serverOperations(), [{ method: 'PUT', path: '/api/sessions/{id}/webdriver/{command}' }], doc)
+    .some(message => message.includes('Client operation')));
 });
 test('documented permission gates track production authorization', () => {
   for (const { method, path, operation } of documentedOperations(doc)) {

@@ -16,10 +16,11 @@ export async function initializeSessionLease(pool: Pick<Pool, 'query'>, sessionI
   await pool.query(`UPDATE sessions SET lease_ttl_seconds=$2,lease_expires_at=now()+make_interval(secs => $2::integer) WHERE id=$1`, [sessionId, ttl]);
 }
 
-export async function renewSessionLease(pool: Pick<Pool, 'query'>, sessionId: string): Promise<void> {
+export async function renewSessionLease(pool: Pick<Pool, 'query'>, sessionId: string, ownerId?: string): Promise<void> {
   const result = await pool.query(
     `UPDATE sessions SET lease_expires_at=now()+make_interval(secs => lease_ttl_seconds),last_activity_at=now()
-     WHERE id=$1 AND state IN ('starting','running') AND lease_expires_at > now() RETURNING id`, [sessionId],
+     WHERE id=$1 AND ($2::uuid IS NULL OR owner_user_id=$2)
+       AND state IN ('starting','running') AND lease_expires_at > now() RETURNING id`, [sessionId, ownerId ?? null],
   );
   if (!result.rowCount) throw new ApiError(409, 'session_lease_expired', uiMessage('ui.612767b028f1', {}, 'en'));
 }

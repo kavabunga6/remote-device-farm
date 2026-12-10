@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import express from 'express';
@@ -19,6 +18,7 @@ import { allPermissions, hasPermission, parsePermissions, permissionCatalog } fr
 import { launchOverridesAllowed } from '../src/launch-permissions.js';
 import { requestPermission } from '../src/request-permissions.js';
 import { registerAccessResource } from '../src/access-connections.js';
+import { listenHttp } from './support/listen-http.js';
 
 const ADMIN = '00000000-0000-4000-8000-000000000001', USER = '00000000-0000-4000-8000-000000000002';
 const uuid = () => crypto.randomUUID();
@@ -75,7 +75,7 @@ test('roles persist, enforce API grants, preserve external assignments and revok
    if(error instanceof ApiError) res.status(error.status).json({code:error.code});
    else {console.error(error);res.status(500).json({code:'internal'});}
   });
-  server=createServer(app); server.listen(0,'127.0.0.1'); await once(server,'listening');
+  server=createServer(app); await listenHttp(server);
   const address=server.address(); assert.ok(address && typeof address!=='string');
   const request=(path:string,method='GET',body?:unknown,credential=rootCookie)=>fetch('http://127.0.0.1:'+address.port+'/api'+path,{method,headers:{Cookie:credential,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
   let roleId='';

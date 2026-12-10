@@ -1,0 +1,31 @@
+.desk-window-minimize {
+  display: grid; flex: none; place-items: center; box-sizing: border-box;
+  inline-size: 2rem; min-block-size: 2rem; margin: 0; padding: 0;
+  border: 0; border-radius: 6px; background: var(--ui-surface); color: var(--ui-subtle); cursor: pointer;
+}
+.desk-window-minimize > svg { flex: none; inline-size: 16px; block-size: 16px; }
+.desk-window-minimize:hover { background: var(--ui-inset); color: var(--accent); }
+.desk-window-minimize:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.desk-widget-header > .desk-window-minimize { inline-size: max(36px, 2rem); min-block-size: 0; border-radius: 0; border-inline-start: 1px solid var(--ui-border); }
+.desk-widget-header > .desk-window-minimize:last-child { border-start-end-radius: inherit; }
+.device-controls .desk-window-minimize { inline-size: 46px; block-size: 46px; min-block-size: 0; border-radius: 8px; background: transparent; }
+.device-controls .desk-window-minimize > svg { inline-size: 23px; block-size: 23px; }
+.desk-minimized-windows {
+  position: absolute; z-index: 3; inset-block-start: 44px; right: 12px;
+  display: flex; flex-wrap: wrap; align-content: start; justify-content: right; gap: 8px;
+  box-sizing: border-box; inline-size: max-content; max-inline-size: min(360px, calc(100% - 24px));
+  max-block-size: calc(100% - 60px); padding: 4px; overflow: auto; overscroll-behavior: contain;
+  pointer-events: none; scrollbar-width: thin;
+}
+.desk-minimized-bubble {
+  display: inline-flex; flex: 0 1 auto; align-items: center; justify-content: center; gap: 6px;
+  box-sizing: border-box; min-inline-size: 36px; max-inline-size: 100%; min-block-size: 36px;
+  padding: 6px 12px; border: 1px solid var(--ui-border); border-radius: 999px;
+  background: var(--ui-surface); color: var(--ui-text); box-shadow: 0 3px 10px rgb(0 0 0 / .13);
+  font: inherit; font-size: .8125rem; font-weight: 600; line-height: 1.5; cursor: pointer; pointer-events: auto;
+}
+.desk-minimized-bubble > svg { flex: none; inline-size: 16px; block-size: 16px; }
+.desk-minimized-bubble > span { min-inline-size: 0; max-inline-size: 10rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desk-minimized-bubble:hover { color: var(--accent-strong); background: var(--accent-soft); }
+.desk-minimized-bubble:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.session-layout[data-overview] > .desk-minimized-windows { visibility: hidden; }

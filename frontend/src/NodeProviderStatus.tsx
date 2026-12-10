@@ -1,6 +1,7 @@
 import type { Host } from './api';
 import { t } from './i18n';
 import { normalizeProviderStatuses } from './generated/device-contract';
+import { DEVICE_KIND_LABEL } from './devices';
 import { heartbeatAge } from './node-capacity';
 import './NodeProviderStatus.css';
 
@@ -15,7 +16,7 @@ export function NodeProviderStatus({ host, failuresOnly = false }: { host: Host;
     {!failuresOnly && <h3>{t('providers.title')}</h3>}
     {!providers.length && <p>{t('providers.unknown')}</p>}
     {providers.map(provider => <div className="node-provider-row" key={provider.kind} data-state={stale ? 'unknown' : provider.status}>
-      <div><strong>{provider.kind === 'emulator' ? t('providers.emulator') : t('providers.usb')}</strong>
+      <div><strong>{provider.kind === 'emulator' ? t('providers.emulator') : provider.kind === 'usb-android' ? t('providers.usb') : DEVICE_KIND_LABEL[provider.kind]}</strong>
         <span>{stale ? t('providers.stale') : t(stateKeys[provider.status])}</span></div>
       {provider.status === 'unavailable' && <p>{provider.code ? t(codeKeys[provider.code]) : t('providers.unavailableHint')}</p>}
     </div>)}

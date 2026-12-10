@@ -3,7 +3,7 @@ import test from 'node:test';
 import express from 'express';
 import multer from 'multer';
 import { createServer } from 'node:http';
-import { once } from 'node:events';
+import { listenHttp } from './support/listen-http.js';
 
 // Exercise the parser itself: a malicious field must be rejected before append-field
 // expands a sparse array. Use a modest index to avoid risking the test runner.
@@ -16,8 +16,8 @@ test('multipart rejects indexed fields and oversized metadata without hanging', 
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     res.status(400).json({ code: error instanceof multer.MulterError ? error.code : 'unexpected' });
   });
-  const server = createServer(app).listen(0, '127.0.0.1');
-  await once(server, 'listening');
+  const server = createServer(app);
+  await listenHttp(server);
   const address = server.address() as { port: number };
   try {
     for (const [name, value] of [['items[100000]', 'x'], ['note', 'x'.repeat(4097)]]) {

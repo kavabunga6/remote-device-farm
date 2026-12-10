@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { once } from 'node:events';
 import test from 'node:test';
 import express from 'express';
 import { PGlite } from '@electric-sql/pglite';
@@ -16,6 +15,7 @@ import { generateAdbKeyPair } from '../src/adb-key.js';
 import { createServerContext } from '../src/server-context.js';
 import { registerAdbPortRoutes } from '../src/routes/adb-port-routes.js';
 import { registerSessionRoutes } from '../src/routes/session-routes.js';
+import { listenHttp } from './support/listen-http.js';
 
 test('uploaded ADB public keys stay private to an account and select the broker key at creation', async () => {
   const database = new PGlite();
@@ -66,8 +66,7 @@ test('uploaded ADB public keys stay private to an account and select the broker 
       else { console.error(error); res.status(500).json({ code: 'internal_error' }); }
     });
     server = createServer(app);
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
+    await listenHttp(server);
     const address = server.address();
     assert.ok(address && typeof address !== 'string');
     const base = 'http://127.0.0.1:' + address.port;

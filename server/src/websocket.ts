@@ -11,6 +11,7 @@ import { secureEqual, tokenHash, type AuthContext } from './auth.js';
 import type { ServerContext } from './server-context.js';
 import { inputParams, isAllowedOrigin, statusMessage, type Session } from './http-common.js';
 import { accessibleSession, classifyStreamMessage, registerGrantSocket, type Access } from './session-access.js';
+import { browserDevTools, DEVTOOLS_MAX_MESSAGE } from './browser-devtools.js';
 
 export function attachWebSocket(server: Server, context: ServerContext): () => Promise<void> {
   const context_ = context;
@@ -18,6 +19,8 @@ export function attachWebSocket(server: Server, context: ServerContext): () => P
   const agentWss = new WebSocketServer({ noServer: true, maxPayload: 80 * 1024 * 1024 });
   const streamWss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
   const tunnelWss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
+  const devtoolsWss = new WebSocketServer({ noServer: true, maxPayload: DEVTOOLS_MAX_MESSAGE, perMessageDeflate: false });
+  const devtools = browserDevTools(context);
 
   let stopped = false;
   let stopping: Promise<void> | undefined;
@@ -53,6 +56,17 @@ export function attachWebSocket(server: Server, context: ServerContext): () => P
         agentWss.handleUpgrade(req, socket, head, ws => hub.attachAgent(ws, expectedHostId));
         return;
       }
+      const devtoolsPath = /^\/api\/sessions\/([a-f0-9-]{36})\/devtools$/.exec(pathname);
+      if (devtoolsPath) {
+        // No generic CORS exception and no forwarded cookie are needed: the single-use
+        // ticket revalidates the original authenticated mint request, held only in RAM.
+        try {
+          const ticket = await devtools.claim(req, devtoolsPath[1]!);
+          if (stopped || socket.destroyed) return;
+          devtoolsWss.handleUpgrade(req, socket, head, ws => devtools.attach(ws, ticket));
+        } catch { rejectUpgrade(socket, 403); }
+        return;
+      }
       const match = /^\/api\/sessions\/([a-f0-9-]{36})\/(stream|adb-tunnel)$/i.exec(pathname);
       if (!match || !match[1] || !match[2]) { rejectUpgrade(socket, 404); return; }
       if (!isAllowedOrigin(req, config)) { rejectUpgrade(socket, 403); return; }
@@ -84,15 +98,33 @@ export function attachWebSocket(server: Server, context: ServerContext): () => P
       let session: Session;
       let hostId: string;
       let access: Access = 'owner';
+      let underlyingAccess: Access = 'owner';
       let grantId: string | null = null;
       let grantExpiresAt: number | null = null;
       try {
-        // Only the screen stream accepts share grants; the ADB tunnel stays owner/admin-only.
+        // Android screen streams accept scoped grants; browser media and ADB do not.
         if (kind === 'stream') {
           const result = await accessibleSession(context_, sessionId, context, 'view', true);
-          session = result.session; hostId = result.hostId; access = hasPermission(context.user, 'sessions.control') ? result.access : 'view'; grantId = result.grantId; grantExpiresAt = result.grantExpiresAt;
+          session = result.session; hostId = result.hostId; underlyingAccess = result.access;
+          access = session.deviceKind === 'browser' || !hasPermission(context.user, 'sessions.control') ? 'view' : result.access;
+          grantId = result.grantId; grantExpiresAt = result.grantExpiresAt;
         } else { assertPermission(context.user, 'sessions.adb'); session = await ownedSession(sessionId, context, true); hostId = session.hostId; }
       } catch { rejectUpgrade(socket, 404); return; }
+      const browser = session.deviceKind === 'browser';
+      const assertBrowserStream = (active: Session, authorization: Access, share: string | null) => {
+        if (active.deviceKind !== 'browser' || !active.capabilities?.includes('video') || active.state !== 'running' ||
+            share !== null || !['owner', 'admin'].includes(authorization) ||
+            [active.leaseExpiresAt, active.expiresAt, active.idleExpiresAt].some(deadline =>
+              deadline != null && (!Number.isFinite(Date.parse(deadline)) || Date.parse(deadline) <= Date.now()))) {
+          throw new Error('browser stream unavailable');
+        }
+      };
+      if (browser) {
+        try {
+          if (kind !== 'stream') throw new Error('browser media only');
+          assertBrowserStream(session, underlyingAccess, grantId);
+        } catch { rejectUpgrade(socket, 403); return; }
+      }
       if (stopped || socket.destroyed) return;
       if (!hub.hasAgent(hostId)) { rejectUpgrade(socket, 403); return; }
       const authenticatedContext = context;
@@ -113,17 +145,23 @@ export function attachWebSocket(server: Server, context: ServerContext): () => P
         }
         if (kind === 'stream') {
           const again = await accessibleSession(context_, sessionId, refreshed, 'view', true);
-          if ((hasPermission(refreshed.user, 'sessions.control') ? again.access : 'view') !== access || again.grantId !== grantId) throw new Error(diagnostic('websocket.dff0ecb0b9'));
+          if (again.access !== underlyingAccess || again.grantId !== grantId || again.hostId !== hostId ||
+              again.session.ownerId !== session.ownerId || again.session.deviceKind !== session.deviceKind ||
+              again.session.deviceId !== session.deviceId ||
+              (!browser && (hasPermission(refreshed.user, 'sessions.control') ? again.access : 'view') !== access)) throw new Error(diagnostic('websocket.dff0ecb0b9'));
+          if (browser) assertBrowserStream(again.session, again.access, again.grantId);
+          return again.session;
         } else { assertPermission(refreshed.user, 'sessions.adb'); await ownedSession(sessionId, refreshed, true); }
       };
-      const revalidateSocket = (ws: WebSocket, closeMedia?: () => void) => {
+      const revalidateSocket = (ws: WebSocket, closeMedia?: () => void, authorized?: (active: Session | undefined) => void) => {
         let checking = false;
         const timer = setInterval(() => {
           if (checking || ws.readyState !== WebSocket.OPEN) return;
           checking = true;
           void track((async () => {
             try {
-              await authorizeSocket();
+              const active = await authorizeSocket();
+              if (ws.readyState === WebSocket.OPEN) authorized?.(active);
             } catch {
               closeMedia?.();
               ws.close(4003, 'authorization expired');
@@ -141,6 +179,31 @@ export function attachWebSocket(server: Server, context: ServerContext): () => P
           const closeMedia = () => rtc?.close();
           registerAccessConnection(authenticatedContext.user.id, ws, closeMedia);
           const heartbeat = streamHeartbeat(ws);
+          // A renewal may require reconnecting, but an admitted lease can never leak
+          // frames until the next periodic authorization check.
+          let browserDeadline = Infinity;
+          let expiryTimer: NodeJS.Timeout | undefined;
+          const expire = () => {
+            if (Date.now() < browserDeadline) {
+              expiryTimer = setTimeout(expire, Math.min(browserDeadline - Date.now(), 2 ** 31 - 1));
+              expiryTimer.unref();
+              return;
+            }
+            closeMedia();
+            ws.close(4003, 'session expired');
+          };
+          const enforceDeadline = (active: Session | undefined) => {
+            if (!browser || !active || ws.readyState !== WebSocket.OPEN) return;
+            browserDeadline = Math.min(browserDeadline, ...[active.leaseExpiresAt, active.expiresAt, active.idleExpiresAt]
+              .filter((value): value is string => value != null).map(Date.parse));
+            clearTimeout(expiryTimer);
+            if (Number.isFinite(browserDeadline)) {
+              expiryTimer = setTimeout(expire, Math.min(Math.max(0, browserDeadline - Date.now()), 2 ** 31 - 1));
+              expiryTimer.unref();
+            }
+          };
+          enforceDeadline(session);
+          ws.once('close', () => clearTimeout(expiryTimer));
           // Register first so a concurrent revoke can close the socket. Then re-check the
           // exact grant before any frame or input can reach it.
           if (grantId) {
@@ -153,14 +216,14 @@ export function attachWebSocket(server: Server, context: ServerContext): () => P
             ws.once('close', () => clearTimeout(timer));
           }
           const ready = track((async (): Promise<boolean> => {
-            await authorizeSocket();
-            if (ws.readyState !== WebSocket.OPEN) return false;
+            enforceDeadline(await authorizeSocket());
+            if (ws.readyState !== WebSocket.OPEN || Date.now() >= browserDeadline) { ws.close(4003, 'session expired'); return false; }
             const inputReady = access === 'view' ? undefined : await hub.openInput(session.id, hostId, ws);
             if (ws.readyState !== WebSocket.OPEN) return false;
             hub.addViewer(session.id, hostId, ws, inputReady);
-            rtc = attachRtcSignaling({ socket: ws, hub, sessionId: session.id, hostId, canControl: access !== 'view',
+            if (!browser) rtc = attachRtcSignaling({ socket: ws, hub, sessionId: session.id, hostId, canControl: access !== 'view',
               activity: () => activity.touch(session.id), enabled: new URL(req.url || '/', 'http://local').searchParams.get('transport') === 'webrtc' });
-            revalidateSocket(ws, closeMedia);
+            revalidateSocket(ws, closeMedia, enforceDeadline);
             return true;
           })().catch(() => {
             if (ws.readyState === WebSocket.OPEN) ws.close(4003, 'share revoked');
@@ -224,10 +287,11 @@ export function attachWebSocket(server: Server, context: ServerContext): () => P
   return () => {
     if (stopping) return stopping;
     stopped = true;
+    devtools.dispose();
     server.off('upgrade', upgrade);
     for (const socket of pendingSockets) socket.destroy();
     pendingSockets.clear();
-    const closed = [agentWss, streamWss, tunnelWss].map(wss => {
+    const closed = [agentWss, streamWss, tunnelWss, devtoolsWss].map(wss => {
       for (const ws of wss.clients) ws.terminate();
       return new Promise<void>(resolve => wss.close(() => resolve()));
     });

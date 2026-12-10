@@ -67,6 +67,9 @@ export async function migrate(pool: Pool): Promise<void> {
     { version: 55, file: '055_outbound_proxy.sql' },
     { version: 56, file: '056_outbound_no_proxy.sql' },
     { version: 57, file: '057_rental_timeout_reason.sql' },
+    { version: 58, file: '058_web_automation.sql' },
+    { version: 59, file: '059_unified_resource_requests.sql' },
+    { version: 60, file: '060_session_artifacts.sql' },
   ] as const;
   const client = await pool.connect();
   try {

@@ -1,6 +1,6 @@
 import { resolve, dirname, relative, sep } from 'node:path';
 import assert from 'node:assert/strict';
-import { repositoryRoot as root, readRepositoryFiles } from './repository-files.mjs';
+import { repositoryRoot as root, readRepositoryFiles, parseRepositoryFileArgs } from './repository-files.mjs';
 
 const rejected = /(?:\b(?:delve|leverage|foster|seamless|effortless|embark|streamline|elevate|it is worth noting)\b|важно отметить|стоит отметить|в рамках этой работы|по вашему запросу|как вы просили|как мы договорились|с вашего разрешения|из нашего диалога|обсуждали с вами|пользователь подтвердил|отложен[а-я]* владельцем|All six stages|outside this task)/iu;
 
@@ -11,15 +11,17 @@ export function isInternalArtifact(file) {
     || /^deploy\/(?:emulator\/(?:verified-image|input-latency)-[^/]+\.json|emulator\/google-starter\.json|hqarroum-emulator\/(?:pipeline-verification|verified-images)-[^/]+\.json)$/i.test(file);
 }
 
-if (process.argv.includes('--self-test')) {
+const options = parseRepositoryFileArgs();
+if (options.selfTest) {
   for (const file of ['TODO.MD', 'TODO-CHECKS.md', 'docs/TODO.md', 'AGENTS.md', '.claude/settings.json', 'docs/security/deployment-20990101.json', 'deploy/emulator/input-latency-20990101.json']) assert.equal(isInternalArtifact(file), true, file);
   for (const file of ['docs/verification.md', 'docs/security/dependency-licenses.json', 'agent/src/agent-control.test.mjs']) assert.equal(isInternalArtifact(file), false, file);
   for (const text of ['Как вы просили, исправлено.', 'С вашего разрешения изменена конфигурация.', 'The workaround is outside this task.']) assert.equal(rejected.test(text), true, text);
   for (const text of ['Пользователь подтверждает удаление сессии.', 'The service checks session ownership.', 'Keep conversation records outside version control.']) assert.equal(rejected.test(text), false, text);
   console.log('16 public-content guard cases passed');
 } else {
-  const staged = process.argv.includes('--staged');
-  const repository = readRepositoryFiles(staged);
+  const scope = options.includeUntracked ? `PARTIAL SCOPE (all tracked working-tree files; untracked prefixes: ${options.includeUntracked.join(',')}): ` : options.staged ? 'Staged: ' : '';
+  if (options.includeUntracked) console.warn(scope + 'not a full repository check');
+  const repository = readRepositoryFiles(options.staged, options);
   const failures = [];
   const read = file => {
     const data = repository.get(file);
@@ -64,5 +66,5 @@ if (process.argv.includes('--self-test')) {
   }
   if (!read('README.md').toString('utf8').includes('**Not tested**')) failures.push('README has no Not tested statuses');
   if (failures.length) throw new Error(failures.join('\n'));
-  console.log(`${staged ? 'Staged: ' : ''}${files.length} documents, ${links} local links, ${Object.keys(dictionary).length} RU/EN entries, ${manifest.screens.length} screenshots (${(bytes / 1024 / 1024).toFixed(2)} MiB) checked`);
+  console.log(`${scope}${files.length} documents, ${links} local links, ${Object.keys(dictionary).length} RU/EN entries, ${manifest.screens.length} screenshots (${(bytes / 1024 / 1024).toFixed(2)} MiB) checked`);
 }

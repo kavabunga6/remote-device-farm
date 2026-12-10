@@ -2,7 +2,7 @@ import { notifySessionReady } from '../src/notifications.js';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { once } from 'node:events';
+import { listenHttp } from './support/listen-http.js';
 import test from 'node:test';
 import express from 'express';
 import { PGlite } from '@electric-sql/pglite';
@@ -17,11 +17,13 @@ import { assignWaiting, queuePosition, runNotificationPass, runQueuePass } from 
 
 const MIGRATIONS = ['001_init', '002_gpu_mode', '003_default_profile_resources', '004_guest_resources', '005_host_settings',
   '006_adb_port_access', '008_user_adb_keys', '009_uploaded_adb_public_keys', '010_user_settings_audit', '011_node_management',
-  '012_session_lifecycle', '013_queue_notifications', '018_teams', '020_profile_metadata', '021_profile_gpu_variants', '022_profile_gpu_memory', '029_storage_limits', '038_profile_secrets_docker_options', '032_queue_integration', '023_user_profile_presets', '030_preset_storage', '033_launch_options', '040_emulator_image_registry', '045_launch_permissions', '048_user_removal', '049_access_roles'];
+  '012_session_lifecycle', '013_queue_notifications', '018_teams', '020_profile_metadata', '021_profile_gpu_variants', '022_profile_gpu_memory', '029_storage_limits', '038_profile_secrets_docker_options', '032_queue_integration', '023_user_profile_presets', '030_preset_storage', '033_launch_options', '040_emulator_image_registry', '045_launch_permissions', '048_user_removal', '049_access_roles', '025_physical_devices', '058_web_automation', '059_unified_resource_requests'];
 
 async function database(): Promise<PGlite> {
   const db = new PGlite();
   for (const file of MIGRATIONS) await db.exec(await readFile(new URL(`../migrations/${file}.sql`, import.meta.url), 'utf8'));
+  for (const file of ['036_profile_removal', '052_session_device_metadata', '053_device_provider_status'])
+    await db.exec(await readFile(new URL(`../migrations/${file}.sql`, import.meta.url), 'utf8'));
   await db.query('UPDATE launch_settings SET allow_launch_overrides=true');
   return db;
 }
@@ -221,8 +223,7 @@ test('queue API: join, limit of three, position, cancel, ownership', async () =>
       else { console.error(error); res.status(500).json({ error: { code: 'internal_error' } }); }
     });
     server = createServer(app);
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
+    await listenHttp(server);
     const address = server.address();
     assert.ok(address && typeof address !== 'string');
     const send = (path: string, method: string, body?: unknown) => fetch(`http://127.0.0.1:${address.port}${path}`, {
@@ -272,7 +273,7 @@ async function queueFixture() {
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     res.status(error instanceof ApiError ? error.status : 500).json({ error: { code: error instanceof ApiError ? error.code : 'internal_error', message: String(error) } });
   });
-  const server = createServer(app); server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  const server = createServer(app); await listenHttp(server);
   const address = server.address(); assert.ok(address && typeof address !== 'string');
   const send = (method: string, path = '/api/queue', body?: unknown, key?: string) => fetch(`http://127.0.0.1:${address.port}${path}`, {
     method, headers: { 'Content-Type': 'application/json', ...(key === undefined ? {} : { 'Idempotency-Key': key }) },

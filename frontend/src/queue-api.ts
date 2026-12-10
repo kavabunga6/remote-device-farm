@@ -1,5 +1,6 @@
 import { t } from './i18n';
 import { apiRequest, jsonBody, type SessionLaunchOptions } from './api';
+import type { ResourceKind, ResourceSelector } from './resource-api';
 
 // Server error codes people can act on.
 
@@ -8,8 +9,10 @@ export type NotificationKind = 'session.ready' | 'session.failed' | 'session.exp
 
 export interface QueueEntry {
   id: string;
-  profileId: string;
-  profileName: string;
+  profileId?: string;
+  profileName?: string;
+  resourceKind?: ResourceKind;
+  selector?: ResourceSelector;
   gpuMode?: 'software' | 'nvidia' | null;
   hostId: string | null;
   hostName: string | null;
@@ -49,8 +52,9 @@ export const EVENT_LABELS: Record<NotificationKind, string> = {
 
 export const queueApi = {
   list: (signal?: AbortSignal) => apiRequest<{ entries: QueueEntry[]; maxEntries: number }>('/queue', { signal }),
-  join: (input: { profileId: string; hostId?: string | null; label?: string; gpuMode?: 'software' | 'nvidia'; diskGb?: number; sdcardGb?: number; adbKeyId?: string | null; launchOptions?: SessionLaunchOptions }) =>
-    apiRequest<{ id: string; expiresAt: string }>('/queue', { method: 'POST', body: jsonBody(input) }),
+  join: (input: { profileId: string; hostId?: string | null; label?: string; gpuMode?: 'software' | 'nvidia'; diskGb?: number; sdcardGb?: number; adbKeyId?: string | null; launchOptions?: SessionLaunchOptions }, requestKey?: string) =>
+    apiRequest<{ id: string; expiresAt: string }>('/queue', { method: 'POST', body: jsonBody(input),
+      ...(requestKey ? { headers: { 'Idempotency-Key': requestKey } } : {}) }),
   leave: (id: string) => apiRequest<void>(`/queue/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   notifications: (signal?: AbortSignal) => apiRequest<{ notifications: AppNotification[] }>('/me/notifications', { signal }),
   markRead: (ids?: string[], signal?: AbortSignal) => apiRequest<{ marked: number }>('/me/notifications/read', { method: 'POST', signal, body: jsonBody(ids ? { ids } : {}) }),
@@ -65,6 +69,7 @@ export const queueApi = {
 };
 
 export const QUEUE_CHANGED_EVENT = 'rdf:queue-changed';
+export const QUEUE_SNAPSHOT_EVENT = 'rdf:queue-snapshot';
 export const notifyQueueChanged = (): void => { window.dispatchEvent(new Event(QUEUE_CHANGED_EVENT)); };
 
 // "через 12 мин" until an entry expires; empty once it is over.
@@ -77,6 +82,13 @@ export function expiresIn(expiresAt: string, now = Date.now()): string {
 export function freshNotifications(items: AppNotification[], seen: Set<string>, now = Date.now(), maxAgeMs = 10 * 60_000): AppNotification[] {
   return items.filter(item => !seen.has(item.id) && now - new Date(item.createdAt).getTime() <= maxAgeMs)
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+/** Coalesce ready toasts and normalize old assignment wording without changing stored events. */
+export function coalesceNotificationToasts(items: AppNotification[]): AppNotification[] {
+  const ready = new Set(items.filter(item => item.kind === 'session.ready' && item.sessionId).map(item => item.sessionId));
+  return items.filter(item => item.kind !== 'queue.assigned' || !item.sessionId || !ready.has(item.sessionId))
+    .map(item => item.kind === 'queue.assigned' ? { ...item, title: EVENT_LABELS['queue.assigned'] } : item);
 }
 
 export function toastText(items: AppNotification[]): string {

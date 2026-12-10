@@ -17,6 +17,7 @@ import type { AgentHub } from '../src/agent.js';
 import { ApiError } from '../src/http-common.js';
 import { createServerContext } from '../src/server-context.js';
 import { registerAppRoutes } from '../src/routes/app-routes.js';
+import { listenHttp } from './support/listen-http.js';
 import {
   appFilePath, inspectApk, isPrivateAddress, loadAppStoreConfig, parseDownloadUrl, parseManifest, urlHostLabel,
 } from '../src/app-store.js';
@@ -224,11 +225,7 @@ async function harness(apps: Partial<Config['apps']> = {}, hooks: { usage?: () =
     else { console.error(error); res.status(500).json({ error: { code: 'internal_error' } }); }
   });
   const server = createServer(app);
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const address = server.address();
-  assert.ok(address && typeof address !== 'string');
-  const base = `http://127.0.0.1:${address.port}`;
+  const base = await listenHttp(server);
   const send = (p: string, method = 'GET', body?: unknown) => fetch(base + p, {
     method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -303,6 +300,25 @@ test('files that are not APKs are refused and leave nothing on disk', async () =
     assert.equal(await code(await h.upload(apk(), 'a.zip')), 'not_apk');
     assert.equal(await code(await h.upload(apk(), 'a.apk', 'x'.repeat(201))), 'invalid_note');
     assert.deepEqual(await readdir(path.join(h.dir, USER_A)), []);
+  } finally { await h.close(); }
+});
+
+test('upload fixture probes ephemeral ports and retries a browser-forbidden selection', async t => {
+  const nativeFetch = globalThis.fetch;
+  let rejectedProbe = false;
+  t.mock.method(globalThis, 'fetch', (async (input, init) => {
+    if (!rejectedProbe && init?.method === 'HEAD' && String(input).endsWith('/api/config')) {
+      rejectedProbe = true;
+      throw new TypeError('fetch failed', { cause: new Error('bad port') });
+    }
+    return nativeFetch(input, init);
+  }) as typeof fetch);
+  const h = await harness();
+  try {
+    const response = await h.upload(apk());
+    assert.equal(response.status, 201);
+    await response.arrayBuffer();
+    assert.equal(rejectedProbe, true, 'the bound listener must be checked before an upload');
   } finally { await h.close(); }
 });
 
@@ -431,6 +447,7 @@ test('install from URL downloads, validates and installs without keeping the fil
     else if (req.url === '/text') { res.writeHead(200); res.end('hello, not an apk'); }
     else { res.writeHead(404); res.end(); }
   });
+  // node-http-only: downloadToFile uses the native client, not fetch, for this origin.
   origin.listen(0, '127.0.0.1');
   await once(origin, 'listening');
   const port = (origin.address() as { port: number }).port;

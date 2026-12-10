@@ -15,6 +15,8 @@
 ## Для пользователей
 
 - [Сессии, файлы, консоль, запись экрана и ADB](guides/sessions.md).
+- [Браузерные сессии: Selenium remote entry, просмотр и ручное управление](guides/browser-sessions.md).
+- [Приватные артефакты сессий: метаданные, upload/download и opt-in MP4](guides/session-artifacts.md).
 - [Сетевой инспектор и WebView](guides/device-debugging.md).
 - [Установка наборов APK](guides/apk-sets.md).
 - [Какие образы можно запускать](guides/images.md).
@@ -24,6 +26,8 @@
 
 - [Установка и обновление сервера](deployment/server.md).
 - [Установка и обновление агента](deployment/agent.md).
+- [Экспериментальный browser-only агент для Linux](deployment/browser-agent.md).
+- [Рецепты Chrome for Testing и Edge с operator-locked версиями](deployment/browser-images.md).
 - [Домашний старт, registry, HTTPS и каталог образов](deployment/registry.md).
 - [Узлы, слоты, профили и пользователи](guides/administration.md).
 - [Роли и разрешения на действия](guides/roles.md).
@@ -32,9 +36,12 @@
 
 ## Для разработчиков и CI
 
+- [Ферма для QA-команды: проекты, доступ CI, ресурсы и приёмка](guides/company-qa.md).
 - [Локальная разработка с живым обновлением UI](development.md).
 - [Единый словарь и перевод интерфейса](guides/localization.md).
 - [Практические примеры API](api/README.md).
+- [Запросы ресурсов: селекторы, очередь, идемпотентность и аренда](guides/resource-requests.md).
+- [Примеры браузерной автоматизации с явной арендой](../examples/browser/README.md).
 - [Описание HTTP API в OpenAPI](api/openapi.yaml).
 - [Интеграции: быстрый запуск, состав и статус проверок](ci/README.md).
 - [GitHub Action](ci/github-actions.md), [GitLab CI Component](ci/gitlab-component.md) и [Azure Pipelines Task](ci/azure-pipelines.md).
@@ -48,6 +55,7 @@
 Дополнительные сценарии:
 
 - [Устройство USB-провайдера](device-providers.md) и [очистка физических устройств](usb-reset-script.md).
+- [Ресурсная платформа: границы реализации и направления архитектуры](architecture/resource-platform.md).
 - [Разбор безопасности физических устройств](security-audit-devices.md).
 - [Границы безопасности сервиса](../SECURITY.md).
 - [Пример размещения в homelab](../deploy/homelab/README.md).

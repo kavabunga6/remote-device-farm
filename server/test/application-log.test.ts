@@ -3,7 +3,6 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import express from 'express';
 import { createServer } from 'node:http';
-import { once } from 'node:events';
 import { PGlite } from '@electric-sql/pglite';
 import { readFile } from 'node:fs/promises';
 import type { Pool } from 'pg';
@@ -22,6 +21,7 @@ import { AuthService, newToken, tokenHash } from '../src/auth.js';
 import { ApiError } from '../src/http-common.js';
 import type { Config } from '../src/config.js';
 import type { AgentHub } from '../src/agent.js';
+import { listenHttp } from './support/listen-http.js';
 
 test('hostile log keys cannot block the process with regex backtracking', () => {
   const source = `import {redactLog} from ${JSON.stringify(new URL('../src/application-log.ts', import.meta.url).href)};
@@ -97,7 +97,7 @@ test('application log SSE requires administrator, replays only missed lines and 
     logs.append('error', 'second');
     stop = registerApplicationLogRoutes(app, createServerContext(pool, config, auth, undefined, {} as AgentHub), logs, 50);
     app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => res.status(error instanceof ApiError ? error.status : 500).json({ error: 'denied' }));
-    server.listen(0, '127.0.0.1'); await once(server, 'listening');
+    await listenHttp(server);
     const address = server.address(); assert.ok(address && typeof address !== 'string');
     const url = 'http://127.0.0.1:' + address.port + '/api/admin/application-log/stream';
     assert.equal((await fetch(url)).status, 401);
@@ -175,7 +175,7 @@ test('ordinary API operations and service events appear live in SSE without leak
   const abort = new AbortController();
   const deadline = setTimeout(() => abort.abort(), 10_000);
   try {
-    server.listen(0, '127.0.0.1'); await once(server, 'listening');
+    await listenHttp(server);
     const address = server.address(); assert.ok(address && typeof address !== 'string');
     const base = 'http://127.0.0.1:' + address.port;
     const response = await fetch(base + '/api/admin/application-log/stream', { signal: abort.signal });

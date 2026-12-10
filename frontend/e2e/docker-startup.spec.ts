@@ -21,7 +21,7 @@ async function fixture(page: Page, options: { occupied?: boolean } = {}) {
   });
   await page.route('**/api/sessions/auto-start-qa', route => route.fulfill({ json: { session: state.session } }));
   await page.goto('/');
-  await page.getByRole('button', { name: options.occupied ? 'Встать в очередь' : 'Новая сессия', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Android', exact: true }).click();
   return { state, modal: page.getByRole('dialog') };
 }
 
@@ -107,8 +107,79 @@ test('published Docker images can join the queue when all slots are occupied', a
   });
   const { state, modal } = await fixture(page, { occupied: true });
   await expect(modal.getByRole('button', { name: 'Встать в очередь', exact: true })).toBeEnabled();
-  await modal.getByRole('button', { name: 'Встать в очередь', exact: true }).click();
+  await expect(modal.locator('.modal-actions .button.primary')).toHaveCount(1);
+  await expect(modal.locator('.modal-actions .button.primary')).toHaveAttribute('type', 'submit');
+  await openLaunchSection(modal, 'connection');
+  await modal.locator('.create-count input').press('Enter');
   await expect(modal).toHaveCount(0);
   expect(queued).toBe(1);
   expect(state.requests).toBe(0);
+});
+
+test('a confirmed no-slot race automatically queues the same Android launch settings', async ({ page }) => {
+  const { modal } = await fixture(page);
+  let created: Record<string, unknown> | null = null;
+  const queued: Record<string, unknown>[] = [];
+  await page.route('**/api/sessions', route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    created = route.request().postDataJSON();
+    return route.fulfill({ status: 409, json: { error: { code: 'no_free_slots', message: 'No free slots' } } });
+  });
+  await page.route('**/api/queue', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: { entries: [], maxEntries: 3 } });
+    queued.push(route.request().postDataJSON());
+    expect(route.request().headers()['idempotency-key']).toMatch(/^[a-f0-9-]{36}$/);
+    return route.fulfill({ status: 201, json: { id: 'race-queue', expiresAt: new Date(Date.now() + 60000).toISOString() } });
+  });
+  await modal.locator('#create-tab-settings').click();
+  await modal.locator('.create-resource-fields input').nth(0).fill('2');
+  await modal.locator('.create-resource-fields input').nth(1).fill('3');
+  await modal.getByRole('button', { name: 'Запустить', exact: true }).click();
+  await expect(modal).toHaveCount(0);
+  expect(created).not.toBeNull();
+  expect(queued).toHaveLength(1);
+  expect(queued[0]).toMatchObject({ profileId: profile.id, hostId: null, gpuMode: 'software', adbKeyId: null,
+    launchOptions: created!.launchOptions });
+  expect((queued[0]!.launchOptions as Record<string, unknown>).cpu).toBe(3);
+});
+
+for (const failure of ['unknown', 'session_limit'] as const) test('Android does not queue after ' + failure + ' creation failure', async ({ page }) => {
+  const { modal } = await fixture(page);
+  let creates = 0, queued = 0;
+  await page.route('**/api/sessions', route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    creates++;
+    return failure === 'unknown' ? route.abort('timedout')
+      : route.fulfill({ status: 409, json: { error: { code: failure, message: 'Session limit' } } });
+  });
+  await page.route('**/api/queue', route => {
+    if (route.request().method() === 'POST') queued++;
+    return route.fulfill({ json: { entries: [], maxEntries: 3 } });
+  });
+  await modal.getByRole('button', { name: 'Запустить', exact: true }).click();
+  await expect(modal.locator('.create-error')).toBeVisible();
+  expect(creates).toBe(1); expect(queued).toBe(0);
+});
+
+test('bulk Android queue retains accepted positions and reconciles an unknown response only on explicit retry', async ({ page }) => {
+  const { state, modal } = await fixture(page, { occupied: true });
+  const keys: string[] = [], accepted = new Map<string, string>();
+  await page.route('**/api/queue', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: { entries: [], maxEntries: 3 } });
+    const key = route.request().headers()['idempotency-key']!;
+    keys.push(key);
+    const prior = accepted.has(key); if (!prior) accepted.set(key, 'queued-' + accepted.size);
+    expect(route.request().postDataJSON()).toMatchObject({ profileId: profile.id, gpuMode: 'software', adbKeyId: null });
+    if (keys.length === 2) return route.abort('timedout');
+    return route.fulfill({ status: prior ? 200 : 201, json: { id: accepted.get(key), expiresAt: new Date(Date.now() + 60000).toISOString() } });
+  });
+  await openLaunchSection(modal, 'connection');
+  const count = modal.locator('.create-count input');
+  await count.fill('3'); await count.press('Enter');
+  await expect(modal.locator('.create-error')).toContainText('1 из 3');
+  expect(keys).toHaveLength(2); expect(accepted.size).toBe(2);
+  await count.press('Enter');
+  await expect(modal).toHaveCount(0);
+  expect(keys).toHaveLength(4); expect(keys[1]).toBe(keys[2]);
+  expect(new Set(keys).size).toBe(3); expect(accepted.size).toBe(3); expect(state.requests).toBe(0);
 });

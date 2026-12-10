@@ -9,6 +9,7 @@ type VideoOwner = {
   connecting(transport?: 'scrcpy' | 'native'): void;
   fail(message: string, unsupported?: boolean): void;
   requestKeyframe(): void;
+  acceptFrame?(width: number, height: number): boolean;
 };
 const errorText = (error: unknown) => error instanceof Error ? error.message : t('ui.b9f61453dd3f');
 const VIDEO_DECODE_STALL_MS = 1500;
@@ -72,6 +73,9 @@ export class SessionVideo {
       const canvas = this.owner.canvas();
       if (!canvas) return;
       const width = frame.displayWidth || frame.codedWidth, height = frame.displayHeight || frame.codedHeight;
+      // Check cropped display dimensions before resizing/allocating the canvas.
+      // H264 may code 1088 rows while displaying exactly 1080.
+      if (this.owner.acceptFrame && !this.owner.acceptFrame(width, height)) { this.owner.fail(t('browser.failed'), true); return; }
       if (canvas.width !== width) canvas.width = width;
       if (canvas.height !== height) canvas.height = height;
       canvas.getContext('2d')?.drawImage(frame, 0, 0, width, height);

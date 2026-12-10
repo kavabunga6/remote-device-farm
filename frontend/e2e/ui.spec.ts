@@ -52,7 +52,7 @@ test('Sessions replaces Home and keeps launch and session navigation available',
   const card = page.locator('.overview-sessions .session-card').first();
   await expect(card).toBeVisible();
   await expect(card).toContainText('Android 11');
-  await page.getByRole('button', { name: 'Новая сессия', exact: true }).click();
+  await page.getByRole('button', { name: 'Android', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Новая сессия', exact: true });
   await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: 'Закрыть', exact: true }).click();
@@ -67,9 +67,15 @@ test('a session opens with the screen and the console, log and info tabs', async
   await expect(page.getByRole('application', { name: 'Сенсорный экран устройства' })).toBeVisible();
   const tabs = page.getByRole('tablist', { name: 'Инструменты устройства' });
   for (const name of ['Консоль', 'Логкат', 'Сведения']) await expect(tabs.getByRole('tab', { name })).toBeVisible();
+  await expect(page.getByRole('tabpanel', { name: 'Консоль', exact: true }).getByRole('heading', { name: 'Консоль устройства', exact: true })).toBeVisible();
 
-  await tabs.getByRole('tab', { name: 'Логкат' }).click();
-  await expect(page.getByRole('heading', { name: 'Логкат устройства' })).toBeVisible();
+  const logTab = tabs.getByRole('tab', { name: 'Логкат', exact: true });
+  await logTab.click();
+  await expect(logTab).toHaveAttribute('aria-selected', 'true');
+  const logPanel = page.getByRole('tabpanel', { name: 'Логкат', exact: true });
+  await expect(logPanel).toBeVisible();
+  await expect(logPanel.getByRole('textbox', { name: 'Поиск по журналу', exact: true })).toBeVisible();
+  await expect(logPanel.getByRole('log', { name: 'Журнал logcat', exact: true }).locator('.log-row').first()).toBeVisible();
   await tabs.getByRole('tab', { name: 'Сведения' }).click();
   await expect(tabs.getByRole('tab', { name: 'Сведения' })).toHaveAttribute('aria-selected', 'true');
   await tabs.getByRole('tab', { name: 'Консоль' }).click();
@@ -250,7 +256,7 @@ test.describe('responsive workspace', () => {
         await page.emulateMedia({ colorScheme: theme });
         await page.goto('/');
         await expect(page.getByRole('heading', { name: 'Сессии', level: 1 })).toBeInViewport();
-        await expect(page.getByRole('button', { name: 'Новая сессия' })).toBeInViewport();
+        await expect(page.getByRole('button', { name: 'Android' })).toBeInViewport();
         await expect(page.locator('.session-card').first()).toBeVisible();
         expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
 
@@ -361,7 +367,7 @@ test.describe('launch profile compatibility', () => {
         await route.fulfill({ json: data });
       });
       await page.goto('/');
-      await page.getByRole('button', { name: 'Новая сессия' }).click();
+      await page.getByRole('button', { name: 'Android' }).click();
       const dialog = page.getByRole('dialog', { name: 'Новая сессия' });
       await expect(dialog).toBeVisible();
       await expect(dialog.getByRole('combobox', { name: 'Устройство', exact: true })).toHaveAttribute('title', /Android 13 · Software/);

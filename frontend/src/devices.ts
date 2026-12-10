@@ -9,7 +9,11 @@ export function hasCapability(session: Pick<DeviceSession, 'capabilities'> | nul
   return Array.isArray(session?.capabilities) && session.capabilities.includes(capability);
 }
 
-export const DEVICE_KIND_LABEL: Record<DeviceKind, string> = { get 'usb-android'() { return t('ui.d6371a43262b'); } };
+export const DEVICE_KIND_LABEL: Record<DeviceKind, string> = {
+  get 'usb-android'() { return t('ui.d6371a43262b'); },
+  get browser() { return t('devices.kind.browser'); },
+  get 'ios-simulator'() { return t('devices.kind.iosSimulator'); },
+};
 
 export const DEVICE_STATE_LABEL: Record<string, string> = {
   get free() { return t('ui.e12e9dbb8eef'); }, get busy() { return t('ui.7475b13d966d'); }, get cleaning() { return t('ui.24c0edd7580d'); }, get unverified() { return t('ui.bc02a339e798'); }, get quarantined() { return t('ui.372ad83b072d'); },
@@ -17,23 +21,25 @@ export const DEVICE_STATE_LABEL: Record<string, string> = {
 };
 export const deviceStateLabel = (state: DeviceState): string => DEVICE_STATE_LABEL[state] ?? state;
 
-/** Ignore provider capacity records and normalize the physical-device inventory. */
+/** Ignore provider capacity records and normalize inventory-backed resources. */
 export function physicalDevices(value: unknown): HostDevice[] {
   return normalizePhysicalDevices(value);
 }
 
 export interface RentableDevice { host: Host; device: HostDevice }
 
-export function usbAvailable(host: Host): boolean {
-  return hostState(host) === 'online' && !host.providers?.some(p => p.kind === 'usb-android' && p.status === 'unavailable');
+function deviceProviderAvailable(host: Host, kind: DeviceKind): boolean {
+  return hostState(host) === 'online' && (kind === 'usb-android'
+    ? !host.providers?.some(p => p.kind === kind && p.status === 'unavailable')
+    : host.providers?.some(p => p.kind === kind && p.status === 'ready') === true);
 }
 
 export function inventoryDeviceState(host: Host, device: HostDevice): DeviceState {
-  return device.state === 'free' && !usbAvailable(host) ? 'offline' : device.state;
+  return device.state === 'free' && !deviceProviderAvailable(host, device.kind) ? 'offline' : device.state;
 }
 
 // Devices a user can rent right now: on an online, enabled host and reported free.
 export function rentableDevices(hosts: Host[]): RentableDevice[] {
-  return hosts.filter(usbAvailable)
-    .flatMap(host => physicalDevices(host.devices).filter(device => device.state === 'free').map(device => ({ host, device })));
+  return hosts.flatMap(host => physicalDevices(host.devices)
+    .filter(device => inventoryDeviceState(host, device) === 'free').map(device => ({ host, device })));
 }

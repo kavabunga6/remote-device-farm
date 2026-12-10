@@ -75,6 +75,31 @@ test('registry routes by kind and rejects unsupported actions without any per-ki
   assert.equal(registry.owner('s1'), null);
 });
 
+test('registry retries reject a different kind and preserve automation resource validation', async () => {
+  for (const [kind, platform] of [['browser', 'web'], ['ios-simulator', 'ios']]) {
+    class Automation extends DeviceProvider {
+      constructor() { super({ kind, platform }); this.starts = 0; }
+      async start(id, params) {
+        this.starts++;
+        const current = this.sessions.get(id);
+        if (current && params.deviceSerial !== current.deviceSerial) throw new Error('resource mismatch');
+        this.sessions.set(id, { deviceSerial: params.deviceSerial });
+        return this.describe(this.sessions.get(id));
+      }
+      describe(entry) { return { deviceSerial: entry.deviceSerial }; }
+    }
+    const provider = new Automation();
+    const registry = new ProviderRegistry([provider]);
+    const params = { kind, deviceSerial: 'selected-resource' };
+    await registry.start('session', params);
+    assert.deepEqual(await registry.start('session', params), { deviceSerial: 'selected-resource' });
+    await assert.rejects(registry.start('session', { ...params, deviceSerial: 'another-resource' }), /resource mismatch/);
+    await assert.rejects(registry.start('session', { ...params, kind: 'usb-android' }), { code: 'device_session_conflict' });
+    assert.equal(provider.starts, 3);
+    assert.equal(provider.sessions.get('session').deviceSerial, 'selected-resource');
+  }
+});
+
 test('failed wipe: session ends, device is quarantined, admins are alerted, device is never leased again', async () => {
   const alerts = [];
   const wiper = { wipe: async () => { throw new Error('boom'); }, verify: async () => {} };

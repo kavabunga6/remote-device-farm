@@ -16,12 +16,21 @@ import { registerAdbPortRoutes } from './routes/adb-port-routes.js';
 import { registerUserSettingsRoutes } from './routes/user-settings-routes.js';
 import { installAuditTrail } from './audit.js';
 import { registerQueueRoutes } from './routes/queue-routes.js';
+import { registerResourceRoutes } from './routes/resource-routes.js';
 import { registerShareRoutes } from './routes/share-routes.js';
 import { registerAppRoutes } from './routes/app-routes.js';
 import { registerEnvRoutes } from './routes/env-routes.js';
 import { registerUiRoutes } from './routes/ui-routes.js';
 import { registerDeviceDebugRoutes } from './routes/device-debug-routes.js';
 import { registerAppiumRoutes } from './routes/appium-routes.js';
+import { registerWebDriverRoutes } from './routes/webdriver-routes.js';
+import { registerWebDriverEntryRoutes } from './routes/webdriver-entry-routes.js';
+import { isWebDriverEntryPath, sendWebDriverError } from './webdriver-errors.js';
+import { registerBrowserInputRoutes } from './routes/browser-input-routes.js';
+import { registerBrowserDevToolsRoutes } from './routes/browser-devtools-routes.js';
+import { browserDevTools } from './browser-devtools.js';
+import { registerArtifactRoutes } from './routes/artifact-routes.js';
+import { SessionArtifacts } from './session-artifacts.js';
 import { registerCameraRoutes } from './routes/camera-routes.js';
 import { registerOpsRoutes } from './routes/ops-routes.js';
 import { httpCounter } from './metrics.js';
@@ -54,16 +63,26 @@ export function createHttpApplication(
   app.use(httpCounter);
   app.use(applicationRequestLog(applicationLog));
   if (config.trustProxy !== undefined) app.set('trust proxy', config.trustProxy);
-  app.use(express.json({ limit: '1mb' }));
+  const json = express.json({ limit: '1mb' });
+  const webdriverJson = express.json({ limit: '2mb' });
+  const browserInputJson = express.json({ limit: '16kb' });
+  app.use((req, res, next) => /^(?:\/api\/sessions\/[^/]+\/webdriver|(?:\/wd\/hub)?\/session)(?:\/|$)/.test(req.path)
+    ? webdriverJson(req, res, next) : /^\/api\/sessions\/[^/]+\/browser\/input\/?$/i.test(req.path)
+      ? browserInputJson(req, res, next) : json(req, res, next));
   app.use((req, res, next) => {
     const origin = req.headers.origin;
+    // A compromised isolated debugger must not use automatically attached host cookies
+    // for any farm HTTP API, even if an operator accidentally broadens CORS elsewhere.
+    if (origin && origin === config.devtoolsOrigin && req.path.startsWith('/api/')) {
+      next(new ApiError(403, 'origin_denied', uiMessage('ui.9b49b345bdf5', {}, 'en'))); return;
+    }
     if (origin && isAllowedOrigin(req, config)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Access-Control-Allow-Credentials', 'true');
       res.setHeader('Vary', 'Origin');
       if (req.method === 'OPTIONS') {
         res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
-        res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization,X-RDF-WebDriver-Client');
         res.status(204).end();
         return;
       }
@@ -87,11 +106,18 @@ export function createHttpApplication(
   registerUserSettingsRoutes(app, context);
   const stopApplicationLog = registerApplicationLogRoutes(app, context, applicationLog);
   const queue = registerQueueRoutes(app, context, { startDispatcher: options.startDispatcher ?? true });
+  registerResourceRoutes(app, context, queue);
   registerShareRoutes(app, context);
   registerAppRoutes(app, context);
   registerEnvRoutes(app, context);
   registerUiRoutes(app, context);
   registerAppiumRoutes(app, context);
+  const artifacts = new SessionArtifacts(context);
+  registerArtifactRoutes(app, context, artifacts);
+  registerWebDriverRoutes(app, context);
+  registerWebDriverEntryRoutes(app, context, queue);
+  registerBrowserInputRoutes(app, context);
+  registerBrowserDevToolsRoutes(app, context);
   registerDeviceDebugRoutes(app, context);
   registerCameraRoutes(app, context);
   const stopOps = registerOpsRoutes(app, context);
@@ -104,6 +130,12 @@ export function createHttpApplication(
   );
   app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (res.headersSent) return;
+    if (isWebDriverEntryPath(_req.path)) { sendWebDriverError(_req, res, error); return; }
+    if ((error as { type?: string }).type === 'entity.too.large') {
+      res.locals.applicationError = 'payload_too_large';
+      res.status(413).json({ error: { code: 'payload_too_large', message: uiMessage('error.tooLarge') } });
+      return;
+    }
     if (error instanceof SyntaxError && (error as { type?: string }).type === 'entity.parse.failed') {
       res.locals.applicationError = 'invalid_json';
       res.status(400).json({ error: { code: 'invalid_json', message: diagnostic('http-application.e6ee3297db') } });
@@ -140,5 +172,8 @@ export function createHttpApplication(
     res.status(status).json({ error: { code, message } });
   });
 
-  return { app, stopAuth, stopApplicationLog, queue, stopOps };
+  return { app, stopAuth, stopApplicationLog, queue, stopOps: async () => {
+    browserDevTools(context).dispose();
+    await Promise.allSettled([stopOps(), artifacts.stop()]);
+  } };
 }

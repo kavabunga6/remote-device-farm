@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { once } from 'node:events';
 import test from 'node:test';
 import express from 'express';
 import { PGlite } from '@electric-sql/pglite';
@@ -10,6 +9,7 @@ import { ApiError, parseProfile } from '../src/http-common.js';
 import type { ServerContext } from '../src/server-context.js';
 import { registerAdminRoutes } from '../src/routes/admin-routes.js';
 import { migrate } from '../src/db.js';
+import { listenHttp } from './support/listen-http.js';
 
 const input = { id: 'custom-android', name: 'Custom Android', androidVersion: '15', image: 'us-docker.pkg.dev/android-emulator-268719/images/30-google-x64-no-metrics:30.1.2', cpu: 4, memoryMb: 4096, guestMemoryMb: 2048, guestCores: 2, diskGb: 16, gpuMode: 'software' };
 
@@ -57,7 +57,7 @@ test('profile metadata migrates existing rows safely and round-trips through cre
     app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
       res.status(error instanceof ApiError ? error.status : 500).json({ error: String(error) });
     });
-    server = createServer(app); server.listen(0, '127.0.0.1'); await once(server, 'listening');
+    server = createServer(app); await listenHttp(server);
     const address = server.address(); assert.ok(address && typeof address !== 'string');
     const request = (path: string, method = 'GET', body?: unknown) => fetch('http://127.0.0.1:' + address.port + '/api' + path, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
     const metadata = { recommended: true, imageFlavor: 'google_apis', deviceType: 'mobile', apiLevel: 35, abi: 'x86_64, arm64-v8a', deviceModel: 'Custom model', resolution: '1080x2400' };

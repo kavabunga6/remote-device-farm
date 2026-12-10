@@ -1,45 +1,14 @@
 import { useAccess } from './permissions';
-import { createPollingTask } from './polling-task';
 import { localizeText, t } from './i18n';
 import { Icon } from './icons';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
-  EVENT_LABELS, browserNotificationsEnabled, freshNotifications, queueApi, setBrowserNotifications,
-  type NotificationKind, type Webhook, type AppNotification,
+  EVENT_LABELS, browserNotificationsEnabled, queueApi, setBrowserNotifications,
+  type NotificationKind, type Webhook,
 } from './queue-api';
 import './Queue.css';
 
 const ALL_EVENTS = Object.keys(EVENT_LABELS) as NotificationKind[];
-
-// Polls unread notifications every 10 s, shows a toast and, when enabled, a browser notification.
-export function useNotificationPoller(ownerId: string | undefined, onToast: (notification: AppNotification) => void): void {
-  const toast = useRef(onToast);
-  toast.current = onToast;
-  useEffect(() => {
-    if (!ownerId) return;
-    const seen = new Set<string>();
-    const task = createPollingTask(signal => queueApi.notifications(signal), async ({ notifications }, signal) => {
-      if (!notifications.length) return;
-      const fresh = freshNotifications(notifications, seen);
-      for (const item of notifications) {
-        seen.add(item.id);
-        if (seen.size > 5000) seen.delete(seen.values().next().value!);
-      }
-      for (const item of fresh) toast.current(item);
-      if (browserNotificationsEnabled()) {
-        for (const item of fresh) {
-          try { new Notification(localizeText(item.title), { body: localizeText(item.body), tag: item.id }); } catch { /* unsupported context */ }
-        }
-      }
-      await queueApi.markRead(notifications.map(item => item.id), signal);
-    });
-    void task.run();
-    const timer = window.setInterval(() => void task.run(), 10_000);
-    const stop = () => { task.dispose(); window.clearInterval(timer); seen.clear(); };
-    window.addEventListener('rdf:unauthorized', stop);
-    return () => { window.removeEventListener('rdf:unauthorized', stop); stop(); };
-  }, [ownerId]);
-}
 
 function statusLabel(hook: Webhook): { text: string; tone: string } {
   if (!hook.lastStatus) return { text: t('ui.073a55b21ee2'), tone: '' };

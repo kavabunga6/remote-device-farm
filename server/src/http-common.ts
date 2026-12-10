@@ -54,11 +54,22 @@ export type Session = {
   startupProgress?: StartupProgress | null;
   platform?: DevicePlatform;
   sdkLevel?: number | null; osVersion?: string | null; capabilityReasons?: DeviceCapabilityReasons;
+  browserName?: string; browserVersion?: string; browserProfile?: string;
   deviceKind: string; deviceId: string | null; capabilities: string[] | null;
   launchOptions?: LaunchOptions;
   gpuMode: string | null; launchImage: string | null; launchMemoryMb: number | null;
   idleExpiresAt?: string | null; expiresAt?: string | null;
 };
+
+export function sessionCommandDeadline(session: Session, maxMs: number): { timeoutMs: number; deadlineAt: number } {
+  const now = Date.now();
+  const deadlineAt = Math.min(now + maxMs, ...[session.leaseExpiresAt, session.expiresAt, session.idleExpiresAt]
+    .filter((deadline): deadline is string => deadline != null).map(Date.parse));
+  if (!Number.isSafeInteger(deadlineAt) || deadlineAt <= now) {
+    throw new ApiError(409, 'session_inactive', uiMessage('ui.9fa6e8e66b25'));
+  }
+  return { timeoutMs: deadlineAt - now, deadlineAt };
+}
 
 export function sessionJson(row: Record<string, unknown>): Session {
   return {
@@ -267,6 +278,7 @@ export function isAllowedOrigin(req: IncomingMessage, config: Config): boolean {
   if (!origin) return !req.headers.cookie || !!req.headers.authorization;
   let parsed: string;
   try { parsed = new URL(origin).origin; } catch { return false; }
+  if (parsed === config.devtoolsOrigin) return false;
   if (config.allowedOrigins.has(parsed)) return true;
   if (config.publicUrl) return false;
   const host = req.headers.host;

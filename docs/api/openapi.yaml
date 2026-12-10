@@ -25,6 +25,154 @@ tags:
   - name: Account
   - name: Service
 paths:
+  /api/sessions/{id}/artifacts:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: listSessionArtifacts
+      tags: [Sessions]
+      summary: List private artifacts, including released session history
+      x-permission: sessions.view
+      x-permissions: [sessions.view]
+      description: Requires sessions.view plus ownership or sessions.manageAll. Metadata listing does not require sessions.files. Share grants do not authorize access. Rejects query parameters.
+      responses:
+        "200":
+          description: Newest 200 nonexpired artifacts.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [artifacts]
+                properties:
+                  artifacts: { type: array, maxItems: 200, items: { $ref: "#/components/schemas/SessionArtifact" } }
+        default:
+          description: Unauthorized, forbidden, invalid query, or session not found.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    post:
+      operationId: uploadSessionArtifact
+      tags: [Sessions]
+      summary: Upload one bounded private artifact
+      x-permission: sessions.files
+      x-permissions: [sessions.view, sessions.files]
+      description: Requires sessions.view and sessions.files plus ownership or sessions.manageAll. Send kind before file. At most 16 MiB, configurable downward. Rejects active MIME types, invalid PNG signatures and invalid JSON or JSONL.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [kind, file]
+              properties:
+                kind: { type: string, enum: [video, screenshot, log, report, trace, har] }
+                file: { type: string, format: binary }
+      responses:
+        "201":
+          description: Validated and stored artifact.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [artifact]
+                properties:
+                  artifact: { $ref: "#/components/schemas/SessionArtifact" }
+        default:
+          description: Rejected authorization, declaration, content, quota or file size.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/artifacts/{id}/download:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: downloadSessionArtifact
+      tags: [Sessions]
+      summary: Download a private ready artifact as an attachment
+      x-permission: sessions.files
+      x-permissions: [sessions.view, sessions.files]
+      description: Requires sessions.view and sessions.files plus ownership or sessions.manageAll. Query tokens and public URLs are unsupported. Response is attachment-only, nosniff, private and no-store.
+      responses:
+        "200":
+          description: Artifact bytes, using the declared allowlisted content type.
+          content:
+            video/mp4: { schema: { type: string, format: binary } }
+            image/png: { schema: { type: string, format: binary } }
+            text/plain: { schema: { type: string, format: binary } }
+            application/json: { schema: { type: string, format: binary } }
+            application/x-ndjson: { schema: { type: string, format: binary } }
+        default:
+          description: Unauthorized, forbidden, not found, or artifact not ready (409).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/artifacts/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      operationId: deleteSessionArtifact
+      tags: [Sessions]
+      summary: Delete an owned artifact after confirmed file removal
+      x-permission: sessions.files
+      x-permissions: [sessions.view, sessions.files]
+      description: Requires sessions.view and sessions.files plus ownership or sessions.manageAll. Stop pending recordings first. Failed filesystem deletion is durably retried.
+      responses:
+        "204": { description: File and artifact row removed. }
+        default:
+          description: Unauthorized, forbidden, not found, or artifact pending (409).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/sessions/{id}/artifacts/video/start:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: startSessionArtifactVideo
+      tags: [Sessions]
+      summary: Record a desktop browser or iOS simulator independently of any viewer
+      x-permission: sessions.files
+      x-permissions: [sessions.view, sessions.files, sessions.control]
+      description: Requires sessions.view, sessions.files, sessions.control and ownership or sessions.manageAll. Session must be running, unexpired and video-capable. Browser capture reserves 512 MiB for raw input and muxed output. Simulator capture reserves 256 MiB for the fragmented MP4, including audio when the node has a dedicated audio route; quota rejection occurs before capture. New recorders subscribe only after delayed authentication, permissions and active session identity are revalidated. Failed admission cancels only the recorder created by this request, never an idempotently reused or replacement recorder. A disconnected request is cancelled before activation. Existing active recording is reused.
+      responses:
+        "202":
+          description: Recording requested. Poll the artifact list for its state.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [artifactId]
+                properties:
+                  artifactId: { type: string, format: uuid }
+        default:
+          description: Unauthorized, unavailable capability, inactive session, quota or concurrency limit.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/sessions/{id}/artifacts/video/stop:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: stopSessionArtifactVideo
+      tags: [Sessions]
+      summary: Finish a browser recording
+      x-permission: sessions.files
+      x-permissions: [sessions.view, sessions.files, sessions.control]
+      description: Requires sessions.view, sessions.files, sessions.control and ownership or sessions.manageAll. Session must remain running, unexpired and video-capable with unchanged owner and resource identity. Authentication and permissions are revalidated after finalization; failure is returned instead of a success response, but cannot undo an already accepted stop. Farm release also finalizes recordings automatically.
+      responses:
+        "200":
+          description: Recording finalized or failed; null means none was active.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [artifactId]
+                properties:
+                  artifactId: { type: string, format: uuid, nullable: true }
+        default:
+          description: Unauthorized, forbidden or session not found.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/register:
     post:
       operationId: registerAccount
@@ -2132,6 +2280,174 @@ paths:
           schema:
             type: string
       x-permission: sessions.adb
+  /api/sessions/{id}/ios/inspector:
+    parameters: [{ $ref: '#/components/parameters/SessionId' }]
+    get:
+      tags: [ Sessions ]
+      summary: Capture the connected native XCUITest session's accessibility tree
+      x-permission: sessions.console
+      x-additional-permissions: [sessions.view, sessions.control]
+      responses:
+        '200':
+          description: Snapshot of the native element hierarchy
+          content: { application/json: { schema: { type: object, required: [xml], properties: { xml: { type: string, maxLength: 1048576 } } } } }
+  /api/sessions/{id}/ios/crashes:
+    parameters: [{ $ref: '#/components/parameters/SessionId' }]
+    get:
+      tags: [ Sessions ]
+      summary: List recent crashes from apps installed in this lease
+      x-permission: sessions.console
+      x-additional-permissions: [sessions.view, sessions.files]
+      responses:
+        '200':
+          description: Most recent incidents first
+          content: { application/json: { schema: { type: object, required: [reports], properties: { reports: { type: array, items: { $ref: '#/components/schemas/IosCrashSummary' } } } } } }
+  /api/sessions/{id}/ios/crashes/{incident}:
+    parameters:
+      - { $ref: '#/components/parameters/SessionId' }
+      - { name: incident, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [ Sessions ]
+      summary: Read the crashed thread and its binary image identifiers
+      x-permission: sessions.console
+      x-additional-permissions: [sessions.view, sessions.files]
+      responses:
+        '200':
+          description: Crash stack
+          content: { application/json: { schema: { $ref: '#/components/schemas/IosCrashReport' } } }
+  /api/sessions/{id}/ios/crashes/{incident}/symbolicate:
+    parameters:
+      - { $ref: '#/components/parameters/SessionId' }
+      - { name: incident, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [ Sessions ]
+      summary: Resolve matching stack frames using a zipped dSYM bundle
+      x-permission: sessions.files
+      x-additional-permissions: [sessions.view, sessions.control, sessions.console]
+      requestBody:
+        required: true
+        content: { application/zip: { schema: { type: string, format: binary } } }
+      responses:
+        '200':
+          description: Incident stack with matching symbols, match status and count of resolved frames
+          content: { application/json: { schema: { $ref: '#/components/schemas/IosCrashReport' } } }
+        '413': { description: Archive exceeds 256 MiB }
+  /api/sessions/{id}/ios/media:
+    parameters: [{ $ref: '#/components/parameters/SessionId' }]
+    get:
+      tags: [ Sessions ]
+      summary: Watch the current simulator screen as a live fragmented MP4
+      x-permission: sessions.view
+      responses:
+        '200':
+          description: Live H.264 with AAC when an isolated audio output is configured.
+          content: { video/mp4: { schema: { type: string, format: binary } } }
+        '409': { description: Live capture unavailable }
+  /api/sessions/{id}/ios/apps:
+    parameters: [{ $ref: '#/components/parameters/SessionId' }]
+    get:
+      tags: [ Sessions ]
+      summary: List apps installed through this lease
+      x-permission: sessions.files
+      x-additional-permissions: [sessions.view, sessions.control]
+      responses:
+        '200':
+          description: Installed bundle identifiers
+          content: { application/json: { schema: { type: object, required: [bundleIds], properties: { bundleIds: { type: array, items: { type: string } } } } } }
+    post:
+      tags: [ Sessions ]
+      summary: Install one zipped simulator .app in the connected native session
+      x-permission: sessions.files
+      x-additional-permissions: [sessions.view, sessions.control]
+      requestBody:
+        required: true
+        content: { application/zip: { schema: { type: string, format: binary } } }
+      responses:
+        '201':
+          description: Installed app
+          content: { application/json: { schema: { type: object, required: [bundleId], properties: { bundleId: { type: string } } } } }
+        '400': { description: Invalid upload }
+        '409': { description: Simulator unavailable }
+        '413': { description: Archive too large }
+  /api/sessions/{id}/ios/apps/launch:
+    parameters: [{ $ref: '#/components/parameters/SessionId' }]
+    post:
+      tags: [ Sessions ]
+      summary: Launch an app installed in the current native session
+      x-permission: sessions.files
+      x-additional-permissions: [sessions.view, sessions.control]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [bundleId], properties: { bundleId: { type: string } } } } }
+      responses:
+        '200':
+          description: Launched app
+          content: { application/json: { schema: { type: object, required: [bundleId], properties: { bundleId: { type: string } } } } }
+  /api/sessions/{id}/ios/control:
+    post:
+      x-permission: sessions.control
+      x-additional-permissions: [sessions.view]
+      tags: [ Sessions ]
+      summary: Operate the leased iOS simulator in its native XCUITest session
+      description: Requires owner or administrative session access and sessions.view and sessions.control. Connect before sending input. Tap coordinates are physical pixels in the live frame or simulator screenshot.
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [action]
+                  properties:
+                    action: { type: string, enum: [connect, home, settings, rotate] }
+                - type: object
+                  additionalProperties: false
+                  required: [action, x, y]
+                  properties:
+                    action: { type: string, enum: [tap] }
+                    x: { type: number, minimum: 0, maximum: 16384, exclusiveMaximum: true }
+                    y: { type: number, minimum: 0, maximum: 16384, exclusiveMaximum: true }
+                - type: object
+                  additionalProperties: false
+                  required: [action, direction]
+                  properties:
+                    action: { type: string, enum: [swipe] }
+                    direction: { type: string, enum: [up, down, left, right] }
+                - type: object
+                  additionalProperties: false
+                  required: [action, text]
+                  properties:
+                    action: { type: string, enum: [text] }
+                    text: { type: string, minLength: 1, maxLength: 1000 }
+      responses:
+        '200':
+          description: The native controller is connected and the command completed
+        '409':
+          description: The simulator or native controller is unavailable
+  /api/sessions/{id}/ios/logs:
+    get:
+      x-permission: sessions.console
+      x-additional-permissions: [sessions.view]
+      tags: [ Diagnostics ]
+      summary: Read recent simulator system events and logs for apps installed in this lease
+      description: Requires owner or administrative session access and sessions.view and sessions.console. Returns up to 65536 characters from the most recent minute.
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+      responses:
+        '200':
+          description: A bounded snapshot of the guest log
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [text]
+                properties:
+                  text: { type: string, maxLength: 65536 }
+        '409':
+          description: The session is inactive or its provider does not supply logs
   /api/sessions/{id}/logcat:
     get:
       tags: [ Diagnostics ]
@@ -5059,8 +5375,602 @@ paths:
   "/api/sessions/{id}/network-inspector": {"get":{"summary":"Read session traffic capture","tags":["Diagnostics"],"x-permission":"sessions.console","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"200":{"description":"Device debug result","content":{"application/json":{"schema":{"$ref":"#/components/schemas/TrafficCapture"}}}},"default":{"description":"Rejected","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}},"post":{"summary":"Start, stop, clear or export traffic","tags":["Diagnostics"],"x-permission":"sessions.console","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"200":{"description":"Device debug result","content":{"application/json":{"schema":{"oneOf":[{"$ref":"#/components/schemas/TrafficCapture"},{"$ref":"#/components/schemas/TrafficPcapChunk"}]}}}},"default":{"description":"Rejected","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}},"requestBody":{"required":true,"content":{"application/json":{"schema":{"oneOf":[{"type":"object","additionalProperties":false,"required":["op","pcap"],"properties":{"op":{"type":"string","enum":["start"]},"pcap":{"type":"boolean"},"captureBodies":{"type":"boolean","default":false}}},{"type":"object","additionalProperties":false,"required":["op"],"properties":{"op":{"type":"string","enum":["stop","clear"]}}},{"type":"object","additionalProperties":false,"required":["op","offset"],"properties":{"op":{"type":"string","enum":["pcap"]},"offset":{"type":"integer","minimum":0,"maximum":41943040},"captureId":{"type":"string","pattern":"^[a-f0-9]{32}$"}}}]}}}},"description":"Requires sessions.console and sessions.env; PCAP download also requires sessions.files. Owner or authorized administrator only. captureBodies is off by default and retains up to 4 KiB of HTTP text per direction; it can contain private data. HTTPS remains encrypted. Stop before PCAP export. Each offset returns up to 256 KiB; captureId protects against a restarted capture."}}
   "/api/sessions/{id}/network-inspector/har": {"get":{"summary":"Download session traffic as HAR","tags":["Diagnostics"],"x-permission":"sessions.console","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"200":{"description":"Device debug result","content":{"application/json":{"schema":{"type":"object"}}}},"default":{"description":"Rejected","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}},"description":"Requires sessions.console, sessions.env and sessions.files. Exports the current server buffer of up to 200 records. Browser snapshot export uses the displayed records instead. Includes safe headers and optional bounded HTTP text previews. No cookies or decrypted TLS. Query values are redacted; body previews are opt-in and can contain private data. Transport outcomes, timing availability and tunnel metadata are preserved as HAR extension fields."}}
   "/api/sessions/{id}/webviews": {"get":{"summary":"List debuggable WebView and Chrome pages","tags":["Diagnostics"],"x-permission":"sessions.console","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"200":{"description":"Device debug result","content":{"application/json":{"schema":{"type":"object","required":["pages"],"properties":{"pages":{"type":"array","items":{"type":"object","required":["target","title","url"],"properties":{"target":{"type":"string"},"title":{"type":"string"},"url":{"type":"string"}}}}}}}}},"default":{"description":"Rejected","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}},"post":{"summary":"Read HTML or evaluate JavaScript in a device page","tags":["Diagnostics"],"x-permission":"sessions.console","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"200":{"description":"Device debug result","content":{"application/json":{"schema":{"type":"object"}}}},"default":{"description":"Rejected","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}},"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["op"],"additionalProperties":false,"properties":{"op":{"type":"string","enum":["document","evaluate"]},"target":{"type":"string","maxLength":340},"expression":{"type":"string","maxLength":16384},"pcap":{"type":"boolean"},"offset":{"type":"integer","minimum":0,"maximum":41943040}}}}}},"description":"Requires sessions.console and ownership or authorized administration. Page targets are discovered only on the leased device. JavaScript can modify page data; temporary ADB forwards are removed after each command."}}
+  /api/sessions/{id}/devtools/targets:
+    get:
+      tags: [Diagnostics]
+      summary: List page targets in the current manual browser
+      description: >-
+        Requires sessions.control, sessions.files and sessions.console, ownership
+        or sessions.manageAll, and a running browser with webdriver and devtools
+        capabilities. Shared grants and automation-controlled browsers cannot
+        authorize this operation. driverId must identify the current manual
+        WebDriver backend. The agent discovers page targets only inside that
+        exact leased worker. This operation never creates a browser or takes
+        over an automation controller. Titles are bounded plain text; debugger
+        addresses, target URLs and upstream WebSocket endpoints are not returned.
+        Credentials, permissions, lease deadlines, resource identity and agent
+        connection generation are checked before and after the agent reply.
+        An unsupported worker returns 503 without changing the existing browser.
+      x-permission: sessions.control
+      x-additional-permissions: [sessions.files, sessions.console]
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - name: driverId
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/BrowserDevToolsIdentifier'
+      responses:
+        '200':
+          description: Current page targets and the configured isolated frontend origin; Cache-Control no-store.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrowserDevToolsTargets'
+        default:
+          description: Access, lease or capability rejected without upstream exception details.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/sessions/{id}/devtools/tickets:
+    post:
+      tags: [Diagnostics]
+      summary: Mint a single-use ticket for one selected page target
+      description: >-
+        Requires sessions.control, sessions.files and sessions.console and the
+        same owner/manual-browser checks as target discovery. The target must
+        still belong to the current manual backend. A ticket expires within
+        30 seconds or at an earlier lease deadline, is held only in server RAM,
+        and is bound to the authenticated user, lease/resource identity, manual
+        driver, selected target and agent connection generation. A replacement
+        mint invalidates older unopened tickets for the lease. At most one
+        DevTools channel may be active per lease. Tickets do not create a browser,
+        switch controllers, expose CDP addresses or confer access to farm HTTP APIs.
+        wsPath is a relative, query-free broker path. The parent UI passes that
+        path and ticket in the fragment of the isolated frontend bootstrap;
+        farm cookies and bearer tokens must never be passed to the iframe or
+        written into URLs, storage or logs.
+      x-permission: sessions.control
+      x-additional-permissions: [sessions.files, sessions.console]
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BrowserDevToolsTicketRequest'
+      responses:
+        '200':
+          description: Ephemeral relay credential; Cache-Control no-store and Referrer-Policy no-referrer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrowserDevToolsTicket'
+        default:
+          description: Ticket mint rejected without upstream exception details.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/sessions/{id}/devtools:
+    get:
+      tags: [Diagnostics]
+      summary: Upgrade an isolated-origin connection to the ticket-bound CDP relay
+      description: >-
+        WebSocket upgrade only, served on the configured isolated DevTools HTTPS
+        origin. The farm UI origin does not expose this WebSocket. The exact
+        isolated Origin is required; ambient Cookie and Authorization headers are
+        removed by the isolated proxy. Admission consumes the ticket atomically
+        before asynchronous reauthorization. The broker revalidates the original
+        mint authentication held in RAM, all three permissions and the exact
+        current lease, manual browser and agent generation. No shared grant,
+        arbitrary upstream URL, public debugger port or persistent CDP credential
+        is accepted. Replayed, expired or stale tickets are rejected.
+        After upgrade, text frames contain native CDP JSON without a farm envelope.
+        UTF-8 messages are limited to 8388608 bytes; aggregate pending command data
+        is limited to 16777216 bytes. Invalid framing, backpressure, permission
+        revocation, lease end, browser/target closure and agent replacement close
+        the relay. The earliest admitted lease, idle or lifetime deadline is a
+        hard ceiling; reconnecting requires a newly authorized ticket. Incoming
+        commands revalidate authority before dispatch. CDP is full browser control;
+        the per-lease worker remains the tenant isolation boundary.
+      x-permission: sessions.control
+      x-additional-permissions: [sessions.files, sessions.console]
+      x-transport: websocket
+      x-max-message-bytes: 8388608
+      x-max-pending-bytes: 16777216
+      security:
+        - devtoolsTicket: []
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - name: ticket
+          in: query
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z0-9_-]{43}$', minLength: 43, maxLength: 43 }
+        - name: Origin
+          in: header
+          required: true
+          description: Exact configured isolated frontend origin; not a general CORS allowance.
+          schema: { type: string, format: uri }
+      responses:
+        '101':
+          description: WebSocket established for the selected page in the exact leased worker.
+        '403':
+          description: Upgrade rejected without ticket or provider details.
+        '404':
+          description: Relay path unavailable on this listener; no CDP connection is established.
+  /api/sessions/{id}/browser/input:
+    post:
+      tags: [Sessions]
+      summary: Send bounded manual input to a leased browser
+      description: >-
+        Requires sessions.control, sessions.files and sessions.console, ownership
+        or sessions.manageAll, and a running browser with both video and webdriver.
+        Shared grants do not authorize access. The UI must first claim a WebDriver
+        session as manual; driverId identifies that driver. The agent verifies the
+        driver binding, controller mode and token lease before executing input.
+        This request never acquires or takes over an automation controller.
+        Only the exact unencoded URL without a query string is accepted. The JSON
+        request is limited to 16384 UTF-8 bytes; oversized bodies return 413.
+        The broker sends browser-input with fixed validated fields and its own
+        top-level Unix-millisecond deadlineAt from a timeout capped at 10 seconds
+        and the remaining lease, idle and lifetime deadlines. Expired requests
+        are rejected before dispatch; the agent must check the deadline again
+        immediately before executing a side effect.
+        Credentials, all three permissions, resource identity, running state,
+        capabilities and lease, idle and lifetime deadlines are checked before
+        dispatch and again before delivering a validated worker acknowledgement.
+        Unknown provider errors and malformed replies return a generic 502;
+        allowlisted broker errors retain 409 capability_unavailable or
+        device_capability_unavailable, or 503 agent_offline, with sanitized messages.
+        Browser /api/sessions/{id}/stream is read-only WebSocket H264 media for
+        authorized owners or administrators with sessions.view, including while
+        automation is running. Browser share grants are rejected. Watching does
+        not require control, files or console permissions or claim a driver.
+        Browser streams never open Android input or negotiate WebRTC/audio;
+        request-keyframe is allowed but input messages are rejected. Authorization
+        is revalidated every 30 seconds and on existing access-revocation hooks.
+        The socket closes at the earliest admitted lease, idle or lifetime deadline;
+        a renewed session may need to reconnect. Stream authorization rechecks
+        the underlying owner/admin identity independently of view-only media access.
+        Media admission coalesces cold ownership lookups and retains wire order
+        in a bounded queue; overflow drops video until a fresh keyframe. Replaced
+        agent links and closed session admissions cannot publish delayed packets.
+        An optional UUID generation field is validated and preserved for capture
+        identity. Owned video-error packets expose only the fixed reason
+        browser_video_unavailable, never arbitrary provider messages.
+      x-permission: sessions.control
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BrowserInputRequest'
+      responses:
+        '200':
+          description: Validated worker acknowledgement; Cache-Control no-store.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [ok]
+                properties:
+                  ok: { type: boolean, enum: [true] }
+        default:
+          description: Input rejected without provider exception details.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/sessions/{id}/webdriver:
+    parameters:
+      - $ref: '#/components/parameters/WebDriverClient'
+    get:
+      tags: [Sessions]
+      summary: Read the leased WebDriver provider status
+      description: >-
+        Alias for GET webdriver/status. Requires sessions.control, sessions.files
+        and sessions.console, plus ownership or sessions.manageAll. Shared session
+        grants do not authorize access. Only running browser and ios-simulator
+        sessions with the webdriver capability and unexpired lease, idle and
+        lifetime deadlines are accepted. Authorization and session identity are
+        rechecked before delivering the reply. Query strings and percent-encoded
+        paths are rejected. Replies are limited to 6291456 serialized UTF-8 bytes
+        and use Cache-Control no-store. Provider failures return a generic 502,
+        except allowlisted broker errors: 409 capability_unavailable or
+        device_capability_unavailable, and 503 agent_offline. Their messages are
+        selected by the server and never include provider exception text.
+        The broker stamps each WebDriver RPC with a top-level Unix-millisecond
+        deadlineAt from a timeout capped at 190 seconds and the remaining lease,
+        idle and lifetime deadlines; request data cannot override it.
+        The browser agent must reject expired queued work and cap gateway execution
+        to the remaining deadline. Browser manual-input RPCs also carry a broker
+        deadline; Android device command wire formats are unchanged.
+        Status returns W3C value {ready,message,farmController}, where farmController
+        is null, manual or automation, with optional farmSessionId containing the
+        bound WebDriver ID. The UI may attach only when farmController is manual
+        and the bound ID matches its driver. Controller ownership persists until
+        farm resource release; status reads do not claim it. Deleting a driver
+        is not a handoff of the farm resource to another controller.
+        A standard WebDriver/Selenium remote endpoint is this URL. Configure Bearer
+        authorization on every request using client-supported custom headers or
+        an authenticated transport; not every client/version has been tested.
+      x-permission: sessions.control
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: W3C command result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebDriverResponse'
+        default:
+          description: W3C 4xx/5xx command error or service access error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebDriverFailure'
+    post:
+      tags: [Sessions]
+      summary: Create a WebDriver session on a leased resource
+      description: >-
+        Alias for POST webdriver/session. Uses the same ownership, three-permission,
+        capability, deadline and reply-revalidation requirements as GET webdriver.
+        The JSON object request is limited to 2097152 UTF-8 bytes and the reply to 6291456;
+        oversized requests return 413. The provider binds the driver to this farm
+        session. Query strings and percent-encoded paths are rejected.
+      x-permission: sessions.control
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebDriverRequest'
+      responses:
+        '200':
+          description: W3C command result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebDriverResponse'
+        default:
+          description: W3C 4xx/5xx command error or service access error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebDriverFailure'
+  /api/sessions/{id}/webdriver/{command}:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/WebDriverClient'
+      - name: command
+        in: path
+        required: true
+        allowReserved: true
+        description: >-
+          Unencoded relative W3C command path, including embedded slashes. The
+          server enforces a method-specific allowlist: status, session creation,
+          and standard session navigation, timeouts, windows, frames, elements,
+          shadow roots, scripts, cookies, actions, alerts, screenshots and print.
+          Driver identifiers use letters, digits, underscore or hyphen, up to 256
+          characters. Element and shadow-root identifiers also allow dots, up to
+          256 characters (including ChromeDriver IDs such as f.X.d.Y.e.Z).
+          Standalone dot and dot-dot segments are forbidden. The full forwarded
+          path, including its leading slash, is limited to 1024 characters.
+          Vendor extensions, administration, traversal, query strings and percent
+          encoding are rejected with 400. Provider restrictions also apply.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 1023
+          pattern: '^(status|session(?:/[A-Za-z0-9_-]{1,256}(?:/[A-Za-z0-9_./-]+)?)?)$'
+    get:
+      tags: [Sessions]
+      summary: Read an allowlisted WebDriver resource
+      description: >-
+        Requires sessions.control, sessions.files and sessions.console and an owned
+        or administratively managed running browser or ios-simulator session with
+        the webdriver capability. Shared grants are insufficient. Lease, idle and
+        lifetime deadlines apply before forwarding and reply delivery; current
+        credentials, permissions and session identity are revalidated. Replies are
+        bounded to 6291456 serialized UTF-8 bytes, including base64 screenshots,
+        and use Cache-Control no-store. Only HTTP 200 and 4xx/5xx W3C replies are
+        forwarded; redirects, other success statuses and malformed envelopes return 502.
+      x-permission: sessions.control
+      x-greedy-path-parameter: command
+      responses:
+        '200':
+          description: W3C command result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebDriverResponse'
+        default:
+          description: W3C 4xx/5xx command error or service access error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebDriverFailure'
+    post:
+      tags: [Sessions]
+      summary: Execute an allowlisted WebDriver command
+      description: >-
+        Uses the same ownership, three-permission, capability, deadline and reply
+        revalidation requirements as GET on this path. JSON object requests are
+        limited to 2097152 UTF-8 bytes and replies to 6291456; oversized requests return
+        413. Script execution can read or modify application data. Provider RPC
+        failures or invalid replies return generic 502 errors without host details,
+        except the sanitized allowlisted broker errors documented on the status endpoint.
+      x-permission: sessions.control
+      x-greedy-path-parameter: command
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebDriverRequest'
+      responses:
+        '200':
+          description: W3C command result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebDriverResponse'
+        default:
+          description: W3C 4xx/5xx command error or service access error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebDriverFailure'
+    delete:
+      tags: [Sessions]
+      summary: Delete an allowlisted WebDriver resource
+      description: >-
+        Allows deleting the driver session, a window, cookies or actions. Uses the
+        same ownership, three-permission, capability, deadline, reply bound and
+        revalidation requirements as GET on this path. Deleting the driver does
+        not release the farm rental; use the farm session deletion endpoint.
+      x-permission: sessions.control
+      x-greedy-path-parameter: command
+      responses:
+        '200':
+          description: W3C command result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebDriverResponse'
+        default:
+          description: W3C 4xx/5xx command error or service access error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebDriverFailure'
+  /api/resources:
+    get:
+      tags: [Sessions]
+      summary: List permission-filtered resource candidates
+      description: >-
+        Returns at most 1000 candidates per page with an opaque nextCursor (null when complete).
+        Follow nextCursor until null, including after an empty page; clients should stop after
+        10000 pages and report incomplete inventory if that safety guard is reached.
+        The server also enforces that continuation limit with a 503 resource_catalog_limit
+        error, and bounds each page to 100 host/profile scan chunks even for sparse inventory.
+        The cursor bounds the host/profile ID scan, not a transactionally frozen inventory.
+        Allocation scans matching pages independently of this display limit.
+        Busy, quarantined, offline and unverified inventory
+        is not allocatable. Allocation rechecks readiness, ownership policy and team quotas.
+      parameters:
+        - name: cursor
+          in: query
+          schema: { type: string, maxLength: 2048 }
+      responses:
+        '200':
+          description: Bounded resource catalog without owner or connection addresses
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [resources, nextCursor, truncated]
+                properties:
+                  resources: { type: array, maxItems: 1000, items: { $ref: '#/components/schemas/Resource' } }
+                  nextCursor: { type: string, nullable: true, maxLength: 2048 }
+                  truncated: { type: boolean, description: More inventory may remain; follow nextCursor. }
+        default: { $ref: '#/components/responses/ResourceError' }
+  /api/resource-requests:
+    get:
+      tags: [Sessions]
+      summary: List only the authenticated owner's resource requests
+      responses:
+        '200':
+          description: Latest 500 owned requests, including terminal requests
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [requests]
+                properties:
+                  requests: { type: array, maxItems: 500, items: { $ref: '#/components/schemas/ResourceRequest' } }
+        default: { $ref: '#/components/responses/ResourceError' }
+    post:
+      tags: [Sessions]
+      summary: Queue one strict resource selector using shared admission
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          schema: { type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [selector]
+              properties:
+                selector: { $ref: '#/components/schemas/ResourceSelector' }
+                label: { type: string, nullable: true, maxLength: 60 }
+                leaseTtlSeconds: { type: integer, minimum: 30, maximum: 3600 }
+      responses:
+        '201': { $ref: '#/components/responses/ResourceRequestResult' }
+        '200': { $ref: '#/components/responses/ResourceRequestResult' }
+        default: { $ref: '#/components/responses/ResourceError' }
+  /api/resource-requests/{id}:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    get:
+      tags: [Sessions]
+      summary: Read an owned request and its stable assigned farm session ID
+      responses:
+        '200': { $ref: '#/components/responses/ResourceRequestResult' }
+        default: { $ref: '#/components/responses/ResourceError' }
+    delete:
+      tags: [Sessions]
+      summary: Cancel an owned waiting request
+      description: Assignment wins atomically over cancellation. A 409 returns the request and stable session ID; release that farm session separately.
+      responses:
+        '200': { $ref: '#/components/responses/ResourceRequestResult' }
+        '409': { $ref: '#/components/responses/ResourceRequestResult' }
+        default: { $ref: '#/components/responses/ResourceError' }
+  /session:
+    post: &webdriverEntryCreate
+      tags: [Sessions]
+      summary: Allocate a browser and create a standard W3C WebDriver session
+      description: >-
+        Selenium Remote entry point. Requires sessions.create plus sessions.control,
+        sessions.files and sessions.console. Bearer headers must be supplied by the client.
+        No host or device is required. Capabilities use W3C alwaysMatch and up to 32
+        firstMatch alternatives; duplicate keys are invalid. One matching alternative is
+        selected from the bounded catalog before enqueueing, without parallel allocations.
+        For Mobile Safari request browserName Safari with platformName iOS. This selects an
+        ios-simulator slot. The operator pins XCUITest and the simulator. Safari accepts no
+        browserVersion, desktop profile or video recording option. Active simulator sessions
+        also support the Appium orientation command with PORTRAIT and LANDSCAPE. For desktop workers,
+        browserName is required (chrome, chromium, firefox or edge), browserVersion is exact,
+        and platformName when supplied must be Linux, any or empty. Chrome prefers actual
+        Chrome inventory and falls back to configured Chromium only when no Chrome candidate
+        is visible. rdf:options is removed before worker forwarding. Binary, protocol and
+        launch restrictions remain enforced by the own-worker gateway. Queue and start wait
+        share queueTimeoutMs (default 120000, maximum 300000). Disconnect cancels waiting
+        work or durably stops an assignment. Default leases are managed at 300 seconds and
+        renew on admitted commands; an explicit leaseTtlSeconds renews during establishment
+        only and thereafter requires the existing farm lease API. The backend session ID is
+        returned unchanged. Deleted bindings retain driver-ID tombstones, preventing
+        backend ID reuse from reviving stale commands. No native
+        Playwright or CDP endpoint is provided here.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WebDriverEntryRequest' }
+      responses:
+        '200':
+          description: Backend W3C session result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebDriverResponse' }
+        default:
+          description: W3C error envelope
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebDriverResponse' }
+  /wd/hub/session:
+    post: *webdriverEntryCreate
+  /session/{driverId}:
+    parameters: &webdriverEntryParameters
+      - name: driverId
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,256}$' }
+    delete: &webdriverEntryDelete
+      tags: [Sessions]
+      summary: Delete the backend driver and wait for acknowledged farm teardown
+      description: >-
+        Owner only, including administrators. Uses the stored binding, never a caller URL
+        or a farm-UUID heuristic. Requires all three automation permissions before and
+        after RPC. Cleanup that is not acknowledged within 10 seconds (120 seconds for iOS) returns an error
+        and retains a durable stopping reservation for reconciliation.
+      responses:
+        '200':
+          description: Acknowledged teardown
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebDriverResponse' }
+        default:
+          description: W3C command or admission error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebDriverResponse' }
+  /wd/hub/session/{driverId}:
+    parameters: *webdriverEntryParameters
+    delete: *webdriverEntryDelete
+  /session/{driverId}/{command}:
+    parameters: &webdriverEntryCommandParameters
+      - name: driverId
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,256}$' }
+      - name: command
+        in: path
+        required: true
+        schema: { type: string, minLength: 1, maxLength: 1024 }
+    get: &webdriverEntryRead
+      tags: [Sessions]
+      summary: Proxy an allowlisted W3C command on an owned stored binding
+      x-greedy-path-parameter: command
+      responses:
+        '200':
+          description: Backend W3C result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebDriverResponse' }
+        default:
+          description: Backend W3C error, preserved including stale element 404s, or W3C admission error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebDriverResponse' }
+    post: &webdriverEntryCommand
+      tags: [Sessions]
+      summary: Execute an allowlisted W3C command on an owned stored binding
+      x-greedy-path-parameter: command
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WebDriverRequest' }
+      responses:
+        '200':
+          description: Backend W3C result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebDriverResponse' }
+        default:
+          description: Backend W3C error or W3C admission error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebDriverResponse' }
+    delete: *webdriverEntryRead
+  /wd/hub/session/{driverId}/{command}:
+    parameters: *webdriverEntryCommandParameters
+    get: *webdriverEntryRead
+    post: *webdriverEntryCommand
+    delete: *webdriverEntryRead
 components:
   securitySchemes:
+    devtoolsTicket:
+      type: apiKey
+      in: query
+      name: ticket
+      description: Single-use 30-second DevTools relay ticket; bound mint authentication is revalidated in server RAM. Never a user API token or raw CDP endpoint.
     registryBasic:
       type: http
       scheme: basic
@@ -5075,6 +5985,21 @@ components:
       name: rdf_session
       description: HTTP-only session cookie issued by POST /api/login.
   parameters:
+    WebDriverClient:
+      name: X-RDF-WebDriver-Client
+      in: header
+      required: false
+      description: >-
+        Controller coordination hint forwarded to the gateway, not an authorization
+        credential. Missing means automation. The browser UI sends manual on every
+        WebDriver request; automation clients omit it or send automation. Other
+        values return 400. Neither value grants permissions, ownership, shared-session
+        access or a deadline exemption. A conflicting controller cannot take over
+        an existing driver; release the farm resource before changing controllers.
+      schema:
+        type: string
+        enum: [manual, automation]
+        default: automation
     SessionId:
       name: id
       in: path
@@ -5083,6 +6008,237 @@ components:
         type: string
         format: uuid
   schemas:
+    SessionArtifact:
+      type: object
+      additionalProperties: false
+      description: Canonical private artifact metadata. filename and failureCode have no name or error aliases. Metadata permits only declared producer and truncation fields, never arbitrary command data.
+      required: [id, sessionId, kind, contentType, filename, size, sha256, state, metadata, failureCode, createdAt, expiresAt]
+      properties:
+        id: { type: string, format: uuid }
+        sessionId: { type: string, format: uuid }
+        kind: { type: string, enum: [video, screenshot, log, report, trace, har] }
+        contentType: { type: string, enum: [video/mp4, image/png, text/plain, application/json, application/x-ndjson] }
+        filename: { type: string, minLength: 1, maxLength: 100 }
+        size: { type: integer, minimum: 0 }
+        sha256: { type: string, pattern: '^[a-f0-9]{64}$', nullable: true }
+        state: { type: string, enum: [pending, ready, failed] }
+        metadata:
+          type: object
+          additionalProperties: false
+          maxProperties: 2
+          properties:
+            producer: { type: string, enum: [webdriver, browser-video] }
+            truncated: { type: boolean }
+        failureCode: { type: string, pattern: '^[a-z][a-z0-9_]{0,79}$', nullable: true }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+    ResourceSelector:
+      type: object
+      additionalProperties: false
+      required: [kind]
+      description: >-
+        Exact conjunctive selector, no wildcard versions. Platform must agree with kind.
+        deviceId requires hostId and is inventory-only; profileId is emulator-only;
+        browser fields are browser-only. Capabilities must all be advertised by the
+        resource and provider. Queue positions count older overlapping selector pools,
+        not unrelated kinds, hosts, browsers or versions.
+      properties:
+        kind: { $ref: '#/components/schemas/DeviceKind' }
+        platform: { $ref: '#/components/schemas/DevicePlatform' }
+        hostId: { type: string, minLength: 1, maxLength: 100 }
+        deviceId: { type: string, minLength: 1, maxLength: 100 }
+        profileId: { type: string, minLength: 1, maxLength: 100 }
+        browserName: { type: string, enum: [chrome, chromium, firefox, edge, MicrosoftEdge, Safari, safari] }
+        browserVersion: { type: string, minLength: 1, maxLength: 100 }
+        browserProfile: { type: string, minLength: 1, maxLength: 100 }
+        osVersion: { type: string, minLength: 1, maxLength: 100 }
+        model: { type: string, minLength: 1, maxLength: 100 }
+        deviceType: { type: string, enum: [mobile, tv, wear, automotive, desktop] }
+        capabilities: { $ref: '#/components/schemas/DeviceCapabilities' }
+    Resource:
+      type: object
+      additionalProperties: false
+      required: [id, kind, platform, hostId, name, state, capabilities, selector]
+      properties:
+        id: { type: string }
+        kind: { $ref: '#/components/schemas/DeviceKind' }
+        platform: { $ref: '#/components/schemas/DevicePlatform' }
+        hostId: { type: string }
+        deviceId: { type: string }
+        profileId: { type: string }
+        browserName: { type: string }
+        browserVersion: { type: string }
+        browserProfile: { type: string }
+        osVersion: { type: string }
+        model: { type: string }
+        deviceType: { type: string }
+        name: { type: string }
+        state: { $ref: '#/components/schemas/DeviceAvailability' }
+        capabilities: { $ref: '#/components/schemas/DeviceCapabilities' }
+        selector: { $ref: '#/components/schemas/ResourceSelector' }
+    ResourceRequest:
+      type: object
+      additionalProperties: false
+      required: [id, state, selector, resourceKind, sessionId, sessionState, label, createdAt, expiresAt, position, error]
+      properties:
+        id: { type: string, format: uuid }
+        state: { type: string, enum: [waiting, assigning, assigned, cancelled, expired] }
+        selector: { $ref: '#/components/schemas/ResourceSelector' }
+        resourceKind: { $ref: '#/components/schemas/DeviceKind' }
+        sessionId: { type: string, format: uuid, nullable: true }
+        sessionState: { type: string, nullable: true }
+        label: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        position: { type: integer, minimum: 0 }
+        error:
+          type: object
+          nullable: true
+          additionalProperties: false
+          required: [code]
+          properties:
+            code: { type: string }
+    WebDriverEntryRequest:
+      type: object
+      additionalProperties: false
+      required: [capabilities]
+      properties:
+        capabilities:
+          type: object
+          additionalProperties: false
+          properties:
+            alwaysMatch: { $ref: '#/components/schemas/WebDriverEntryCapabilities' }
+            firstMatch:
+              type: array
+              minItems: 1
+              maxItems: 32
+              items: { $ref: '#/components/schemas/WebDriverEntryCapabilities' }
+    WebDriverEntryCapabilities:
+      type: object
+      additionalProperties: true
+      properties:
+        browserName: { type: string, enum: [chrome, chromium, firefox, edge] }
+        browserVersion: { type: string, minLength: 1, maxLength: 100 }
+        platformName: { type: string }
+        rdf:options:
+          type: object
+          additionalProperties: false
+          properties:
+            hostId: { type: string, minLength: 1, maxLength: 100 }
+            deviceId: { type: string, minLength: 1, maxLength: 100 }
+            browserProfile: { type: string, minLength: 1, maxLength: 100 }
+            leaseTtlSeconds: { type: integer, minimum: 30, maximum: 3600 }
+            label: { type: string, maxLength: 60 }
+            queueTimeoutMs: { type: integer, minimum: 1, maximum: 300000, default: 120000 }
+            recordVideo: { type: boolean, default: false, description: Request private browser recording before driver establishment; requires video capability and artifact quota. }
+    BrowserDevToolsIdentifier:
+      type: string
+      minLength: 1
+      maxLength: 256
+      pattern: '^(?!.*[.][.])[A-Za-z0-9_-][A-Za-z0-9_.-]{0,255}$'
+    BrowserDevToolsTarget:
+      type: object
+      additionalProperties: false
+      required: [id, type, title]
+      properties:
+        id: { $ref: '#/components/schemas/BrowserDevToolsIdentifier' }
+        type: { type: string, enum: [page] }
+        title: { type: string, maxLength: 512, description: Plain-text page title without ASCII control characters; maximum 2048 UTF-8 bytes. }
+    BrowserDevToolsTargets:
+      type: object
+      additionalProperties: false
+      required: [driverId, targets, devtoolsOrigin]
+      properties:
+        driverId: { $ref: '#/components/schemas/BrowserDevToolsIdentifier' }
+        targets:
+          type: array
+          maxItems: 64
+          description: Unique target IDs in the current manual browser.
+          items: { $ref: '#/components/schemas/BrowserDevToolsTarget' }
+        devtoolsOrigin: { type: string, format: uri, description: Configured separate HTTPS origin; no path, query, credentials or fragment. }
+    BrowserDevToolsTicketRequest:
+      type: object
+      additionalProperties: false
+      required: [driverId, targetId]
+      x-max-json-bytes: 1024
+      properties:
+        driverId: { $ref: '#/components/schemas/BrowserDevToolsIdentifier' }
+        targetId: { $ref: '#/components/schemas/BrowserDevToolsIdentifier' }
+    BrowserDevToolsTicket:
+      type: object
+      additionalProperties: false
+      required: [ticket, expiresAt, wsPath, devtoolsOrigin]
+      properties:
+        ticket: { type: string, pattern: '^[A-Za-z0-9_-]{43}$', minLength: 43, maxLength: 43 }
+        expiresAt: { type: string, format: date-time, description: No later than 30 seconds after mint or the earliest active lease deadline. }
+        wsPath: { type: string, pattern: '^/api/sessions/[a-fA-F0-9-]{36}/devtools$', description: Relative broker path without a query string or upstream address. }
+        devtoolsOrigin: { type: string, format: uri, description: Isolated HTTPS frontend and relay origin. }
+    BrowserInputRequest:
+      description: Fixed manual browser actions; maximum 16384 UTF-8 JSON bytes.
+      x-max-json-bytes: 16384
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [driverId, kind, x, y]
+          properties:
+            driverId: { type: string, minLength: 1, maxLength: 256, pattern: '^[A-Za-z0-9_-]{1,256}$' }
+            kind: { type: string, enum: [click] }
+            x: { type: integer, minimum: 0, maximum: 1919 }
+            y: { type: integer, minimum: 0, maximum: 1079 }
+        - type: object
+          additionalProperties: false
+          required: [driverId, kind, text]
+          properties:
+            driverId: { type: string, minLength: 1, maxLength: 256, pattern: '^[A-Za-z0-9_-]{1,256}$' }
+            kind: { type: string, enum: [text] }
+            text: { type: string, maxLength: 1000, pattern: '^[^\x00-\x09\x0b-\x1f\x7f-\x9f\uD800-\uDFFF]*$' }
+        - type: object
+          additionalProperties: false
+          required: [driverId, kind, key]
+          properties:
+            driverId: { type: string, minLength: 1, maxLength: 256, pattern: '^[A-Za-z0-9_-]{1,256}$' }
+            kind: { type: string, enum: [key] }
+            key: { type: string, enum: [Enter, Tab, Backspace, Escape, PageUp, PageDown, ArrowUp, ArrowDown, ArrowLeft, ArrowRight] }
+        - type: object
+          additionalProperties: false
+          required: [driverId, kind, deltaY]
+          properties:
+            driverId: { type: string, minLength: 1, maxLength: 256, pattern: '^[A-Za-z0-9_-]{1,256}$' }
+            kind: { type: string, enum: [scroll] }
+            deltaY: { type: integer, minimum: -1000, maximum: 1000 }
+    WebDriverRequest:
+      type: object
+      description: Command-specific JSON object; maximum 2097152 UTF-8 bytes.
+      x-max-json-bytes: 2097152
+      additionalProperties: true
+    WebDriverResponse:
+      type: object
+      description: W3C JSON envelope; maximum 6291456 serialized UTF-8 bytes. Status value follows WebDriverStatusValue.
+      x-max-json-bytes: 6291456
+      required: [value]
+      properties:
+        value: {}
+      additionalProperties: true
+    WebDriverStatusValue:
+      type: object
+      required: [ready, message, farmController]
+      properties:
+        ready:
+          type: boolean
+        message:
+          type: string
+        farmController:
+          type: string
+          nullable: true
+          enum: [manual, automation, null]
+        farmSessionId:
+          type: string
+          description: Bound WebDriver session ID, not the farm rental UUID.
+      additionalProperties: true
+    WebDriverFailure:
+      anyOf:
+        - $ref: '#/components/schemas/WebDriverResponse'
+        - $ref: '#/components/schemas/Error'
     OutboundProxyResponse:
       type: object
       additionalProperties: false
@@ -5198,19 +6354,50 @@ components:
     TrafficEntry: {"type":"object","required":["id","method","url","startedAt","status","durationMs","bytes","requestHeaders","responseHeaders"],"properties":{"id":{"type":"integer"},"captureId":{"type":"string"},"method":{"type":"string"},"url":{"type":"string"},"startedAt":{"type":"number"},"status":{"type":"integer","nullable":true},"statusSource":{"type":"string","enum":["proxy","upstream"],"nullable":true},"outcome":{"type":"string","enum":["pending","open","complete","error","stopped"]},"phase":{"type":"string","enum":["connect","send","wait","receive","tunnel","done"]},"errorKind":{"type":"string","nullable":true,"enum":["dns","timeout","refused","incomplete","reset","protocol","io"]},"errorPhase":{"type":"string","nullable":true},"durationMs":{"type":"number","nullable":true},"elapsedMs":{"type":"number","minimum":0},"bytes":{"type":"integer","minimum":0},"bytesSent":{"type":"integer","minimum":0},"bytesReceived":{"type":"integer","minimum":0},"timings":{"type":"object","properties":{"connect":{"type":"number","minimum":0},"send":{"type":"number","minimum":0},"wait":{"type":"number","minimum":0},"receive":{"type":"number","minimum":0}}},"requestHeaders":{"type":"array","items":{"type":"object","required":["name","value"],"properties":{"name":{"type":"string"},"value":{"type":"string"}}}},"responseHeaders":{"type":"array","items":{"type":"object","required":["name","value"],"properties":{"name":{"type":"string"},"value":{"type":"string"}}}},"requestBody":{"$ref":"#/components/schemas/TrafficBodyPreview"},"responseBody":{"$ref":"#/components/schemas/TrafficBodyPreview"}}}
     TrafficCapture: {"type":"object","required":["available","recording","entries"],"properties":{"available":{"type":"boolean"},"recording":{"type":"boolean"},"protocolVersion":{"type":"integer"},"runtimeVersion":{"type":"string"},"runtimeCompatible":{"type":"boolean"},"captureId":{"type":"string","nullable":true},"startedAt":{"type":"number","nullable":true},"stoppedAt":{"type":"number","nullable":true},"stopReason":{"type":"string","enum":["manual","time_limit","size_limit","recovery","start_failed"],"nullable":true},"proxyActive":{"type":"boolean"},"finalizing":{"type":"boolean"},"captureBodies":{"type":"boolean"},"pcapRequested":{"type":"boolean"},"pcapAvailable":{"type":"boolean"},"packetCount":{"type":"integer","minimum":0},"pcapState":{"type":"string","enum":["none","starting","recording","finalizing","stopped","error"]},"entries":{"type":"array","maxItems":200,"items":{"$ref":"#/components/schemas/TrafficEntry"}},"pcapBytes":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":0},"totalCaptured":{"type":"integer","minimum":0},"evicted":{"type":"integer","minimum":0},"rejectedConnections":{"type":"integer","minimum":0},"activeConnections":{"type":"integer","minimum":0},"connectionLimit":{"type":"integer","minimum":0}}}
     TrafficPcapChunk: {"type":"object","required":["contentBase64","offset","size"],"properties":{"contentBase64":{"type":"string"},"offset":{"type":"integer","minimum":0},"size":{"type":"integer","minimum":0,"maximum":41943040},"captureId":{"type":"string","nullable":true}}}
+    IosCrashSummary:
+      type: object
+      required: [incident, bundleId, when, exception, thread]
+      properties:
+        incident: { type: string, format: uuid }
+        bundleId: { type: string }
+        when: { type: string, format: date-time }
+        exception: { type: string }
+        thread: { type: integer, minimum: 0 }
+    IosCrashReport:
+      allOf:
+        - { $ref: '#/components/schemas/IosCrashSummary' }
+        - type: object
+          required: [frames]
+          properties:
+            matched: { type: boolean }
+            resolved: { type: integer, minimum: 0 }
+            frames:
+              type: array
+              maxItems: 256
+              items:
+                type: object
+                required: [image, arch, uuid, base, address, offset, symbol]
+                properties:
+                  image: { type: string }
+                  arch: { type: string }
+                  uuid: { type: string }
+                  base: { type: integer }
+                  address: { type: integer }
+                  offset: { type: integer }
+                  symbol: { type: string }
     # device-contract:start
-    DevicePlatform: {"type":"string","enum":["android"]}
-    DeviceKind: {"type":"string","enum":["emulator","usb-android"]}
-    PhysicalDeviceKind: {"type":"string","enum":["usb-android"]}
-    DeviceCapability: {"type":"string","enum":["video","audio","touch","keys","rotate","files","install","shell","logs","device-info","env","network","screenshot","tunnel","ui"]}
+    DevicePlatform: {"type":"string","enum":["android","web","ios"]}
+    DeviceKind: {"type":"string","enum":["emulator","usb-android","browser","ios-simulator"]}
+    PhysicalDeviceKind: {"description":"Inventory-backed resource kinds. The legacy PhysicalDeviceKind name is retained for API compatibility and includes virtual automation resources.","type":"string","enum":["usb-android","browser","ios-simulator"]}
+    DeviceCapability: {"type":"string","enum":["video","audio","touch","keys","rotate","files","install","shell","logs","device-info","env","network","screenshot","tunnel","ui","webdriver","crash-reports","devtools"]}
     DeviceAvailability: {"type":"string","enum":["free","busy","cleaning","unverified","quarantined","unauthorized","offline","recovery","bootloader","sideload"]}
     DeviceCapabilityReason: {"type":"string","enum":["not-supported","android-version-unsupported","device-probe-unavailable"]}
     DeviceCapabilities: {"type":"array","maxItems":32,"uniqueItems":true,"items":{"$ref":"#/components/schemas/DeviceCapability"}}
     DeviceCapabilityReasons: {"type":"object","maxProperties":32,"additionalProperties":{"$ref":"#/components/schemas/DeviceCapabilityReason"}}
-    DeviceDescriptor: {"type":"object","additionalProperties":false,"required":["kind","platform","id","model","state","reason"],"properties":{"kind":{"$ref":"#/components/schemas/PhysicalDeviceKind"},"platform":{"$ref":"#/components/schemas/DevicePlatform"},"id":{"type":"string","minLength":1,"maxLength":100,"pattern":"^[^\\x00-\\x1f\\x7f]+$"},"model":{"type":"string","maxLength":100,"nullable":true},"state":{"$ref":"#/components/schemas/DeviceAvailability"},"reason":{"type":"string","maxLength":300,"nullable":true},"osVersion":{"type":"string","maxLength":64,"nullable":true},"sdkLevel":{"type":"integer","minimum":1,"maximum":1000,"nullable":true},"capabilities":{"$ref":"#/components/schemas/DeviceCapabilities"},"capabilityReasons":{"$ref":"#/components/schemas/DeviceCapabilityReasons"}}}
+    DeviceDescriptor: {"type":"object","additionalProperties":false,"oneOf":[{"properties":{"kind":{"enum":["usb-android"]},"platform":{"enum":["android"]}}},{"properties":{"kind":{"enum":["browser"]},"platform":{"enum":["web"]}}},{"properties":{"kind":{"enum":["ios-simulator"]},"platform":{"enum":["ios"]}}}],"required":["kind","platform","id","model","state","reason"],"properties":{"kind":{"$ref":"#/components/schemas/PhysicalDeviceKind"},"platform":{"$ref":"#/components/schemas/DevicePlatform"},"id":{"type":"string","minLength":1,"maxLength":100,"pattern":"^[^\\x00-\\x1f\\x7f]+$"},"model":{"type":"string","maxLength":100,"nullable":true},"state":{"$ref":"#/components/schemas/DeviceAvailability"},"reason":{"type":"string","maxLength":300,"nullable":true},"osVersion":{"type":"string","maxLength":64,"nullable":true},"sdkLevel":{"type":"integer","minimum":1,"maximum":1000,"nullable":true},"browserName":{"type":"string","enum":["chromium","chrome","firefox","edge"]},"browserVersion":{"type":"string","maxLength":100},"browserProfile":{"type":"string","maxLength":40},"capabilities":{"$ref":"#/components/schemas/DeviceCapabilities"},"capabilityReasons":{"$ref":"#/components/schemas/DeviceCapabilityReasons"}}}
     DeviceProviderState: {"type":"string","enum":["ready","unavailable","unknown"]}
     DeviceProviderCode: {"type":"string","enum":["inventory-unavailable","maintenance-unavailable","reconcile-unavailable"]}
-    DeviceProviderStatus: {"type":"object","additionalProperties":false,"required":["kind","platform","status","code"],"properties":{"kind":{"$ref":"#/components/schemas/DeviceKind"},"platform":{"$ref":"#/components/schemas/DevicePlatform"},"status":{"$ref":"#/components/schemas/DeviceProviderState"},"code":{"type":"string","enum":["inventory-unavailable","maintenance-unavailable","reconcile-unavailable",null],"nullable":true}}}
+    DeviceProviderStatus: {"type":"object","additionalProperties":false,"oneOf":[{"properties":{"kind":{"enum":["emulator","usb-android"]},"platform":{"enum":["android"]}}},{"properties":{"kind":{"enum":["browser"]},"platform":{"enum":["web"]}}},{"properties":{"kind":{"enum":["ios-simulator"]},"platform":{"enum":["ios"]}}}],"required":["kind","platform","status","code"],"properties":{"kind":{"$ref":"#/components/schemas/DeviceKind"},"platform":{"$ref":"#/components/schemas/DevicePlatform"},"status":{"$ref":"#/components/schemas/DeviceProviderState"},"code":{"type":"string","enum":["inventory-unavailable","maintenance-unavailable","reconcile-unavailable",null],"nullable":true}}}
     # device-contract:end
     ImageCleanupRequest:
       type: object
@@ -5435,8 +6622,13 @@ components:
         emulatorParams: -no-snapshot -no-boot-anim -change-language ru -change-country RU
     QueueEntry:
       type: object
+      additionalProperties: false
       required: [ id, state, profileId, sessionId, sessionState, createdAt, expiresAt, position ]
       properties:
+        resourceKind:
+          $ref: '#/components/schemas/DeviceKind'
+        selector:
+          $ref: '#/components/schemas/ResourceSelector'
         id:
           type: string
           format: uuid
@@ -5465,6 +6657,12 @@ components:
           nullable: true
         launchOptions:
           $ref: "#/components/schemas/LaunchOptions"
+        diskGb:
+          type: number
+          nullable: true
+        sdcardGb:
+          type: number
+          nullable: true
         leaseTtlSeconds:
           type: integer
           nullable: true
@@ -5495,7 +6693,7 @@ components:
         position:
           type: integer
           minimum: 0
-          description: Approximate position among requests competing for the same hosts; zero outside waiting.
+          description: Relative contention count among older overlapping resource selectors; zero outside waiting.
         error:
           type: object
           nullable: true
@@ -7020,6 +8218,15 @@ components:
         sdkLevel:
           type: integer
           nullable: true
+        browserName:
+          type: string
+          enum: [chromium, chrome, firefox, edge]
+        browserVersion:
+          type: string
+          maxLength: 100
+        browserProfile:
+          type: string
+          maxLength: 40
         osVersion:
           type: string
           nullable: true
@@ -8657,6 +9864,21 @@ components:
           minimum: 30
           maximum: 3600
   responses:
+    ResourceError:
+      description: Resource admission or ownership error
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ResourceRequestResult:
+      description: Owned resource request
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [request]
+            properties:
+              request: { $ref: '#/components/schemas/ResourceRequest' }
     Forbidden:
       description: Required permission missing
       content:

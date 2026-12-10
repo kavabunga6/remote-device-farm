@@ -113,7 +113,7 @@ for (const [language, theme] of [['ru', 'light'], ['en', 'dark']] as const) {
     await page.reload();
     await expect(row.locator('strong')).toContainText('Personal laptop');
     await page.goto('/#/overview');
-    await page.getByRole('button', { name: copy.newSession, exact: true }).click();
+    await page.getByRole('button', { name: 'Android', exact: true }).click();
     const modal = page.getByRole('dialog');
     await modal.locator('#create-tab-settings').click();
     await openLaunchSection(modal, 'connection');
@@ -151,7 +151,7 @@ for (const [language, theme] of [['ru', 'light'], ['en', 'dark']] as const) {
     await expect(page.locator('#adb-upload-form').getByRole('textbox', { name: copy.name })).toBeFocused();
     await page.locator('.account-heading-actions').getByRole('button', { name: copy.cancel }).click();
     await page.goto('/#/overview');
-    await page.getByRole('button', { name: copy.newSession, exact: true }).click();
+    await page.getByRole('button', { name: 'Android', exact: true }).click();
     const modal = page.getByRole('dialog');
     await modal.locator('#create-tab-settings').click();
     await openLaunchSection(modal, 'connection');
@@ -168,7 +168,7 @@ for (const [language, theme] of [['ru', 'light'], ['en', 'dark']] as const) {
     await expect(createdKey.locator('.account-default-tag')).toHaveText(copy.default);
     await expect(page.getByRole('region', { name: copy.create })).toHaveCount(0);
     await page.goto('/#/overview');
-    await page.getByRole('button', { name: copy.newSession, exact: true }).click();
+    await page.getByRole('button', { name: 'Android', exact: true }).click();
     await modal.locator('#create-tab-settings').click();
     await openLaunchSection(modal, 'connection');
     const picker = modal.getByRole('combobox', { name: copy.adb, exact: true });

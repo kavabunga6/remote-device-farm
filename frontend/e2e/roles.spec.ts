@@ -77,7 +77,7 @@ test('custom observer sees allowed sections without mutation controls or forbidd
  await expect(page.getByRole('textbox',{name:'Role name',exact:true})).toBeDisabled();
  await page.goto('/#/admin/profiles');
  await expect(page.getByRole('heading',{name:'Sessions',level:1,exact:true})).toBeVisible();
- await expect(page.getByRole('button',{name:'New session',exact:true})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'Android',exact:true})).toHaveCount(0);
  await expect(page.locator('.session-card-release')).toHaveCount(0);
 });
 for(const [width,theme,scale,language] of [[1366,'light',1,'ru'],[1440,'dark',1,'en'],[1000,'dark',1.25,'ru']] as const) {

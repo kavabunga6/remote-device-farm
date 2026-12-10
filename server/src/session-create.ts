@@ -1,9 +1,10 @@
-import { normalizeProviderStatuses, normalizeDeviceMetadata } from './generated/device-contract.js';
+import { normalizeProviderStatuses, sessionCapabilities } from './generated/device-contract.js';
+import { matchesResource } from './resource-matching.js';
+import type { ResourceSelector } from './resource-selector.js';
 import { assertPermission, roleForUser } from './permissions.js';
 import { uiMessage } from './messages.js';
 import { assertUserActive } from './user-removal.js';
 import { sessionLog } from './service-log.js';
-import { redactLog } from './application-log.js';
 import { assertLaunchOverridesAllowed } from './launch-permissions.js';
 import { hostGpuBackend } from './gpu-modes.js';
 import { assertHostLaunchOptions, assertLaunchOptionsAccess, normalizeProfileResources, mergeLaunchStorage, resolveLaunchOptions, type LaunchOptions } from './launch-options.js';
@@ -18,8 +19,9 @@ import { ApiError } from './http-common.js';
 import type { ServerContext } from './server-context.js';
 import { assertProfileAllowed, sessionLimitFor } from './session-policy.js';
 import { parseRequestedGpuMode, resolveProfileLaunch, type GpuMode } from './profile-launch.js';
-import { STANDARD_START_TIMEOUT_MS, START_CANCEL_TIMEOUT_MS, startupFailureMessage } from './startup-progress.js';
-import { notifySessionReady, notifyUser } from './notifications.js';
+import { STANDARD_START_TIMEOUT_MS } from './startup-progress.js';
+import { launchSession } from './session-launch.js';
+export { launchSession } from './session-launch.js';
 import { type StorageRequest } from './storage.js';
 import { selectedAdbKey } from './user-adb-keys.js';
 
@@ -35,6 +37,7 @@ export type NewSession = {
   leaseTtlSeconds?: number;
   // Internal queue idempotency key; never taken from a request body.
   sessionId?: string;
+  selector?: ResourceSelector;
 };
 
 // Reserves a slot and starts the emulator. Returns once the session row exists in state "starting";
@@ -87,7 +90,9 @@ export async function createSession(
         !host.rows[0].last_seen_at || Date.now() - new Date(host.rows[0].last_seen_at).getTime() > 45_000) {
       throw new ApiError(503, 'agent_offline', uiMessage('ui.75aecf4c8ac3', {}, 'en'));
     }
-    if (normalizeProviderStatuses(host.rows[0].provider_status).some(provider => provider.kind === 'emulator' && provider.status === 'unavailable')) {
+    const providers = normalizeProviderStatuses(host.rows[0].provider_status);
+    // Legacy agents omit provider reports; explicit inventories must advertise a ready emulator.
+    if (providers.length && !providers.some(provider => provider.kind === 'emulator' && provider.status === 'ready')) {
       throw new ApiError(503, 'provider_unavailable', uiMessage('api.provider_unavailable', {}, 'en'));
     }
     if (host.rows[0].disabled || host.rows[0].removed_at) {
@@ -96,6 +101,10 @@ export async function createSession(
     const profileResult = await client.query(`SELECT * FROM profiles WHERE id=$1 AND enabled=true FOR SHARE`, [profileId]);
     if (!profileResult.rows[0]) throw new ApiError(404, 'profile_not_found', uiMessage('ui.999930725d06', {}, 'en'));
     profileResult.rows[0] = normalizeProfileResources(profileResult.rows[0]);
+    if (input.selector && !matchesResource(input.selector, { id: profileId, hostId, kind: 'emulator', platform: 'android', profileId,
+      state: 'free', osVersion: String(profileResult.rows[0].android_version), deviceType: profileResult.rows[0].device_type ?? 'mobile',
+      capabilities: sessionCapabilities('emulator', host.rows[0].provider_capabilities?.emulator) }))
+      throw new ApiError(409, 'resource_unavailable', uiMessage('error.invalid'));
     assertProfileHostArchitecture(profileResult.rows[0], host.rows[0].metrics ?? {});
     await assertLaunchOverridesAllowed(client, user, profileResult.rows[0], requestedLaunchOptions);
     const launchOptions = resolveLaunchOptions(profileResult.rows[0], requestedLaunchOptions, user);
@@ -167,78 +176,4 @@ export async function createSession(
     throw error;
   }
   return id;
-}
-
-// Sends `start` to the agent and settles the session row when it answers. Shared by emulator and physical devices:
-// what differs is only `params` (an emulator profile or a device to lease).
-export function launchSession(
-  context: Pick<ServerContext, 'pool' | 'hub'>, id: string, hostId: string, params: Record<string, unknown>, timeoutMs = STANDARD_START_TIMEOUT_MS,
-): Promise<void> {
-  const { pool, hub } = context;
-  const profile = params.profile as Record<string, unknown> | undefined;
-  const safeProfile = profile ? Object.fromEntries(['id', 'name', 'image', 'deviceType', 'resolution', 'cpu', 'memoryMb',
-    'guestMemoryMb', 'guestCores', 'diskGb', 'sdCardMb', 'gpuMode', 'gpuBackend', 'emulatorParams'].map(key => [key, profile[key]])) : { kind: params.kind };
-  const secrets = profile ? [...Object.values(profile.containerEnv as Record<string, string> || {}),
-    String((profile.registryAuth as Record<string, unknown> | undefined)?.password || '')] : [];
-  const requestedLog = sessionLog(pool, hostId, id, 'session.start_requested', uiMessage('ui.8be4fa5ae2d0') + timeoutMs / 1000 + uiMessage('ui.882b30a2cad2') + redactLog(JSON.stringify(safeProfile), secrets))
-;
-  const start = (async () => {
-    const owner = (await pool.query('SELECT owner_user_id FROM sessions WHERE id=$1', [id])).rows[0];
-    if (!owner) throw new ApiError(409, 'session_inactive', uiMessage('ui.9fa6e8e66b25', {}, 'en'));
-    let command!: Promise<Record<string, unknown>>;
-    await transaction(pool, async client => {
-      // Preparation may outlive account deletion or an accepted stop. Lock in
-      // allocation order and send start while removal cannot pass this check.
-      await assertUserActive(client, String(owner.owner_user_id));
-      const active = await client.query("SELECT id FROM sessions WHERE id=$1 AND state='starting' FOR SHARE", [id]);
-      if (!active.rowCount) throw new ApiError(409, 'session_inactive', uiMessage('ui.9fa6e8e66b25', {}, 'en'));
-      command = hub.command(hostId, id, 'start', params, timeoutMs);
-      // Attach a rejection handler before committing; the RPC must not keep
-      // transaction locks for the duration of Android startup.
-      void command.catch(() => {});
-    });
-    return command;
-  })();
-  return start.then(async data => {
-    await requestedLog;
-    const details = normalizeDeviceMetadata(data);
-    const updated = await pool.query(
-      `UPDATE sessions SET state='running',container_id=$2,started_at=now(),last_activity_at=now(),startup_progress=$3,
-       capabilities=COALESCE($4::text[],capabilities),device_metadata=COALESCE($5::jsonb,device_metadata)
-       WHERE id=$1 AND state='starting' RETURNING id`, [id, data.containerId || null, { stage: 'ready', percent: 100, updatedAt: new Date().toISOString() }, details.capabilities ?? null, details.capabilities ? details : null],
-    );
-    if (updated.rowCount) {
-      await notifySessionReady(pool, id);
-      await sessionLog(pool, hostId, id, 'session.running', uiMessage('ui.915a714de612') + String(data.containerId || '—'));
-      hub.refreshStream(id, hostId);
-    }
-    if (!updated.rowCount && hub.hasAgent(hostId)) {
-      // Recovery or a concurrent heartbeat may have already completed this same
-      // start. Do not tear down its ready container when the original RPC settles.
-      const recovered = await pool.query(
-        "SELECT id FROM sessions WHERE id=$1 AND host_id=$2 AND state='running' AND container_id IS NOT DISTINCT FROM $3",
-        [id, hostId, data.containerId || null],
-      );
-      if (!recovered.rowCount) await hub.command(hostId, id, 'kill', {}, START_CANCEL_TIMEOUT_MS).catch(() => {});
-    }
-  }).catch(async (error) => {
-    await requestedLog;
-    await sessionLog(pool, hostId, id, 'session.start_failed', redactLog(error instanceof Error ? error.message : String(error), secrets), 'error');
-    const previous = await pool.query('SELECT startup_progress FROM sessions WHERE id=$1', [id]).catch(() => ({ rows: [] }));
-    const reason = startupFailureMessage(previous.rows[0]?.startup_progress, error);
-    const updated = await pool.query(
-      `UPDATE sessions SET state='stopping',error=$2 WHERE id=$1 AND state='starting' RETURNING owner_user_id`,
-      [id, reason],
-    ).catch(() => ({ rowCount: 0, rows: [] }));
-    if (!updated.rowCount) return;
-    await notifyUser(pool, String(updated.rows[0].owner_user_id), { kind: 'session.failed', title: uiMessage('ui.f70ff6228697'), body: reason, sessionId: id });
-    try {
-      await sessionLog(pool, hostId, id, 'session.failed_cleanup', uiMessage('ui.eebd211eebb0'));
-      await hub.command(hostId, id, 'kill', {}, START_CANCEL_TIMEOUT_MS);
-      await hub.releaseSession(id);
-    } catch (cleanupError) {
-      await sessionLog(pool, hostId, id, 'session.cleanup_deferred', String(cleanupError instanceof Error ? cleanupError.message : cleanupError), 'error');
-      /* reconcile when agent returns */
-    }
-  });
 }

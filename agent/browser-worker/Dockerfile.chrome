@@ -1,0 +1,39 @@
+# syntax=docker/dockerfile:1
+ARG BASE_IMAGE=debian:bookworm-slim
+FROM ${BASE_IMAGE}
+ARG TARGETARCH
+ARG BROWSER_VERSION
+ARG BROWSER_SHA256
+ARG DRIVER_SHA256
+RUN test "$TARGETARCH" = amd64 || { echo 'Google Chrome for Testing vendor archives require linux/amd64; arm64 is unsupported' >&2; exit 1; }
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates fonts-liberation fonts-noto-color-emoji bash xvfb x11-utils openbox ffmpeg xdotool python3 unzip \
+        libasound2 libatk-bridge2.0-0 libatk1.0-0 libatspi2.0-0 libc6 libcairo2 libcups2 libcurl4 libdbus-1-3 \
+        libdrm2 libexpat1 libgbm1 libglib2.0-0 libgtk-3-0 libnspr4 libnss3 libpango-1.0-0 libudev1 libuuid1 \
+        libvulkan1 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 xdg-utils \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=vendor browser.archive /tmp/browser.zip
+COPY --from=vendor driver.zip /tmp/driver.zip
+RUN printf '%s\n' "$BROWSER_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' \
+    && printf '%s\n' "$BROWSER_SHA256" | grep -Eq '^[a-f0-9]{64}$' \
+    && printf '%s\n' "$DRIVER_SHA256" | grep -Eq '^[a-f0-9]{64}$' \
+    && printf '%s  /tmp/browser.zip\n%s  /tmp/driver.zip\n' "$BROWSER_SHA256" "$DRIVER_SHA256" | sha256sum --check --strict - \
+    && unzip -q /tmp/browser.zip -d /opt \
+    && unzip -q /tmp/driver.zip -d /tmp/driver \
+    && install -m 0555 /tmp/driver/chromedriver-linux64/chromedriver /usr/bin/chromedriver \
+    && printf '#!/bin/sh\nexec /opt/chrome-linux64/chrome "$@"\n' > /usr/bin/google-chrome \
+    && chmod 0555 /usr/bin/google-chrome \
+    && /usr/bin/google-chrome --version | grep -F "Google Chrome for Testing $BROWSER_VERSION" \
+    && /usr/bin/chromedriver --version | grep -F "ChromeDriver $BROWSER_VERSION " \
+    && rm -rf /tmp/browser.zip /tmp/driver.zip /tmp/driver \
+    && groupadd --gid 1201 browser \
+    && useradd --uid 1200 --gid 1201 --create-home --shell /usr/sbin/nologin browser
+COPY --chmod=0555 entrypoint.sh /opt/browser-worker/entrypoint.sh
+COPY --chmod=0444 *.py /opt/browser-worker/
+RUN chmod 0555 /opt/browser-worker
+ENV HOME=/home/browser DISPLAY=:99 RDF_BROWSER_NAME=chrome
+USER 1200:1201
+WORKDIR /home/browser
+EXPOSE 4444 9000
+ENTRYPOINT ["/bin/bash", "/opt/browser-worker/entrypoint.sh"]

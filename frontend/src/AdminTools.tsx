@@ -1,14 +1,17 @@
 import { useAccess } from './permissions';
 import { t } from './i18n';
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { api, type Profile } from './api';
 import { Icon } from './icons';
-import { UserManagement } from './UserManagement';
-import { ProfileModal } from './ProfileModal';
-import { AdminProfiles } from './AdminProfiles';
 import { useAdminDialog } from './useAdminDialog';
 import { useNotifications } from './notifications';
+import { FeatureBoundary } from './FeatureBoundary';
+import { LoadingDialog } from './LoadingDialog';
 import './AdminActionConfirm.css';
+
+const UserManagement = lazy(() => import('./UserManagement').then(module => ({ default: module.UserManagement })));
+const ProfileModal = lazy(() => import('./ProfileModal').then(module => ({ default: module.ProfileModal })));
+const AdminProfiles = lazy(() => import('./AdminProfiles').then(module => ({ default: module.AdminProfiles })));
 
 type ProfileLink = { id: string };
 function profileLinkFromHash(): ProfileLink | null {
@@ -63,12 +66,13 @@ export function AdminTools({ section, profiles, allowLocalUsers, onRefresh }: { 
     catch (cause) { notifyError(t('ui.b9f61453dd3f'), cause); }
   };
 
+  const loading = <p role="status">{t('ui.22a5d9112486')}</p>;
   return <>
-    {section === 'profiles' && <AdminProfiles profiles={profiles} onImported={onRefresh} onCreate={() => openEditor('new')} onEdit={openEditor}
+    {section === 'profiles' && <Suspense fallback={loading}><AdminProfiles profiles={profiles} onImported={onRefresh} onCreate={() => openEditor('new')} onEdit={openEditor}
       onToggle={profile => profile.enabled === false ? void enableProfile(profile.id) : setPendingAction({ kind: 'disable-profile', id: profile.id, name: profile.name })}
-      onDelete={profile => setPendingAction({ kind: 'delete-profile', id: profile.id, name: profile.name })}/>}
-    {section === 'users' && <UserManagement allowLocalUsers={allowLocalUsers} onChanged={onRefresh} />}
-    {can('profiles.manage') && activeEditor && <ProfileModal key={activeEditor === 'new' ? 'new' : activeEditor.id} current={activeEditor === 'new' ? null : activeEditor} onClose={closeEditor} onSaved={() => { closeEditor(); onRefresh(); }} />}
+      onDelete={profile => setPendingAction({ kind: 'delete-profile', id: profile.id, name: profile.name })}/></Suspense>}
+    {section === 'users' && <Suspense fallback={loading}><UserManagement allowLocalUsers={allowLocalUsers} onChanged={onRefresh} /></Suspense>}
+    {can('profiles.manage') && activeEditor && <FeatureBoundary onClose={closeEditor}><Suspense fallback={<LoadingDialog onClose={closeEditor} />}><ProfileModal key={activeEditor === 'new' ? 'new' : activeEditor.id} current={activeEditor === 'new' ? null : activeEditor} onClose={closeEditor} onSaved={() => { closeEditor(); onRefresh(); }} /></Suspense></FeatureBoundary>}
     {pendingAction && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) closeAction(); }}>
       <div ref={dialogRef} tabIndex={-1} className="modal confirm-modal admin-action-confirm" role="alertdialog" aria-modal="true" aria-labelledby="admin-action-heading" aria-describedby="admin-action-target admin-action-description" aria-busy={actionBusy}>
         <header className="admin-action-heading"><span className="confirm-icon danger"><Icon name={pendingAction.kind === 'delete-profile' ? 'trash' : 'alert'} size={22}/></span><h2 id="admin-action-heading">{pendingAction.kind === 'delete-profile' ? t('ui.b745f551a951') : pendingAction.kind === 'disable-profile' ? t('ui.916399b78fa6') : t('ui.2289d3c906a0')}</h2></header>

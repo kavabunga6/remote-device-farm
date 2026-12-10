@@ -1,24 +1,16 @@
 import { diagnostic } from '../diagnostics.js';
 import { uiMessage } from '../messages.js';
-import { assertUserActive } from '../user-removal.js';
-import { hostGpuBackend } from '../gpu-modes.js';
-import { assertLaunchOverridesAllowed } from '../launch-permissions.js';
-import { assertHostLaunchOptions, assertLaunchOptionsAccess, mergeLaunchStorage, resolveLaunchOptions } from '../launch-options.js';
-import { assertProfileHostArchitecture } from '../profile-host.js';
-import { parseStorageRequest } from '../storage.js';
-import { parseRequestedGpuMode, resolveProfileLaunch } from '../profile-launch.js';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
+import type { Pool } from 'pg';
 import type { Express } from 'express';
 import { recordAuditEvent } from '../audit.js';
 import { transaction } from '../db.js';
-import { ApiError, boundedString, isUuid, route } from '../http-common.js';
+import { ApiError, isUuid, route } from '../http-common.js';
 import { configureNotifications, currentWebhookPolicy, markNotificationsRead, NOTIFICATION_KINDS, unreadNotifications, type NotificationKind } from '../notifications.js';
 import { MAX_QUEUE_ENTRIES_PER_USER, queuePosition, startQueueDispatcher, type QueueDispatcher } from '../queue-dispatcher.js';
 import type { ServerContext } from '../server-context.js';
-import { assertProfileAllowed } from '../session-policy.js';
-import { parseSessionAdbKeyId, selectedAdbKey } from '../user-adb-keys.js';
-import { parseLeaseTtlSeconds } from '../session-lease.js';
-import { parseProfileSelector, selectProfileId } from '../profile-selector.js';
+import { enqueueResourceRequest } from '../resource-requests.js';
+export { enqueueResourceRequest } from '../resource-requests.js';
 import { deliverWebhook, parseWebhookUrl, WebhookUrlError } from '../webhooks.js';
 
 const MAX_WEBHOOKS_PER_USER = 5;
@@ -50,10 +42,14 @@ function hookJson(row: Record<string, unknown>) {
 }
 
 // A claimed queue entry has a stable future session id, even before its session row commits.
-function queueEntryJson(row: Record<string, unknown>, position = 0) {
+export function queueEntryJson(row: Record<string, unknown>, position = 0) {
   const state = row.state === 'assigned' && !row.resolved_at && !row.session_state ? 'assigning' : row.state;
   return {
     id: String(row.id), state,
+    resourceKind: row.resource_kind ?? 'emulator',
+    selector: row.resource_selector && Object.keys(row.resource_selector as object).length ? row.resource_selector : {
+      kind: 'emulator', platform: 'android', profileId: String(row.profile_id), ...(row.host_id ? { hostId: String(row.host_id) } : {}),
+    },
     profileId: String(row.profile_id), profileName: row.profile_name == null ? null : String(row.profile_name),
     hostId: row.host_id == null ? null : String(row.host_id), hostName: row.host_name == null ? null : String(row.host_name),
     label: row.label == null ? null : String(row.label),
@@ -72,9 +68,22 @@ function queueEntryJson(row: Record<string, unknown>, position = 0) {
   };
 }
 
-const QUEUE_ENTRY_SELECT = `SELECT q.*,p.name AS profile_name,COALESCE(h.display_name,h.name) AS host_name,s.state AS session_state
+export const QUEUE_ENTRY_SELECT = `SELECT q.*,p.name AS profile_name,COALESCE(h.display_name,h.name) AS host_name,s.state AS session_state
   FROM queue_entries q JOIN profiles p ON p.id=q.profile_id LEFT JOIN hosts h ON h.id=q.host_id
   LEFT JOIN sessions s ON s.id=q.session_id`;
+
+export const positionEntry = (row: Record<string, unknown>) => ({ id: String(row.id),
+  hostId: row.host_id ? String(row.host_id) : null, resourceKind: String(row.resource_kind ?? 'emulator'),
+  resourceSelector: row.resource_selector as import('../resource-selector.js').ResourceSelector,
+  selector: row.resource_kind === 'emulator' || !row.resource_kind ? { kind: 'emulator' as const, profileId: String(row.profile_id) } : undefined });
+
+export async function readQueueEntry(pool: Pool, id: string, userId: string) {
+  const found = await pool.query(`${QUEUE_ENTRY_SELECT} WHERE q.id=$1 AND q.user_id=$2`, [id, userId]);
+  if (!found.rows[0]) throw new ApiError(404, 'not_found', uiMessage('ui.b378679dce8d', {}, 'en'));
+  const waiting = found.rows[0].state === 'waiting'
+    ? await pool.query("SELECT id,host_id,profile_id,resource_kind,resource_selector FROM queue_entries WHERE state='waiting' ORDER BY created_at,id") : { rows: [] };
+  return queueEntryJson(found.rows[0], queuePosition(waiting.rows.map(positionEntry), id));
+}
 
 // Waiting list, notifications and webhooks. The dispatcher starts here unless disabled (tests).
 export function registerQueueRoutes(app: Express, context: ServerContext, options: { startDispatcher?: boolean } = {}): QueueDispatcher | null {
@@ -84,18 +93,12 @@ export function registerQueueRoutes(app: Express, context: ServerContext, option
     pool, hub: context.hub, config, policy: context.policy,
   });
 
-  const readEntry = async (id: string, userId: string) => {
-    const found = await pool.query(`${QUEUE_ENTRY_SELECT} WHERE q.id=$1 AND q.user_id=$2`, [id, userId]);
-    if (!found.rows[0]) throw new ApiError(404, 'not_found', uiMessage('ui.b378679dce8d', {}, 'en'));
-    const waiting = found.rows[0].state === 'waiting'
-      ? await pool.query("SELECT id,host_id FROM queue_entries WHERE state='waiting' ORDER BY created_at,id") : { rows: [] };
-    return queueEntryJson(found.rows[0], queuePosition(waiting.rows.map(row => ({ id: String(row.id), hostId: row.host_id ? String(row.host_id) : null })), id));
-  };
+  const readEntry = (id: string, userId: string) => readQueueEntry(pool, id, userId);
 
   app.get('/api/queue', requireAuth, route(async (_req, res) => {
     const user = current(res).user;
     const all = await pool.query(`${QUEUE_ENTRY_SELECT} WHERE q.state='waiting' ORDER BY q.created_at,q.id`);
-    const waiting = all.rows.map(row => ({ id: String(row.id), hostId: row.host_id ? String(row.host_id) : null }));
+    const waiting = all.rows.map(positionEntry);
     res.json({ entries: all.rows.filter(row => String(row.user_id) === user.id)
       .map(row => queueEntryJson(row, queuePosition(waiting, String(row.id)))), maxEntries: MAX_QUEUE_ENTRIES_PER_USER });
   }));
@@ -108,75 +111,7 @@ export function registerQueueRoutes(app: Express, context: ServerContext, option
 
   app.post('/api/queue', requireAuth, route(async (req, res) => {
     const user = current(res).user;
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const profileId = body.profileId === undefined && body.profile !== undefined
-      ? await selectProfileId(pool, user, parseProfileSelector(body.profile))
-      : boundedString(body.profileId, 100);
-    const requestedGpuMode = parseRequestedGpuMode(body.gpuMode);
-    const launchOptions = mergeLaunchStorage(body.launchOptions, parseStorageRequest(body));
-    assertLaunchOptionsAccess(launchOptions, user);
-    const requestedAdbKeyId = body.adbKeyId === undefined ? undefined : parseSessionAdbKeyId(body.adbKeyId);
-    const leaseTtlSeconds = parseLeaseTtlSeconds(body.leaseTtlSeconds);
-    const requestKey = req.get('Idempotency-Key');
-    if (requestKey !== undefined && !/^[A-Za-z0-9._:-]{1,128}$/.test(requestKey)) {
-      throw new ApiError(400, 'invalid_idempotency_key', uiMessage('ui.23b8aa473fe1', {}, 'en'));
-    }
-    const hostId = body.hostId === undefined || body.hostId === null || body.hostId === '' ? null : boundedString(body.hostId, 100);
-    if (!profileId || (body.hostId !== undefined && body.hostId !== null && body.hostId !== '' && !hostId)) {
-      throw new ApiError(400, 'invalid_queue_entry', uiMessage('ui.e5e582bcdf15', {}, 'en'));
-    }
-    if (body.label !== undefined && body.label !== null && (typeof body.label !== 'string' || body.label.length > 60 || /[\x00-\x1f\x7f]/.test(body.label))) {
-      throw new ApiError(400, 'invalid_queue_entry', uiMessage('ui.9d56f9147f6e', {}, 'en'));
-    }
-    const label = typeof body.label === 'string' && body.label.trim() ? body.label.trim() : null;
-    const id = randomUUID();
-    const fingerprint = createHash('sha256').update(JSON.stringify({ profileId, hostId, label,
-      gpuMode: requestedGpuMode ?? 'default', adbKeyId: requestedAdbKeyId === undefined ? 'default' : requestedAdbKeyId,
-      leaseTtlSeconds: leaseTtlSeconds ?? null, ...(Object.keys(launchOptions).length ? { launchOptions } : {}) })).digest('hex');
-    const queued = await transaction(pool, async client => {
-      await assertUserActive(client, user.id);
-      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['queue:' + user.id]);
-      if (requestKey !== undefined) {
-        const prior = await client.query('SELECT id,request_fingerprint FROM queue_entries WHERE user_id=$1 AND request_key=$2', [user.id, requestKey]);
-        if (prior.rows[0]) {
-          if (prior.rows[0].request_fingerprint !== fingerprint) throw new ApiError(409, 'idempotency_conflict', uiMessage('ui.56a9d3126681', {}, 'en'));
-          return { id: String(prior.rows[0].id), created: false };
-        }
-      }
-      const preferred = requestedAdbKeyId === undefined
-        ? await client.query('SELECT default_adb_key_id FROM user_preferences WHERE user_id=$1', [user.id]) : null;
-      const adbKeyId = requestedAdbKeyId === undefined ? (preferred?.rows[0]?.default_adb_key_id as string | undefined) ?? null : requestedAdbKeyId;
-      await selectedAdbKey(client, user.id, adbKeyId);
-      await assertProfileAllowed(client, user, profileId);
-      const profile = await client.query('SELECT * FROM profiles WHERE id=$1 AND enabled=true FOR SHARE', [profileId]);
-      if (!profile.rowCount) throw new ApiError(404, 'profile_not_found', uiMessage('ui.999930725d06', {}, 'en'));
-      await assertLaunchOverridesAllowed(client, user, profile.rows[0]!, launchOptions);
-      const resolvedOptions = resolveLaunchOptions(profile.rows[0]!, launchOptions, user);
-      const launch = resolveProfileLaunch({ ...profile.rows[0]!, memory_mb: resolvedOptions.memoryMb }, requestedGpuMode);
-      if (hostId) {
-        const host = await client.query('SELECT id,metrics,slot_cpu,slot_memory_mb FROM hosts WHERE id=$1 AND removed_at IS NULL', [hostId]);
-        if (!host.rowCount) throw new ApiError(404, 'host_not_found', uiMessage('ui.b7a0091f953e', {}, 'en'));
-        assertProfileHostArchitecture(profile.rows[0]!, host.rows[0].metrics ?? {});
-        assertHostLaunchOptions(launchOptions, host.rows[0].metrics ?? {});
-        if (launch.gpuMode === 'nvidia' && !hostGpuBackend(host.rows[0]?.metrics)) {
-          throw new ApiError(409, 'gpu_unavailable', uiMessage('ui.f6db63e49d3b', {}, 'en'));
-        }
-        if (resolvedOptions.cpu > Number(host.rows[0].slot_cpu) || launch.memoryMb > Number(host.rows[0].slot_memory_mb)) {
-          throw new ApiError(409, 'profile_too_large', uiMessage('ui.5ae180683b19', {}, 'en'));
-        }
-      }
-      const count = await client.query("SELECT count(*)::integer AS total FROM queue_entries WHERE user_id=$1 AND (state='waiting' OR (state='assigned' AND resolved_at IS NULL))", [user.id]);
-      if (Number(count.rows[0]?.total || 0) >= MAX_QUEUE_ENTRIES_PER_USER) {
-        throw new ApiError(409, 'queue_full', uiMessage('ui.6c148d99dd3d', { p0: MAX_QUEUE_ENTRIES_PER_USER }, 'en'));
-      }
-      await client.query(
-        `INSERT INTO queue_entries(id,user_id,profile_id,host_id,label,expires_at,gpu_mode,adb_key_id,request_key,request_fingerprint,lease_ttl_seconds,launch_options,disk_gb,sdcard_gb)
-         VALUES($1,$2,$3,$4,$5,now() + make_interval(mins => $6::integer),$7,$8,$9,$10,$11,$12,$13,$14)`,
-        [id, user.id, profileId, hostId, label, config.queueTtlMinutes, launch.gpuMode, adbKeyId, requestKey ?? null, fingerprint, leaseTtlSeconds ?? null, resolvedOptions, resolvedOptions.diskGb, resolvedOptions.sdCardMb / 1024],
-      );
-      return { id, created: true };
-    });
-    if (queued.created) await recordAuditEvent(pool, { action: 'queue.joined', actor: user, targetType: 'queue', targetId: queued.id }).catch(() => {});
+    const queued = await enqueueResourceRequest(context, user, req.body ?? {}, req.get('Idempotency-Key'));
     dispatcher?.trigger();
     res.status(queued.created ? 201 : 200).json(await readEntry(queued.id, user.id));
   }));

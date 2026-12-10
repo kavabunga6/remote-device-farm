@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 
 test('user picks data partition and SD card within profile limits', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: /Новая сессия/ }).first().click();
+  await page.getByRole('button', { name: /Android/ }).first().click();
   await page.getByRole('combobox', { name: 'Устройство', exact: true }).selectOption('a13');
   // Switching profiles preserves GPU intent; this scenario uses software rendering.
   const gpu = page.getByRole('switch', { name: 'Ускорение GPU' });

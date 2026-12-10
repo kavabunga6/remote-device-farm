@@ -2,7 +2,6 @@ import { testPool } from './support/api-fixture.js';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { once } from 'node:events';
 import test from 'node:test';
 import express from 'express';
 import { PGlite } from '@electric-sql/pglite';
@@ -15,6 +14,7 @@ import { initializeSessionLease, parseLeaseTtlSeconds, renewSessionLease } from 
 import { createServerContext } from '../src/server-context.js';
 import { registerSessionRoutes } from '../src/routes/session-routes.js';
 import { ActivityTracker, findExpiredSessions, releaseExpired, sessionDeadlines } from '../src/session-lifecycle.js';
+import { listenHttp } from './support/listen-http.js';
 
 const MIGRATIONS = ['001_init', '002_gpu_mode', '003_default_profile_resources', '004_guest_resources', '005_host_settings',
   '006_adb_port_access', '008_user_adb_keys', '009_uploaded_adb_public_keys', '010_user_settings_audit', '011_node_management',
@@ -107,8 +107,7 @@ test('limits, keep-alive and labels work through the session API', async () => {
       else { console.error(error); res.status(500).json({ error: { code: 'internal_error' } }); }
     });
     server = createServer(app);
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
+    await listenHttp(server);
     const address = server.address();
     assert.ok(address && typeof address !== 'string');
     const base = 'http://127.0.0.1:' + address.port;
@@ -218,6 +217,10 @@ test('leases reclaim abandoned startup and running sessions, survive renewal rac
     assert.deepEqual(commands, []);
     assert.equal(await releaseExpired(pool, hub, found.find(item => item.id === starting)!, policy), true);
     assert.deepEqual(commands, ['kill']);
+    assert.equal((await db.query("SELECT id FROM notifications WHERE session_id=$1 AND kind='session.released'", [starting])).rows.length, 1);
+    assert.equal(await releaseExpired(pool, hub, found.find(item => item.id === starting)!, policy), false);
+    assert.equal((await db.query("SELECT id FROM notifications WHERE session_id=$1 AND kind='session.released'", [starting])).rows.length, 1,
+      'a repeated reaper snapshot cannot announce the same confirmed release twice');
     assert.equal((await db.query('SELECT id FROM sessions WHERE id=$1', [starting])).rows.length, 0);
     assert.equal((await db.query('SELECT session_id FROM host_slots WHERE slot_index=0')).rows[0]?.session_id, null);
 
@@ -225,6 +228,8 @@ test('leases reclaim abandoned startup and running sessions, survive renewal rac
     const offlineHub = { command: async () => { throw new Error('agent offline'); }, releaseSession: async () => { assert.fail('unconfirmed device must remain reserved'); } } as unknown as AgentHub;
     assert.equal(await releaseExpired(pool, offlineHub, found.find(item => item.id === running)!, policy), false);
     assert.equal((await db.query('SELECT state FROM sessions WHERE id=$1', [running])).rows[0]?.state, 'stopping');
+    assert.equal((await db.query("SELECT id FROM notifications WHERE session_id=$1 AND kind='session.released'", [running])).rows.length, 0,
+      'unconfirmed cleanup must not claim that the lease or its slot was released');
     assert.equal((await db.query('SELECT session_id FROM host_slots WHERE slot_index=1')).rows[0]?.session_id, running);
     await assert.rejects(() => renewSessionLease(pool, running));
     assert.deepEqual(await findExpiredSessions(pool, policy, () => false), []);
@@ -298,8 +303,7 @@ test('only the owner receives a timeout reason after the stopped session is remo
       else next(error);
     });
     server = createServer(app);
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
+    await listenHttp(server);
     const address = server.address();
     assert.ok(address && typeof address !== 'string');
     const read = async (id: string) => {

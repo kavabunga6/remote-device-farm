@@ -1,7 +1,7 @@
 import { TranslatedText } from './TranslatedText';
 import { localizeText, getLanguage, getLocale, t, type MessageKey } from './i18n';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { api, KNOWN_ERRORS, type AdbPublicKey, type Host, type Profile, type SessionLaunchOptions } from './api';
+import { api, ApiError, type AdbPublicKey, type Host, type Profile, type SessionLaunchOptions } from './api';
 import { notifyQueueChanged, queueApi } from './queue-api';
 import { Icon } from './icons';
 import { settingsApi } from './settings-api';
@@ -12,6 +12,7 @@ import { memoryLabel, profileEnvironment } from './profile-metadata';
 import { preserveProfileSelection, type CatalogProfile } from './profile-catalog';
 import { ProfilePicker } from './ProfilePicker';
 import { useAccess } from './permissions';
+import { lastLaunch, rememberLaunch } from './launch-preferences';
 
 import { effectiveLaunchProfile, hasLaunchDraftChanges, launchResourceError, parseLaunchDraft, type LaunchDraft } from './launch-options';
 import './CreateSessionModal.css';
@@ -27,14 +28,6 @@ function profileFacts(environment: ReturnType<typeof profileEnvironment>): Array
 function argumentExample(message: MessageKey) {
   const parts = t(message).split(/( +)/);
   return <code dir="ltr">{parts.map((part, index) => index % 2 ? part : <span key={index}>{part}</span>)}</code>;
-}
-
-const LAST_LAUNCH_KEY = 'rdf.lastLaunch';
-export function rememberLaunch(profileId: string, gpuMode: GpuMode) {
-  try { localStorage.setItem(LAST_LAUNCH_KEY, JSON.stringify({ profileId, gpuMode })); } catch { /* storage may be unavailable */ }
-}
-export function lastLaunch(): { profileId?: string; gpuMode?: GpuMode } {
-  try { const value = JSON.parse(localStorage.getItem(LAST_LAUNCH_KEY) || '{}'); return value && typeof value === 'object' ? value : {}; } catch { return {}; }
 }
 
 export function CreateSessionModal({ hosts, profiles: allProfiles, allowedProfileIds = null, onClose, onCreate, onQueued, canConfigureContainer = false }: {
@@ -130,7 +123,6 @@ export function CreateSessionModal({ hosts, profiles: allProfiles, allowedProfil
     return () => { active = false; };
   }, [keyLoadAttempt, canUseAdb]);
   const queueCompatible = readiness.state === 'busy';
-  const noSlots = queueCompatible || (readiness.state === 'ready' && error === KNOWN_ERRORS.no_free_slots);
   const diskDefault = selectedProfile?.diskGb ?? 0;
   const diskMax = Math.max(diskDefault, selectedProfile?.diskMaxGb ?? diskDefault);
   const sdcardDefault = selectedProfile?.sdcardGb ?? 0;
@@ -161,18 +153,40 @@ export function CreateSessionModal({ hosts, profiles: allProfiles, allowedProfil
   useEffect(() => { if (keyError) { setAnimateTab(false); setActiveTab('settings'); } }, [keyError]);
   const [connectionOpen, setConnectionOpen] = useState(!canEditLaunch);
   const [count, setCount] = useState(1);
+  const queueBatches = useRef(new Map<string, { keys: string[]; accepted: number }>());
+  const queueInput = { profileId, hostId: hostId || null, gpuMode, adbKeyId: adbKeyId || null, launchOptions };
+  const queueFingerprint = JSON.stringify(queueInput);
+  const queueMode = queueCompatible || queueBatches.current.has(queueFingerprint);
   const joinQueue = async () => {
-    if (busy || keyLoading || launchError || !(queueCompatible || noSlots) || !selectedProfile || selectedProfile.enabled === false) return;
-    setBusy(true); setError('');
-    try { await queueApi.join({ profileId, hostId: hostId || null, gpuMode, adbKeyId: adbKeyId || null, launchOptions }); notifyQueueChanged(); onQueued?.(); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : t('ui.e19c87d5666e')); setBusy(false); }
+    let batch = queueBatches.current.get(queueFingerprint);
+    if (!batch) { batch = { keys: [], accepted: 0 }; queueBatches.current.set(queueFingerprint, batch); }
+    while (batch.keys.length < count) batch.keys.push(crypto.randomUUID());
+    try {
+      while (batch.accepted < count) {
+        await queueApi.join(queueInput, batch.keys[batch.accepted]);
+        batch.accepted++;
+      }
+    } catch (cause) {
+      throw new Error(t('queue.partialJoined', { queued: batch.accepted, total: count }) + ' ' +
+        (cause instanceof Error ? cause.message : t('ui.e19c87d5666e')));
+    } finally { notifyQueueChanged(); }
+    rememberLaunch(profileId, gpuMode); onQueued?.();
   };
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const dialog = dialogRef.current;
-    if (!dialog || busy || keyLoading || launchError || !selectedHost || !profileFitsHost) return;
+    if (!dialog || busy || keyLoading || launchError || readiness.state === 'blocked' || !selectedProfile || selectedProfile.enabled === false) return;
     setBusy(true); setError('');
-    try { rememberLaunch(profileId, gpuMode); await onCreate(dialog, selectedHost.id, profileId, adbKeyId || null, gpuMode, undefined, launchOptions, count); }
+    try {
+      if (queueMode) { await joinQueue(); return; }
+      if (!selectedHost || !profileFitsHost) return;
+      rememberLaunch(profileId, gpuMode);
+      try { await onCreate(dialog, selectedHost.id, profileId, adbKeyId || null, gpuMode, undefined, launchOptions, count); }
+      catch (cause) {
+        if (!(cause instanceof ApiError && cause.status === 409 && cause.code === 'no_free_slots')) throw cause;
+        await joinQueue();
+      }
+    }
     catch (cause) { setError(cause instanceof Error ? cause.message : t('ui.16bb1217be82')); setBusy(false); }
   };
   return <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !busy) onClose(); }}>
@@ -316,7 +330,7 @@ export function CreateSessionModal({ hosts, profiles: allProfiles, allowedProfil
               : selectedProfile ? <span><Icon name="check" size={15}/>{t('ui.023f3b8f41eb')}{gpuMode === 'nvidia' ? t('ui.bbc2d74cef73') : t('ui.da6ace803ef6')}</span>
               : <span>{t('ui.62975899f715')}</span>}
           </div>
-          <div className="modal-actions">{canEditLaunch && <button type="button" className="button outline create-reset" title={t('ui.8c1ad85ab600')} disabled={busy || !launchSettingsChanged} onClick={() => { setDraft({}); setStorageChoice(null); setError(''); }}>{t('ui.407f871778d3')}</button>}<button type="button" className="button outline" onClick={onClose} disabled={busy}>{t('ui.8fbe9b75cbdf')}</button>{noSlots && profiles.length > 0 ? <button type="button" className="button primary" onClick={() => void joinQueue()} disabled={busy || keyLoading || Boolean(launchError) || !(queueCompatible || noSlots) || !selectedProfile || selectedProfile.enabled === false}>{t('ui.41c64fd5c674')}</button> : <button className="button primary" type="submit" disabled={busy || keyLoading || Boolean(launchError) || !selectedHost || !profileFitsHost}>{busy ? t('ui.2f6c41f7dfb1') : count > 1 ? t('ui.6a5418bb1355') + count : t('ui.c9d2fdd1623c')}<Icon name="arrowRight" size={17}/></button>}</div>
+          <div className="modal-actions">{canEditLaunch && <button type="button" className="button outline create-reset" title={t('ui.8c1ad85ab600')} disabled={busy || !launchSettingsChanged} onClick={() => { setDraft({}); setStorageChoice(null); setError(''); }}>{t('ui.407f871778d3')}</button>}<button type="button" className="button outline" onClick={onClose} disabled={busy}>{t('ui.8fbe9b75cbdf')}</button><button className="button primary" type="submit" disabled={busy || keyLoading || Boolean(launchError) || readiness.state === 'blocked' || !selectedProfile || selectedProfile.enabled === false}>{busy ? t('ui.2f6c41f7dfb1') : queueMode ? t('ui.41c64fd5c674') : count > 1 ? t('ui.6a5418bb1355') + count : t('ui.c9d2fdd1623c')}<Icon name="arrowRight" size={17}/></button></div>
         </div>
       </form>
     </div>

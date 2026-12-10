@@ -1,0 +1,13 @@
+.session-artifacts-disclosure { margin-block: 1rem; min-width: 0; }
+.session-artifacts { padding: 1rem; margin-block: 1rem; border: 1px solid var(--ui-border); border-radius: 12px; background: var(--ui-surface); min-width: 0; }
+.session-artifacts-heading, .session-artifacts-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.session-artifacts-heading h2 { margin-inline-end: auto; }
+.session-artifacts label { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.session-artifacts-list { list-style: none; padding: 0; }
+.session-artifacts-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1rem; padding-block: 1rem; border-block-end: 1px solid var(--ui-border); }
+.session-artifacts-list li > div { min-width: 0; }
+.session-artifacts-list p, .session-artifacts-list small, .session-artifacts-list strong, .session-artifacts-list code { overflow-wrap: anywhere; }
+.session-artifacts-list code { display: block; font-size: .75rem; margin-block-start: .4rem; }
+.artifact-details { margin-block-start: .5rem; }
+.artifact-details summary { cursor: pointer; padding-block: .25rem; }
+.artifact-details summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

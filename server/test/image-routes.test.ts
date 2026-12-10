@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import express from 'express';
@@ -18,6 +17,7 @@ import { getSecretBox } from '../src/secrets.js';
 // @ts-expect-error plain ES module without type declarations
 import { buildManifest, parseSdkList, selectEntries, imageTag } from '../../agent/src/emulator-catalog.mjs';
 import { readFileSync } from 'node:fs';
+import { listenHttp } from './support/listen-http.js';
 
 const ADMIN = '33333333-3333-4333-8333-333333333333';
 const USER = '11111111-1111-4111-8111-111111111111';
@@ -75,7 +75,7 @@ async function fixture() {
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     res.status(error instanceof ApiError ? error.status : 500).json({ error: { code: error instanceof ApiError ? error.code : 'internal_error', message: String((error as Error).message) } });
   });
-  const server = createServer(app); server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  const server = createServer(app); await listenHttp(server);
   const address = server.address(); assert.ok(address && typeof address !== 'string');
   const request = (path: string, method = 'GET', body?: unknown, headers: Record<string, string> = {}) =>
     fetch(`http://127.0.0.1:${address.port}/api${path}`, { method, headers: { 'Content-Type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });

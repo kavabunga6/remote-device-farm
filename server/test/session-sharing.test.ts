@@ -18,6 +18,7 @@ import { registerShareRoutes, parseShareRequest, MAX_ACTIVE_SHARES } from '../sr
 import { registerAdbPortRoutes } from '../src/routes/adb-port-routes.js';
 import { attachWebSocket } from '../src/websocket.js';
 import { classifyStreamMessage, resetSharedAccessAudit } from '../src/session-access.js';
+import { listenHttp } from './support/listen-http.js';
 
 const MIGRATIONS = ['001_init', '002_gpu_mode', '003_default_profile_resources', '004_guest_resources', '005_host_settings',
   '006_adb_port_access', '008_user_adb_keys', '009_uploaded_adb_public_keys', '010_user_settings_audit', '011_node_management',
@@ -86,8 +87,7 @@ async function harness() {
   });
   const server = createServer(app);
   attachWebSocket(server, context);
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
+  await listenHttp(server);
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
   const port = address.port;

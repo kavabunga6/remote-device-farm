@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import test from 'node:test';
+import { startIosMedia, iosMediaCommand } from './ios-media.mjs';
+
+const hasCodecs = spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status === 0 &&
+  spawnSync('ffprobe', ['-version'], { stdio: 'ignore' }).status === 0;
+
+test('one capture feeds video and audio to independent playable MP4 readers', { skip: !hasCodecs, timeout: 25000 }, async () => {
+  const udid = '01234567-89AB-CDEF-0123-456789ABCDEF';
+  let sources = 0;
+  // Replace only the OS-bound sources/encoder: real JPEG, PCM, H.264, AAC, fragmented MP4, pipes and lifecycle.
+  const launch = (exe, args, options) => {
+    if (exe === '/tools/idb') {
+      assert.deepEqual(args.slice(0, 3), ['video-stream', '--udid', udid]); sources++;
+      return spawn('ffmpeg', ['-v','error','-re','-f','lavfi','-i','testsrc2=size=160x240:rate=30','-c:v','mjpeg','-threads','1','-f','mjpeg','pipe:1'], options);
+    }
+    const audio = args.indexOf('avfoundation');
+    assert.equal(args[audio + 2], ':BlackHole 2ch');
+    args.splice(audio, 3, 'lavfi','-re','-i','sine=frequency=440:sample_rate=48000');
+    args.splice(args.indexOf('h264_videotoolbox'), 3, 'libx264', '-preset','ultrafast');
+    return spawn('ffmpeg', args, options);
+  };
+  const entry = { slot: { udid }, controller: new AbortController(), operations: new Set() };
+  const runtime = { startMedia: (slot, signal) => startIosMedia(slot, { idbPath: '/tools/idb', ffmpegPath: '/tools/ffmpeg',
+    env: process.env, audioLoopback: true }, signal, launch) };
+  const open = async () => (await iosMediaCommand(entry, 'ios-media-open', {}, runtime)).reader;
+  const read = reader => iosMediaCommand(entry, 'ios-media-read', { reader }, runtime);
+  async function sample(reader) {
+    const parts = [];
+    while (true) {
+      parts.push(Buffer.from((await read(reader)).data, 'base64'));
+      const data = Buffer.concat(parts);
+      let offset = 0, fragments = 0;
+      while (offset + 8 <= data.length) {
+        const size = data.readUInt32BE(offset);
+        if (offset + size > data.length) break;
+        if (data.toString('ascii', offset + 4, offset + 8) === 'mdat' && ++fragments === 2) return data.subarray(0, offset + size);
+        offset += size;
+      }
+    }
+  }
+  try {
+    const first = await open();
+    const original = await sample(first);
+    const second = await open();
+    const joined = await sample(second);
+    for (const data of [original, joined]) {
+      const probe = spawnSync('ffprobe', ['-v','error','-count_frames','-show_entries','stream=codec_name,nb_read_frames','-of','json','pipe:0'], { input: data });
+      assert.equal(probe.status, 0, probe.stderr.toString());
+      const { streams } = JSON.parse(probe.stdout);
+      assert.deepEqual(streams.map(s => s.codec_name), ['h264','aac']);
+      assert.ok(streams.every(s => Number(s.nb_read_frames) > 1));
+    }
+    assert.equal(sources, 1);
+    await iosMediaCommand(entry, 'ios-media-close', { reader: first }, runtime);
+    assert.ok((await read(second)).data.length);
+  } finally { entry.controller.abort(); await Promise.allSettled([...entry.operations]); }
+  assert.equal(entry.mediaReaders.size, 0);
+});

@@ -4,7 +4,7 @@
 body:has(.session-layout[data-desk]){overflow:hidden}
 .app-shell:has(.session-layout[data-desk])>:is(.sidebar,.nav-scrim),
 .app-main:has(.session-layout[data-desk])>:is(.topbar,#form-save-dock),
-.session-layout[data-desk]>:not(.workspace-grid,.desk-grid,.desk-command-bar,.desk-window-overview),
+.session-layout[data-desk]>:not(.workspace-grid,.desk-grid,.desk-command-bar,.desk-window-overview,.desk-minimized-windows),
 body:has(.session-layout[data-desk])>.notification-stack:not(.notification-stack-in-modal){display:none}
 .session-layout[data-desk]{position:fixed;inset:0;z-index:30}
 .session-layout[data-desk] .workspace-grid{
@@ -40,6 +40,7 @@ body:has(.session-layout[data-desk])>.notification-stack:not(.notification-stack
   position:absolute;box-sizing:border-box;margin:0;min-width:0;min-height:0;overflow:hidden;
   box-shadow:0 5px 17px rgb(0 0 0 / .12);
 }
+.session-layout[data-desk] .session-floating-canvas>[data-window][hidden]{display:none!important}
 .session-layout[data-desk] .session-floating-canvas>[data-front]{
   border-color:color-mix(in srgb,var(--accent) 42%,var(--ui-border));box-shadow:0 8px 22px rgb(0 0 0 / .18);
 }

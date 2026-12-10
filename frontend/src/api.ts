@@ -305,6 +305,10 @@ export interface ProfileImportResult {
 }
 
 export interface DeviceSession {
+  access?: string;
+  browserName?: DeviceDescriptor['browserName'];
+  browserVersion?: string;
+  browserProfile?: string;
   deviceType?: Profile['deviceType'];
   platform?: DevicePlatform;
   sdkLevel?: number | null; osVersion?: string | null; capabilityReasons?: DeviceDescriptor['capabilityReasons'];
@@ -335,6 +339,7 @@ export interface DeviceSession {
   lastActivityAt?: string;
   idleExpiresAt?: string | null;
   expiresAt?: string | null;
+  leaseExpiresAt?: string | null;
 }
 
 export interface AdbResult {
@@ -412,7 +417,8 @@ export interface DeviceInfo {
 export type SessionEndReason = 'idle' | 'max_lifetime' | 'lease_expired';
 
 export class ApiError extends Error {
-  constructor(message: string, public status: number, public rawMessage?: string, public sessionEndReason?: SessionEndReason) {
+  constructor(message: string, public status: number, public rawMessage?: string, public sessionEndReason?: SessionEndReason,
+    public protocolCode?: 'invalid session id' | 'no such element' | 'stale element reference' | 'webdriver error', public code?: string) {
     super(message);
     this.name = 'ApiError';
   }
@@ -460,7 +466,12 @@ async function request<T>(path: string, input: RequestOptions = {}): Promise<T> 
         const reason = response.status === 404 && typeof body === 'object' && body !== null && 'sessionEndReason' in body
           ? body.sessionEndReason : undefined;
         const sessionEndReason = reason === 'idle' || reason === 'max_lifetime' || reason === 'lease_expired' ? reason : undefined;
-        throw new ApiError(KNOWN_ERRORS[code] || errorMessage(response.status, message), response.status, message, sessionEndReason);
+        const protocolError = typeof body === 'object' && body !== null && 'value' in body && typeof body.value === 'object'
+          && body.value !== null && 'error' in body.value ? body.value.error : undefined;
+        const protocolCode = protocolError === 'invalid session id' || protocolError === 'no such element' || protocolError === 'stale element reference'
+          ? protocolError : typeof protocolError === 'string' ? 'webdriver error' : undefined;
+        throw new ApiError(KNOWN_ERRORS[code] || errorMessage(response.status, message), response.status, message, sessionEndReason, protocolCode,
+          /^[a-z][a-z0-9_]{0,99}$/.test(code) ? code : undefined);
       }
 
       return body as T;
@@ -519,8 +530,8 @@ export const api = {
     const result = await request<{ sessions: Array<Omit<DeviceSession, 'status'> & { state: DeviceSession['status'] | 'failed' }> }>('/sessions');
     return result.sessions.map(session => ({ ...session, capabilities: sessionCapabilities(session.deviceKind ?? 'emulator', session.capabilities), status: session.state === 'failed' ? 'error' : session.state }));
   },
-  async session(id: string): Promise<DeviceSession> {
-    const result = await request<{ session: Omit<DeviceSession, 'status'> & { state: DeviceSession['status'] | 'failed' } }>(`/sessions/${encodeURIComponent(id)}`);
+  async session(id: string, signal?: AbortSignal): Promise<DeviceSession> {
+    const result = await request<{ session: Omit<DeviceSession, 'status'> & { state: DeviceSession['status'] | 'failed' } }>(`/sessions/${encodeURIComponent(id)}`, { signal });
     return { ...result.session, capabilities: sessionCapabilities(result.session.deviceKind ?? 'emulator', result.session.capabilities), status: result.session.state === 'failed' ? 'error' : result.session.state };
   },
   async createSession(hostId: string, profileId: string, adbKeyId: string | null = null, gpuMode?: 'software' | 'nvidia', storage: { diskGb?: number; sdcardGb?: number } = {}, launchOptions?: SessionLaunchOptions): Promise<DeviceSession> {

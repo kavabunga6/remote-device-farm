@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { once } from 'node:events';
 import test from 'node:test';
 import express from 'express';
 import { PGlite } from '@electric-sql/pglite';
@@ -13,6 +12,7 @@ import { AgentHub } from '../src/agent.js';
 import { ApiError } from '../src/http-common.js';
 import { createServerContext } from '../src/server-context.js';
 import { registerSessionRoutes } from '../src/routes/session-routes.js';
+import { listenHttp } from './support/listen-http.js';
 
 const ID = '55555555-5555-4555-8555-555555555555';
 const OWNER = '44444444-4444-4444-8444-444444444444';
@@ -27,7 +27,7 @@ async function until(check: () => Promise<boolean> | boolean) {
 }
 async function fixture(t: { after(fn: () => Promise<void>): void }, state = 'running', online = true) {
   const db = new PGlite();
-  for (const name of ['001_init', '005_host_settings', '006_adb_port_access', '008_user_adb_keys', '009_uploaded_adb_public_keys', '010_user_settings_audit', '011_node_management', '012_session_lifecycle', '046_session_diagnostics']) {
+  for (const name of ['001_init', '005_host_settings', '006_adb_port_access', '008_user_adb_keys', '009_uploaded_adb_public_keys', '010_user_settings_audit', '011_node_management', '012_session_lifecycle', '025_physical_devices', '046_session_diagnostics']) {
     await db.exec(await readFile(new URL('../migrations/' + name + '.sql', import.meta.url), 'utf8'));
   }
   await db.exec('ALTER TABLE sessions ADD COLUMN startup_progress jsonb; ALTER TABLE sessions ADD COLUMN startup_deadline_at timestamptz');
@@ -67,7 +67,7 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, state = 'run
     else { console.error(error); res.status(500).json({ error: { code: 'internal_error' } }); }
   });
   const server = createServer(app);
-  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  await listenHttp(server);
   const address = server.address(); assert.ok(address && typeof address !== 'string');
   const send = (method = 'DELETE', headers: Record<string, string> = {}, id = ID) => fetch(
     'http://127.0.0.1:' + address.port + '/api/sessions/' + id + (method === 'POST' ? '/kill' : ''),

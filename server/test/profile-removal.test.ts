@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import express from 'express';
@@ -17,6 +16,7 @@ import { registerAdminRoutes } from '../src/routes/admin-routes.js';
 import { registerQueueRoutes } from '../src/routes/queue-routes.js';
 import { createSession } from '../src/session-create.js';
 import { allowedProfileIds } from '../src/teams.js';
+import { listenHttp } from './support/listen-http.js';
 
 const ADMIN = '11111111-1111-4111-8111-111111111111';
 const USER = '22222222-2222-4222-8222-222222222222';
@@ -48,7 +48,7 @@ async function fixture() {
     if (!(error instanceof ApiError)) console.error(error);
     res.status(error instanceof ApiError ? error.status : 500).json({ error: { code: error instanceof ApiError ? error.code : 'internal_error' } });
   });
-  const server = createServer(app); server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  const server = createServer(app); await listenHttp(server);
   const address = server.address(); assert.ok(address && typeof address !== 'string');
   const request = (path: string, method = 'GET', body?: unknown) => fetch(`http://127.0.0.1:${address.port}/api${path}`, {
     method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body),

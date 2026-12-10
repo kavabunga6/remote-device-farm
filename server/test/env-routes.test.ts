@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { once } from 'node:events';
 import test from 'node:test';
 import express from 'express';
 import { PGlite } from '@electric-sql/pglite';
@@ -12,6 +11,7 @@ import type { AgentHub } from '../src/agent.js';
 import { ApiError } from '../src/http-common.js';
 import { createServerContext } from '../src/server-context.js';
 import { envParams, registerEnvRoutes } from '../src/routes/env-routes.js';
+import { listenHttp } from './support/listen-http.js';
 
 const MIGRATIONS = ['001_init', '002_gpu_mode', '003_default_profile_resources', '004_guest_resources', '005_host_settings',
   '006_adb_port_access', '008_user_adb_keys', '009_uploaded_adb_public_keys', '010_user_settings_audit', '011_node_management',
@@ -66,8 +66,7 @@ test('env API: owner and admin operate, strangers get 404, audit event is writte
       else { console.error(error); res.status(500).json({ error: { code: 'internal_error' } }); }
     });
     server = createServer(app);
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
+    await listenHttp(server);
     const address = server.address();
     assert.ok(address && typeof address !== 'string');
     const base = 'http://127.0.0.1:' + address.port;

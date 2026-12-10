@@ -4,7 +4,7 @@
   "components": [
     {
       "component": "server",
-      "lockSha256": "cba1ce2b7b19175da74d7cd60e96cde603ddf794a8be5b50190dce7ae1bd1dd0",
+      "lockSha256": "d42c39f3033e6888e262247f14a7aa44b98d504b0f50244bb712591730a5ec92",
       "packages": [
         {
           "name": "accepts",
@@ -448,7 +448,7 @@
         },
         {
           "name": "ws",
-          "version": "8.22.0",
+          "version": "8.23.1",
           "license": "MIT"
         },
         {
@@ -460,7 +460,7 @@
     },
     {
       "component": "agent",
-      "lockSha256": "342b8ac498acaa3301bb83acd1c56f7a92907f5fab655c09721f54caeeb9b226",
+      "lockSha256": "75138e4b37d48c50f6ea4c3ae4f6079c4f1a64e6552f54c90edfd9259c2159db",
       "packages": [
         {
           "name": "@fidm/asn1",
@@ -674,7 +674,7 @@
         },
         {
           "name": "ws",
-          "version": "8.22.0",
+          "version": "8.23.1",
           "license": "MIT"
         }
       ]
@@ -712,7 +712,7 @@
     },
     {
       "component": "examples/appium",
-      "lockSha256": "d7c2b1d681f80c4651b17e8a6b60e04c2d36ae639b329f3603e215e58ca956d7",
+      "lockSha256": "183133611d1383ae8546ec3a167c5223b8e6b9a938fedae10e46ca53b45647d0",
       "packages": [
         {
           "name": "@appium/base-driver",
@@ -1166,7 +1166,7 @@
         },
         {
           "name": "brace-expansion",
-          "version": "5.0.12",
+          "version": "5.1.2",
           "license": "MIT"
         },
         {
@@ -1556,7 +1556,7 @@
         },
         {
           "name": "glob",
-          "version": "14.0.2",
+          "version": "14.0.6",
           "license": "BlueOak-1.0.0"
         },
         {
@@ -1826,7 +1826,7 @@
         },
         {
           "name": "minimatch",
-          "version": "11.0.1",
+          "version": "11.0.10",
           "license": "BlueOak-1.0.0"
         },
         {
@@ -2411,7 +2411,7 @@
         },
         {
           "name": "ws",
-          "version": "8.21.3",
+          "version": "8.23.1",
           "license": "MIT"
         },
         {
@@ -2462,8 +2462,99 @@
       ]
     },
     {
+      "component": "examples/browser",
+      "lockSha256": "3cd81983e2bf2046ca352186ea06236557abbf8ec8d5805be2302e8ca1e8c9c9",
+      "packages": [
+        {
+          "name": "@bazel/runfiles",
+          "version": "6.5.0",
+          "license": "Apache-2.0"
+        },
+        {
+          "name": "core-util-is",
+          "version": "1.0.3",
+          "license": "MIT"
+        },
+        {
+          "name": "immediate",
+          "version": "3.0.6",
+          "license": "MIT"
+        },
+        {
+          "name": "inherits",
+          "version": "2.0.4",
+          "license": "ISC"
+        },
+        {
+          "name": "isarray",
+          "version": "1.0.0",
+          "license": "MIT"
+        },
+        {
+          "name": "jszip",
+          "version": "3.10.2",
+          "license": "(MIT OR GPL-3.0-or-later)"
+        },
+        {
+          "name": "lie",
+          "version": "3.3.0",
+          "license": "MIT"
+        },
+        {
+          "name": "pako",
+          "version": "1.0.11",
+          "license": "(MIT AND Zlib)"
+        },
+        {
+          "name": "process-nextick-args",
+          "version": "2.0.1",
+          "license": "MIT"
+        },
+        {
+          "name": "readable-stream",
+          "version": "2.3.8",
+          "license": "MIT"
+        },
+        {
+          "name": "safe-buffer",
+          "version": "5.1.2",
+          "license": "MIT"
+        },
+        {
+          "name": "selenium-webdriver",
+          "version": "4.40.0",
+          "license": "Apache-2.0"
+        },
+        {
+          "name": "setimmediate",
+          "version": "1.0.5",
+          "license": "MIT"
+        },
+        {
+          "name": "string_decoder",
+          "version": "1.1.1",
+          "license": "MIT"
+        },
+        {
+          "name": "tmp",
+          "version": "0.2.7",
+          "license": "MIT"
+        },
+        {
+          "name": "util-deprecate",
+          "version": "1.0.2",
+          "license": "MIT"
+        },
+        {
+          "name": "ws",
+          "version": "8.23.1",
+          "license": "MIT"
+        }
+      ]
+    },
+    {
       "component": "integrations/mcp",
-      "lockSha256": "627a6fe105091cd16fcdd2aaf75322ed727d8775df5ff338d76a53e9bbeb9ee8",
+      "lockSha256": "ae76fd2da68961080631ba23dd685fbe308fb110a35ca2deba12919c54354260",
       "packages": [
         {
           "name": "@hono/node-server",
@@ -2557,7 +2648,7 @@
         },
         {
           "name": "cross-spawn",
-          "version": "7.0.6",
+          "version": "7.1.2",
           "license": "MIT"
         },
         {

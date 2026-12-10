@@ -3,6 +3,8 @@
 .queue-widget-head h2{margin:0;font-size:1rem;letter-spacing:-.02em}
 .queue-widget-head small{color:var(--ui-muted,#859992);font-size:0.75rem}
 .queue-list{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.queue-body{grid-row:3;min-width:0}
+.queue-assignment{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-block-end:12px;overflow-wrap:anywhere}
 .queue-item{display:flex;align-items:center;gap:14px;min-width:0;padding:10px 12px;border-radius:10px;background:var(--ui-inset,#f5f8f6)}
 .queue-pos{flex:none;display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--accent-soft,#e3f3ec);color:var(--accent,#0f6b58);font-weight:800;font-size:0.9375rem}
 .queue-info{display:grid;gap:2px;min-width:0;flex:1}

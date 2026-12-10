@@ -12,6 +12,7 @@ Lockfiles pin JavaScript dependencies; inspect each installed package's
 | scrcpy server, downloaded with a pinned SHA256 | [Apache-2.0](https://github.com/Genymobile/scrcpy/blob/master/LICENSE) |
 | HQarroum Docker Android adapter (legacy, optional) | [MIT, copyright Halim Qarroum](https://github.com/HQarroum/docker-android/blob/master/LICENSE) |
 | Onest and JetBrains Mono fonts | SIL Open Font License 1.1; license files in the Fontsource packages |
+| Chrome DevTools frontend, pinned compiled revision | Chromium BSD-style license and bundled third-party licenses; preserved in `frontend/devtools/licenses/` and served on the isolated origin at `/devtools/licenses/` |
 | Node.js, nginx, PostgreSQL, Distribution, Ubuntu/Debian/Alpine packages | Their upstream and package-specific licenses; keep base image notices |
 | Android command-line tools, emulator and SDK system images | [Android SDK terms](https://developer.android.com/studio/terms), plus package-specific terms and open-source notices |
 
@@ -41,6 +42,11 @@ from the lockfiles (`node scripts/license-inventory.mjs`) and checked in CI.
 It records declared licenses, not a compatibility or redistribution certification.
 Font and bundled React licenses are served at `/licenses/`; the agent includes
 scrcpy attribution, and server, agent and registry images carry project notices.
+
+The DevTools asset lock records the official compiled revision, package provenance,
+file sizes and SHA-256 digests separately from the npm dependency inventory. The web
+image verifies these files during its build; browser sessions do not load a remote
+DevTools CDN. Keep the upstream license directory when redistributing that image.
 
 ## CI packages
 

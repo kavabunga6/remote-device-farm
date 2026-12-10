@@ -35,6 +35,11 @@ export class ProviderRegistry {
       const current = existing.sessions.get(sessionId);
       if (current.cleanupPending) throw new Error(agentMessage('agent.2162454b0b76'));
       if (current.startupPending) throw new Error(agentMessage('agent.eb3597029ef9'));
+      if (params?.kind !== undefined && params.kind !== existing.kind) {
+        throw Object.assign(new Error(agentMessage('agent.5c9e04a77662')), { code: 'device_session_conflict' });
+      }
+      // Inventory-backed automation providers validate the selected resource on retries too.
+      if (existing.kind === 'browser' || existing.kind === 'ios-simulator') return existing.start(sessionId, params, options);
       return existing.describe(current);
     }
     return this.get(params?.kind ?? this.defaultKind).start(sessionId, params, options);

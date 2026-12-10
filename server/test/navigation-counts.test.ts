@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import express from 'express';
@@ -13,6 +12,7 @@ import { migrate } from '../src/db.js';
 import { ApiError } from '../src/http-common.js';
 import { createServerContext } from '../src/server-context.js';
 import { registerAdminRoutes } from '../src/routes/admin-routes.js';
+import { listenHttp } from './support/listen-http.js';
 
 const ADMIN = '11111111-1111-4111-8111-111111111111';
 const USER = '22222222-2222-4222-8222-222222222222';
@@ -56,7 +56,7 @@ test('sidebar counts respect ownership, hide admin totals, include disabled reco
       if (!(error instanceof ApiError)) console.error(error);
       res.status(error instanceof ApiError ? error.status : 500).json({ error: 'request_failed' });
     });
-    server = createServer(app); server.listen(0, '127.0.0.1'); await once(server, 'listening');
+    server = createServer(app); await listenHttp(server);
     const address = server.address(); assert.ok(address && typeof address !== 'string');
     const request = () => fetch(`http://127.0.0.1:${address.port}/api/navigation-counts`);
     assert.deepEqual(await (await request()).json(), { counts: { sessions: 3, allSessions: 505, nodes: 3, profiles: 2, images: 8, users: 2, tokens: 2 } });

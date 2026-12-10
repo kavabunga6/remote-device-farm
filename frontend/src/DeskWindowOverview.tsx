@@ -7,6 +7,7 @@ import './DeskWindowOverview.css';
 export type DeskOverviewWindow = {
   name: WorkspaceWindowName;
   label: string;
+  minimized?: boolean;
   returnToTabs?: () => void;
 };
 
@@ -50,6 +51,7 @@ export function DeskWindowOverview({ open, windows, onOpenChange, onSelect, onEx
     // Project the existing windows into the dialog slots without remounting their content.
     const targets = new Map<WorkspaceWindowName, DOMRectReadOnly>();
     for (const slot of grid.querySelectorAll<HTMLElement>('[data-overview-slot]')) {
+      if (slot.hasAttribute('data-minimized')) continue;
       targets.set(slot.dataset.overviewSlot as WorkspaceWindowName, slot.getBoundingClientRect());
     }
     previewWindows(targets);
@@ -136,9 +138,11 @@ export function DeskWindowOverview({ open, windows, onOpenChange, onSelect, onEx
         </button>
       </header>
       <ol ref={gridRef} className="desk-overview-grid">
-        {windows.map(({ name, label, returnToTabs }, index) => <li className="desk-overview-tile" key={name}>
+        {windows.map(({ name, label, minimized, returnToTabs }, index) => <li className="desk-overview-tile" key={name}>
           <button type="button" className="desk-overview-window" data-overview-window={name} onClick={() => close(name)}>
-            <span className="desk-overview-thumbnail" data-overview-slot={name} aria-hidden="true" />
+            <span className="desk-overview-thumbnail" data-overview-slot={name} data-minimized={minimized || undefined} aria-hidden="true">
+              {minimized && <><Icon name="expand" size={28}/><span>{t('session.workspace.restoreWindow', { name: label })}</span></>}
+            </span>
             <span className="desk-overview-title">{label}</span>
           </button>
           {returnToTabs && <button type="button" className="desk-overview-dock" data-overview-dock={name}

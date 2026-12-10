@@ -3,6 +3,7 @@ import type { Host, Profile, SessionLaunchOptions } from './api';
 import { effectiveLaunchProfile, launchResourceError } from './launch-options';
 import { effectiveProfileMemory } from './profile-catalog';
 import { memoryLabel } from './profile-metadata';
+import { emulatorProviderAvailable } from './host-availability';
 
 export type LaunchMode = 'software' | 'nvidia';
 export type LaunchIssue = { code: string; message: string; remedy: string; href?: string; action?: string };
@@ -60,7 +61,7 @@ function architectureMatches(profile: Profile, host: Host): boolean {
 /** Compatibility and availability; occupied slots are handled separately so a valid request can queue. */
 export function hostLaunchIssues(profile: Profile | undefined, host: Host, mode: LaunchMode, privileged = false, options: SessionLaunchOptions = {}): LaunchIssue[] {
   const issues: LaunchIssue[] = [];
-  if (host.providers?.some(provider => provider.kind === 'emulator' && provider.status === 'unavailable')) {
+  if (!emulatorProviderAvailable(host)) {
     issues.push(nodeIssue(host, 'provider_unavailable', t('api.provider_unavailable'), t('providers.unavailableHint')));
   }
   if (host.disabled) issues.push(nodeIssue(host, 'host_disabled', t('ui.da96a62f49ba'),

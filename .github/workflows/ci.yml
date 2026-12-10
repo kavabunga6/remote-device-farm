@@ -46,6 +46,11 @@ jobs:
           npm ci --prefix docs --ignore-scripts
           npm audit --prefix docs --audit-level=moderate
           npm run build --prefix docs
+      - name: Verify built documentation search and recovery
+        run: |
+          npm ci --prefix frontend --ignore-scripts
+          npm exec --prefix frontend -- playwright install --with-deps chromium
+          node --test docs/.vitepress/*.test.mjs
       - name: Check integration examples and contracts
         run: |
           for tool in bash curl jq timeout; do command -v "$tool"; done
@@ -149,6 +154,38 @@ jobs:
             integrations/circleci/orb.yml
             integrations/bitbucket-pipe/build/remote-device-farm-pipe-context.tar.gz
 
+  python-browser-client:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.12', '3.14']
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Install hash-pinned stock Selenium client
+        run: python -m pip install --require-hashes -r examples/browser/python/requirements.txt
+      - name: Verify Python remote client boundaries
+        run: |
+          command -v openssl
+          python -m pip check
+          python -m unittest discover -s examples/browser/python -p 'test_*.py'
+      - name: Install WebDriver gateway test dependencies
+        run: |
+          npm ci --prefix server
+          npm ci --prefix integrations/mcp --ignore-scripts
+      - name: Verify stock Python through the farm WebDriver gateway
+        working-directory: server
+        env:
+          RDF_TEST_PYTHON: python
+        run: node --import tsx --test test/browser-python-selenium.test.ts test/ios-safari.test.ts
+
   appium-dependencies:
     runs-on: ubuntu-24.04
     defaults:
@@ -198,17 +235,31 @@ jobs:
       - name: Install MCP contract test dependency
         if: matrix.component == 'server'
         run: npm ci --prefix ../integrations/mcp --ignore-scripts
+      - name: Verify browser client examples
+        if: matrix.component == 'server'
+        run: |
+          npm ci --prefix ../examples/browser --ignore-scripts
+          npm --prefix ../examples/browser test
+          npm --prefix ../examples/browser audit --audit-level=moderate
       - name: Enable stock ADB protocol test
         if: matrix.component == 'server'
         run: |
           sudo apt-get update
-          sudo apt-get install -y adb
+          sudo apt-get install -y adb ffmpeg
           echo "RDF_STOCK_ADB=$(command -v adb)" >> "$GITHUB_ENV"
       - name: Install full Chrome with H264 for UI tests
         if: matrix.component == 'frontend'
         run: |
           npx playwright install --with-deps chrome
           sudo apt-get install -y ffmpeg
+      - name: Install browser video test encoder
+        if: matrix.component == 'agent'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+      - name: Verify browser worker HTTP and process lifecycle
+        if: matrix.component == 'agent'
+        run: python3 -m unittest discover -s browser-worker -p 'test_*.py'
       - name: Install server dependencies for API integration tests
         if: matrix.component == 'frontend'
         run: npm --prefix ../server ci
@@ -217,6 +268,11 @@ jobs:
         if: matrix.component == 'frontend'
       - run: npm run build
         if: matrix.component != 'agent'
+      - name: Verify production chunks and isolated tool failures
+        if: matrix.component == 'frontend'
+        env:
+          PLAYWRIGHT_CHANNEL: chrome
+        run: npm run test:bundle
       - name: Verify server image with restricted source permissions
         if: matrix.component == 'server'
         run: |
@@ -253,7 +309,7 @@ jobs:
       - name: Verify web image with restricted source permissions
         if: matrix.component == 'frontend'
         run: |
-          chmod -R go-rwx index.html tsconfig.json vite.config.ts nginx.conf src
+          chmod -R go-rwx index.html tsconfig.json vite.config.ts bundle-budget.ts nginx.conf src
           docker build --build-context rdf_ui_messages=../shared --tag rdf-web-ci .
           cert_dir="$(mktemp -d "${RUNNER_TEMP}/rdf-cert.XXXXXX")"
           trap 'docker stop rdf-web-ci >/dev/null 2>&1 || true; rm -rf "$cert_dir"' EXIT

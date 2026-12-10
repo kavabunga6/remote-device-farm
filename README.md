@@ -14,6 +14,7 @@ Run Android emulators on your own Linux/KVM servers and use them from a browser,
 | **ADB and session sharing** | Connect local development tools using personal ADB keys; share a session for viewing or control with expiration and revocation. [Access guide](docs/guides/sessions.md) |
 | **CI integrations and Gradle** | Reusable packages for seven CI platforms, a Gradle plugin, and Maestro/Appium examples. [Setup and validation](docs/ci/README.md) |
 | **Managed Appium (experimental)** | A session-scoped WebDriver API with a pinned Linux worker image; live automation remains under validation. [Status and limits](docs/ci/managed-appium.md) |
+| **Browser sessions (experimental)** | Own Linux workers, standard Selenium remote entry, H.264 desktop viewing, explicit manual OS input and a separate DevTools Desk widget for manual Chromium. Chromium/Firefox-ESR sources and operator-locked Chrome for Testing/Edge recipes, not prebuilt images. Trusted-lab only; [verification limits](docs/verification.md) apply. [Browser sessions](docs/guides/browser-sessions.md) |
 | **Virtual camera** | Upload an image to a compatible emulator's virtual scene for camera tests. [Requirements and verification](docs/guides/virtual-camera.md) |
 | **Device pool and automation API** | Multiple worker nodes, resource limits, queues, explicit leases, team profile access and per-member quotas. [API](docs/api/README.md) |
 | **GPU acceleration** | Software rendering or GPU modes using NVIDIA/CUDA and DRI, according to node capabilities. [Agent and GPU](docs/deployment/agent.md) |
@@ -61,7 +62,9 @@ Install the [persistent Linux node firewall](deploy/firewall/README.md) before a
 
 > **Warning: prebuilt emulator images.** Third-party images, including vendor-published images, may disable ADB authentication or ignore supplied keys. A successful boot, a pinned digest or an ADB key environment variable does not establish that authentication is enforced. Before enabling a profile, verify that the emulator itself accepts a trusted key and rejects an independent untrusted client. Keep ADB, gRPC and emulator console endpoints isolated behind the service's access controls. [Image security requirements](docs/guides/images.md#готовые-сторонние-образы).
 
-HTTP and registry ports bind to loopback. Remote access and additional nodes require a reachable HTTPS address and trusted certificates. ADB access uses the authenticated server proxy. Backups must include PostgreSQL, `app_store` and `registry_data`; store `SECRETS_KEY` separately.
+HTTP and registry ports bind to loopback. Remote access and additional nodes require a reachable HTTPS address and trusted certificates. ADB access uses the authenticated server proxy. Back up PostgreSQL, `app_store`, `registry_data` and private session files in `artifacts_data` together; store `SECRETS_KEY` separately. Both server Compose configurations persist `${ARTIFACTS_DIR:-/data/artifacts}` in a named volume. Keep its default image copy-up for node-owned `0700` permissions; custom paths need matching container environment, mount targets and private ownership. [Artifact storage](docs/guides/session-artifacts.md#limits-and-storage).
+
+The [backup script and restore guide](docs/deployment/server.md#резервные-копии-и-перенос) stop the server and wait for recording finalization before the database dump. Schemas with `session_artifacts` require a durable artifact mount and produce four checksummed payloads; legacy schemas before migration `060` keep the three-payload format without a fabricated artifact archive. Artifact-volume backup/restore, Linux ownership/copy-up and live recording finalization remain **Not tested** on a real Docker host by the fake-Docker tests.
 
 Additional Linux nodes can [download the agent archive directly](docs/deployment/agent.md#вариант-2-установка-из-архива) without signing in. Issue a separate token in **Nodes → Connect a node**, then set the server address and token on that node.
 
@@ -87,5 +90,7 @@ Additional Linux nodes can [download the agent archive directly](docs/deployment
 [Server, HTTPS and backups](docs/deployment/server.md) · [Agent and GPU](docs/deployment/agent.md) · [Registry](docs/deployment/registry.md) · [Profiles](docs/guides/images.md) · [Sessions](docs/guides/sessions.md) · [API](docs/api/README.md) · [OpenAPI](docs/api/openapi.yaml) · [CI integrations](docs/ci/README.md) · [Development](docs/development.md)
 
 [All documentation](docs/README.md) · [Server configuration](.env.example) · [Agent configuration](.env.agent.example)
+
+[Resource request API](docs/guides/resource-requests.md) · [Browser automation](docs/guides/browser-sessions.md) · [Private session artifacts](docs/guides/session-artifacts.md)
 
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Apache-2.0](LICENSE) · [Third-party terms](THIRD_PARTY.md)

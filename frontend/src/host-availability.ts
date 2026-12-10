@@ -1,5 +1,6 @@
 import { t } from './i18n';
 import type { Host } from './api';
+import { normalizeProviderStatuses } from './generated/device-contract';
 
 /** Capacity that can accept a new session now. */
 export function availableSlots(host: Pick<Host, 'status' | 'disabled' | 'maxSessions' | 'activeSessions' | 'providers' | 'lastSeenAt'>, now = Date.now()): number {
@@ -8,7 +9,12 @@ export function availableSlots(host: Pick<Host, 'status' | 'disabled' | 'maxSess
 }
 
 export function emulatorAvailable(host: Pick<Host, 'status' | 'disabled' | 'lastSeenAt' | 'providers'>, now = Date.now()): boolean {
-  return hostState(host, now) === 'online' && !host.providers?.some(provider => provider.kind === 'emulator' && provider.status === 'unavailable');
+  return hostState(host, now) === 'online' && emulatorProviderAvailable(host);
+}
+
+export function emulatorProviderAvailable(host: Pick<Host, 'providers'>): boolean {
+  const providers = normalizeProviderStatuses(host.providers);
+  return !providers.length || providers.some(provider => provider.kind === 'emulator' && provider.status === 'ready');
 }
 
 type HostLiveness = Pick<Host, 'status' | 'disabled' | 'lastSeenAt'>;

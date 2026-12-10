@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createServer } from 'node:http';
-import { once } from 'node:events';
 import express from 'express';
 import { PGlite } from '@electric-sql/pglite';
 import type { Pool } from 'pg';
@@ -15,6 +14,7 @@ import { createSession } from '../src/session-create.js';
 import { registerSessionRoutes } from '../src/routes/session-routes.js';
 import { registerQueueRoutes } from '../src/routes/queue-routes.js';
 import { runQueuePass } from '../src/queue-dispatcher.js';
+import { listenHttp } from './support/listen-http.js';
 
 const OWNER = '11111111-1111-4111-8111-111111111111';
 const IMAGE = 'us-docker.pkg.dev/android-emulator-268719/images/30-google-x64-no-metrics:30.1.2';
@@ -44,7 +44,7 @@ async function fixture() {
   const context = createServerContext(pool, config, auth, undefined, hub);
   const app = express(); app.use(express.json());
   registerSessionRoutes(app, context); registerQueueRoutes(app, context, { startDispatcher: false }); app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => res.status(error instanceof ApiError ? error.status : 500).json({ error: { code: error instanceof ApiError ? error.code : 'internal', message: String(error) } }));
-  const server = createServer(app); server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  const server = createServer(app); await listenHttp(server);
   const address = server.address(); assert.ok(address && typeof address === 'object');
   const request = (path: string, body?: unknown) => fetch('http://127.0.0.1:' + address.port + '/api/' + path, { method: body === undefined ? 'GET' : 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const as = async (value: string) => { role = value; await db.query('UPDATE users SET role=$2 WHERE id=$1', [OWNER, value]); };

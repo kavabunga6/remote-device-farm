@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { readdir as readDirectory } from 'node:fs';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -7,8 +8,42 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import semver from 'semver';
+import WebSocket, { WebSocketServer } from 'ws';
 import { fs as appiumFs, zip } from '@appium/support';
 import { startProcess } from './process.mjs';
+
+test('locked and installed security patches stay within the tested major versions', async () => {
+  const lock = JSON.parse(await readFile(new URL('package-lock.json', import.meta.url), 'utf8'));
+  for (const [name, range] of Object.entries({ ws: '>=8.23.1 <9', glob: '>=14.0.6 <15', minimatch: '>=11.0.10 <12' })) {
+    const entries = Object.entries(lock.packages).filter(([location]) => location.endsWith(`/node_modules/${name}`) || location === `node_modules/${name}`);
+    assert.ok(entries.length, `${name} must be present in the lockfile`);
+    for (const [location, entry] of entries) {
+      assert.ok(semver.satisfies(entry.version, range), `${location}@${entry.version} must satisfy ${range}`);
+      const installed = JSON.parse(await readFile(new URL(`${location}/package.json`, import.meta.url), 'utf8'));
+      assert.equal(installed.version, entry.version, `${location} must match the lockfile`);
+    }
+  }
+});
+
+test('patched ws exchanges messages and automatic pong responses locally', { timeout: 10000 }, async t => {
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  t.after(() => {
+    for (const socket of server.clients) socket.terminate();
+    return new Promise(resolve => server.close(resolve));
+  });
+  server.on('connection', socket => socket.on('message', data => socket.send(data)));
+  await once(server, 'listening');
+  const client = new WebSocket(`ws://127.0.0.1:${server.address().port}`);
+  t.after(() => client.terminate());
+  await once(client, 'open');
+  const message = once(client, 'message');
+  client.send('compatibility');
+  assert.equal((await message)[0].toString(), 'compatibility');
+  const pong = once(client, 'pong');
+  client.ping('compatibility');
+  assert.equal((await pong)[0].toString(), 'compatibility');
+});
 
 async function fixture(t) {
   const root = await mkdtemp(path.join(tmpdir(), 'rdf-appium-dependencies-'));

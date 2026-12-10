@@ -66,6 +66,27 @@ test('ready feedback commits with the session card and does not replay a late se
   await expect(page.locator('.notification-toast')).toHaveCount(0);
 });
 
+test('one notification poll shows ready without the earlier assignment toast and acknowledges both events', async ({ page }) => {
+  await page.clock.install();
+  const noticeIds = ['d0000000-0000-4000-8000-000000000001', sessionId];
+  const marked: string[][] = [];
+  await page.route('**/api/me/notifications', route => route.fulfill({ json: { notifications: [
+    { id: noticeIds[0], sessionId, kind: 'queue.assigned', title: 'Слот из очереди получен', body: 'Android 11', createdAt: new Date().toISOString() },
+    { id: noticeIds[1], sessionId, kind: 'session.ready', title: 'Устройство готово', body: 'Android 11', createdAt: new Date().toISOString() },
+  ] } }));
+  await page.route('**/api/me/notifications/read', async route => {
+    marked.push(route.request().postDataJSON().ids);
+    await route.fulfill({ json: { marked: 2 } });
+  });
+  await page.goto('/#/overview');
+  await expect(page.locator('.notification-title')).toHaveText('Устройство готово');
+  await expect.poll(() => marked.length).toBeGreaterThan(0);
+  expect(marked[0]).toEqual(noticeIds);
+  await page.locator('.notification-close').click();
+  await page.clock.fastForward(10_000);
+  await expect(page.locator('.notification-toast')).toHaveCount(0);
+});
+
 test('start request is acknowledged while its API response is pending', async ({ page }) => {
   let finish!: () => void;
   const gate = new Promise<void>(resolve => { finish = resolve; });

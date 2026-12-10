@@ -61,7 +61,7 @@ test('heartbeat distinguishes absent, fresh and stale data without negative ages
   assert.equal(heartbeatAge(new Date(now + 5000).toISOString(), now).label, 'Ответ только что');
 });
 
-const { availableSlots, hostState, hostUnresponsive } = await loadModule('./src/host-availability.ts');
+const { availableSlots, emulatorAvailable, hostState, hostUnresponsive } = await loadModule('./src/host-availability.ts');
 test('stale or missing heartbeats never advertise free capacity, and red escalation starts after 15 minutes', () => {
   const now = Date.now(); const node = { ...host, maxSessions: 4, activeSessions: 1, lastSeenAt: new Date(now).toISOString() };
   assert.equal(availableSlots(node, now), 3);
@@ -71,10 +71,25 @@ test('stale or missing heartbeats never advertise free capacity, and red escalat
   assert.equal(hostUnresponsive({ ...node, lastSeenAt: new Date(now - 900_001).toISOString() }, now), true);
 });
 
-test('an emulator provider failure blocks capacity without treating a USB-only outage as an emulator outage', () => {
+test('explicit providers require a ready emulator without letting a USB outage disable a ready emulator', () => {
   const node = { ...host, maxSessions: 4, activeSessions: 1, lastSeenAt: new Date().toISOString() };
   assert.equal(availableSlots({ ...node, providers: [{ kind: 'emulator', status: 'unavailable' }] }), 0);
-  assert.equal(availableSlots({ ...node, providers: [{ kind: 'usb-android', status: 'unavailable' }] }), 3);
+  assert.equal(availableSlots({ ...node, providers: [{ kind: 'usb-android', status: 'unavailable' }] }), 0);
+  assert.equal(availableSlots({ ...node, providers: [{ kind: 'emulator', status: 'ready' }, { kind: 'usb-android', status: 'unavailable' }] }), 3);
   assert.equal(availableSlots({ ...node, providers: [{ kind: 'emulator', status: 'ready' }] }), 3);
   assert.equal(previewNodeCapacity({ ...node, lastSeenAt: new Date(Date.now() - 60_000).toISOString() }, { slotMode: 'manual', manualSlots: 4 }).free, 0);
+});
+
+test('browser and iOS-only reports cannot advertise Android capacity; normalized legacy reports keep compatibility', () => {
+  const now = Date.now(), node = { ...host, maxSessions: 32, activeSessions: 0, lastSeenAt: new Date(now).toISOString() };
+  for (const kind of ['browser', 'ios-simulator', 'usb-android']) for (const status of ['ready', 'unknown', 'unavailable']) {
+    const current = { ...node, providers: [{ kind, status }] };
+    assert.equal(emulatorAvailable(current, now), false, kind + ':' + status);
+    assert.equal(availableSlots(current, now), 0);
+  }
+  for (const providers of [undefined, [], null, [{ kind: 'unsupported', status: 'ready' }], [{ kind: 'emulator', platform: 'web', status: 'ready' }]]) {
+    assert.equal(availableSlots({ ...node, providers }, now), 32);
+  }
+  assert.equal(emulatorAvailable({ ...node, providers: [{ kind: 'emulator', status: 'unknown' }] }, now), false);
+  assert.equal(availableSlots({ ...node, providers: [{ kind: 'browser', status: 'ready' }, { kind: 'emulator', status: 'ready' }] }, now), 32);
 });

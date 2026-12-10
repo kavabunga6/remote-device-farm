@@ -1,0 +1,29 @@
+FROM debian:bookworm-slim
+
+ARG TARGETARCH
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends firefox-esr bash xvfb x11-utils openbox ffmpeg xdotool python3 curl ca-certificates fonts-liberation \
+    && case "$TARGETARCH" in \
+         amd64) archive=linux64; sha=e815130ea95983e162ae91843b48d3a3ce991735635fce83a647afde21e09f7e ;; \
+         arm64) archive=linux-aarch64; sha=8fd90b951422fbad5b56539fb344dff66eb3f986d615d8d6fde9f1f62dad610c ;; \
+         *) exit 1 ;; \
+       esac \
+    && curl --fail --location --proto '=https' --tlsv1.2 \
+         "https://github.com/mozilla/geckodriver/releases/download/v0.37.1/geckodriver-v0.37.1-${archive}.tar.gz" -o /tmp/geckodriver.tar.gz \
+    && printf '%s  /tmp/geckodriver.tar.gz\n' "$sha" | sha256sum --check --strict - \
+    && tar -xzf /tmp/geckodriver.tar.gz -C /usr/local/bin geckodriver \
+    && chmod 0755 /usr/local/bin/geckodriver \
+    && rm /tmp/geckodriver.tar.gz \
+    && groupadd --gid 1201 browser \
+    && useradd --uid 1200 --gid 1201 --create-home --shell /usr/sbin/nologin browser \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --chmod=0555 entrypoint.sh /opt/browser-worker/entrypoint.sh
+COPY --chmod=0444 *.py /opt/browser-worker/
+RUN chmod 0555 /opt/browser-worker
+
+ENV HOME=/home/browser RDF_BROWSER_NAME=firefox DISPLAY=:99
+USER 1200:1201
+WORKDIR /home/browser
+EXPOSE 4444 9000
+ENTRYPOINT ["/bin/bash", "/opt/browser-worker/entrypoint.sh"]

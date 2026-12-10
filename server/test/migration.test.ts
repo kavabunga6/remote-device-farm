@@ -115,6 +115,7 @@ test('heartbeat recovers a container that appeared after reconnect while start w
     await database.exec(await readFile(new URL('../migrations/005_host_settings.sql', import.meta.url), 'utf8'));
     await database.exec(await readFile(new URL('../migrations/011_node_management.sql', import.meta.url), 'utf8'));
     await database.exec("ALTER TABLE sessions ADD COLUMN startup_progress jsonb; ALTER TABLE sessions ADD COLUMN startup_deadline_at timestamptz");
+    await database.exec(await readFile(new URL('../migrations/025_physical_devices.sql', import.meta.url), 'utf8'));
     const hub = new AgentHub(pool);
     const fakeSocket = { send: () => {}, close: () => {} } as unknown as WebSocket;
     const receive = hub as unknown as {

@@ -101,16 +101,9 @@ export function useWorkspaceDimension(key: string, fallback: number, min: number
   return { value, min, max, pointerHandlers, resizeWithKeyboard };
 }
 
-/** Measures the session workspace and owns its persisted resize controls. */
-export function useSessionWorkspace({ size, horizontalControls, toolTab, isPreparing, shared, userId, sessionId, terminalOutputRef }: {
-  size: { width: number; height: number };
-  horizontalControls: boolean;
-  toolTab: string;
-  isPreparing: boolean;
-  shared: boolean;
-  userId: string;
-  sessionId: string;
-  terminalOutputRef: RefObject<HTMLDivElement | null>;
+/** Shared mode persistence for Android and browser workspaces. */
+export function useSessionWorkspaceMode({ userId, sessionId, shared = false, isPreparing = false }: {
+  userId: string; sessionId: string; shared?: boolean; isPreparing?: boolean;
 }) {
   const defaultModeKey = 'rdf-session-default-view:' + userId;
   const sessionModeKey = `rdf-session-view:${encodeURIComponent(userId)}:${encodeURIComponent(sessionId)}`;
@@ -134,6 +127,22 @@ export function useSessionWorkspace({ size, horizontalControls, toolTab, isPrepa
       else window.localStorage.removeItem(defaultModeKey);
     } catch { /* Storage may be unavailable. */ }
   };
+  return { activeWorkspaceMode, deskActive, changeWorkspaceMode, defaultView, canSaveDefaultLayout, saveDefaultWorkspaceMode };
+}
+
+/** Measures the session workspace and owns its persisted resize controls. */
+export function useSessionWorkspace({ size, horizontalControls, toolTab, isPreparing, shared, userId, sessionId, terminalOutputRef }: {
+  size: { width: number; height: number };
+  horizontalControls: boolean;
+  toolTab: string;
+  isPreparing: boolean;
+  shared: boolean;
+  userId: string;
+  sessionId: string;
+  terminalOutputRef: RefObject<HTMLDivElement | null>;
+}) {
+  const { activeWorkspaceMode, deskActive, changeWorkspaceMode, defaultView, canSaveDefaultLayout, saveDefaultWorkspaceMode } =
+    useSessionWorkspaceMode({ userId, sessionId, shared, isPreparing });
   const landscape = size.width > size.height;
   const widthKey = landscape ? LANDSCAPE_CONSOLE_WIDTH_KEY : CONSOLE_WIDTH_KEY;
   const [consoleWidths, setConsoleWidths] = useState<Record<string, number | null>>(() => ({

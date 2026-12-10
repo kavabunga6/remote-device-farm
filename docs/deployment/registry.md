@@ -8,14 +8,22 @@
 
 ## Один домашний Linux-хост
 
-Для **новой** установки есть подготовка конфигурации без настройки Docker daemon, firewall или сети хоста. Нужны Node.js 24, OpenSSL, Docker Engine 28+, Compose v2 и `/dev/kvm`:
+Для **новой** установки на одном Linux-хосте подготовьте конфигурацию, установите политику узла и запустите Compose. Нужны Node.js 24, OpenSSL, Docker Engine 28+, Compose 2.30+ с BuildKit и `/dev/kvm`:
 
 ```bash
 node scripts/init-local.mjs
+sudo modprobe br_netfilter
+sudo sysctl -w net.bridge.bridge-nf-call-iptables=1
+sudo sh deploy/firewall/rdf-egress-firewall.sh apply
+sudo sh deploy/firewall/rdf-egress-firewall.sh status
 docker compose -f compose.yaml -f compose.agent.yaml -f compose.override.yaml up -d --build
 ```
 
 Скрипт создаёт `.env`, `.env.agent`, сертификат nginx и `compose.override.yaml`. Существующие файлы он не перезаписывает. Пароли, токен агента и `SECRETS_KEY` генерируются локально и не печатаются. Сохраните `SECRETS_KEY` в менеджере секретов; пароль администратора лежит в `.env` под именем `LOCAL_ADMIN_PASSWORD`.
+
+Установка сетевой политики — отдельный обязательный шаг на узле до первой сборки с проверкой Android или выдачи устройства. После `apply` ожидается `egress firewall installed`. В выводе `status` проверьте наличие `RDF-EGRESS`, `RDF-EGRESS-INPUT` и `RDF-MANAGEMENT` без сообщений `is not installed`: один код завершения `status` не подтверждает наличие правил. При ошибке установки или отсутствии цепочек не переходите к запуску устройств. Политика разрешает агенту открыть управляющее соединение к эмулятору в сетях с отключённым Docker ICC.
+
+Для сохранения после перезагрузки установите [постоянную политику узла](../../deploy/firewall/README.md#установка-на-узле-фермы) из той же версии проекта и проверьте её после перезапуска Docker. `init-local.mjs` подготавливает файлы конфигурации; сетевые правила и их автозапуск настраиваются отдельно по этой инструкции.
 
 Панель открывается по `http://localhost:8088`. Это локальный secure context браузера. Registry доступен Docker daemon на **этом же хосте** по `localhost:5000`. Порт привязан к `127.0.0.1`; каждый запрос проходит через nginx и проверку временных credentials фермы. Сам `registry:5000` наружу не публикуется. Docker разрешает HTTP для loopback registry по умолчанию; файл `daemon.json` скрипт не меняет. [Правило loopback в документации Docker](https://docs.docker.com/reference/cli/dockerd/#insecure-registries).
 

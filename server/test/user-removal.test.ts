@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import express from 'express';
@@ -14,6 +13,7 @@ import { assertUserActive } from '../src/user-removal.js';
 import { installAuditTrail } from '../src/audit.js';
 import { createServerContext } from '../src/server-context.js';
 import { registerAdminRoutes } from '../src/routes/admin-routes.js';
+import { listenHttp } from './support/listen-http.js';
 
 const id = () => crypto.randomUUID();
 test('user removal protects accounts, revokes all access and preserves history', async () => {
@@ -47,7 +47,7 @@ test('user removal protects accounts, revokes all access and preserves history',
       if (error instanceof ApiError) res.status(error.status).json({ code: error.code });
       else { console.error(error); res.status(500).json({ code: 'internal_error' }); }
     });
-    server = createServer(app); server.listen(0, '127.0.0.1'); await once(server, 'listening');
+    server = createServer(app); await listenHttp(server);
     const address = server.address(); assert.ok(address && typeof address !== 'string');
     const request = (userId: string, credential = adminCookie) => fetch(`http://127.0.0.1:${address.port}/api/admin/users/${userId}`, { method: 'DELETE', headers: { Cookie: credential } });
     assert.equal((await request(target, '')).status, 401);

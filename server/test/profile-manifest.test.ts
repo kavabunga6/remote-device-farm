@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import express from 'express';
@@ -15,6 +14,7 @@ import { registerAdminRoutes } from '../src/routes/admin-routes.js';
 import { getSecretBox, openEnv, sealLegacyProfileEnv } from '../src/secrets.js';
 import { validateDockerOptions } from '../src/docker-options.js';
 import { checkManifestProfile, exportManifest, parseManifest } from '../src/profile-manifest.js';
+import { listenHttp } from './support/listen-http.js';
 
 const OWNER = '11111111-1111-4111-8111-111111111111';
 const ADMIN = '33333333-3333-4333-8333-333333333333';
@@ -37,7 +37,7 @@ async function fixture() {
     if (error instanceof SyntaxError && (error as { type?: string }).type === 'entity.parse.failed') { res.status(400).json({ error: { code: 'invalid_json' } }); return; }
     res.status(error instanceof ApiError ? error.status : 500).json({ error: { code: error instanceof ApiError ? error.code : 'internal_error' } });
   });
-  const server = createServer(app); server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  const server = createServer(app); await listenHttp(server);
   const address = server.address(); assert.ok(address && typeof address !== 'string');
   const request = (path = '/hosts', method = 'GET', body?: unknown) => fetch(`http://127.0.0.1:${address.port}/api${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
   const close = async () => { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); await db.close(); };

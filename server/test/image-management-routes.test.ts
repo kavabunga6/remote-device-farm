@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
@@ -15,6 +14,7 @@ import { ApiError } from '../src/http-common.js';
 import { registerImageManagementRoutes } from '../src/routes/image-management-routes.js';
 import type { ImageManagement } from '../src/image-management.js';
 import { defaultPolicy } from '../src/image-retention.js';
+import { listenHttp } from './support/listen-http.js';
 
 test('image management API enforces independent view, node, settings, cleanup and delete grants', async () => {
   const db = new PGlite();
@@ -46,7 +46,7 @@ test('image management API enforces independent view, node, settings, cleanup an
     app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
       res.status(error instanceof ApiError ? error.status : 500).json({ code: error instanceof ApiError ? error.code : 'internal' });
     });
-    server = createServer(app); server.listen(0, '127.0.0.1'); await once(server, 'listening');
+    server = createServer(app); await listenHttp(server);
     const address = server.address(); assert.ok(address && typeof address !== 'string');
     const request = (path: string, method = 'GET', body?: unknown, session = credential) => fetch('http://127.0.0.1:' + address.port + '/api/admin/image-management' + path, { method, headers: { Cookie: session, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
     assert.equal((await request('/registry', 'GET', undefined, '')).status, 401);

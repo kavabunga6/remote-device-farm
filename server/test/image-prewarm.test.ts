@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { once } from 'node:events';
 import { createServer } from 'node:http';
 import express from 'express';
 import { PGlite } from '@electric-sql/pglite';
@@ -10,6 +9,7 @@ import { migrate } from '../src/db.js';
 import { ImagePrewarmWorker, registerImagePrewarmRoutes } from '../src/image-prewarm.js';
 import type { ServerContext } from '../src/server-context.js';
 import { ApiError } from '../src/http-common.js';
+import { listenHttp } from './support/listen-http.js';
 
 const A = 'farm.example/rdf-emulator:a@sha256:' + 'a'.repeat(64);
 const B = 'farm.example/rdf-emulator:b@sha256:' + 'b'.repeat(64);
@@ -91,7 +91,7 @@ test('prewarm endpoints are admin-only and reject arbitrary images and empty sel
   registerImagePrewarmRoutes(app,{pool:f.pool,requireAuth:(_req,res,next)=>{next();},
     requireAdmin:(_req,res,next)=>{if(!admin){res.sendStatus(403);return;}next();},current:()=>({user:null})} as unknown as ServerContext,f.worker);
   app.use((error:unknown,_req:express.Request,res:express.Response,_next:express.NextFunction)=>res.status(error instanceof ApiError?error.status:500).json({error:String(error)}));
-  const server=createServer(app); server.listen(0,'127.0.0.1'); await once(server,'listening'); const address=server.address(); assert.ok(address&&typeof address!=='string');
+  const server=createServer(app); await listenHttp(server); const address=server.address(); assert.ok(address&&typeof address!=='string');
   const request=(method:string,body?:unknown)=>fetch(`http://127.0.0.1:${address.port}/api/admin/emulator-images/prewarm`,{method,headers:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
   try {
     assert.equal((await request('GET')).status,403); assert.equal((await request('POST',{})).status,403); admin=true;

@@ -13,7 +13,7 @@ for (const width of [1366, 390]) test(`catalog profile keeps 6 GB requirement an
     await route.fulfill({ json: body });
   });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Новая сессия', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Android', exact: true }).first().click();
   const modal = page.getByRole('dialog', { name: 'Новая сессия', exact: true });
   const readiness = modal.getByRole('region', { name: 'Проверка запуска', exact: true });
   await expect(readiness).toBeVisible();

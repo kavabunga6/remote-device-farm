@@ -287,6 +287,13 @@
   min-block-size: 0;
   overflow: hidden;
 }
+.desk-overview-thumbnail[data-minimized] {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .75rem;
+  padding: .75rem; border: 1px solid var(--ui-border); border-radius: .75rem;
+  background: var(--ui-surface); color: var(--ui-subtle); text-align: center;
+  font-size: .875rem; line-height: 1.5; overflow-wrap: anywhere;
+}
+.desk-overview-thumbnail[data-minimized] > svg { flex: none; }
 
 .desk-overview-title {
   display: block;

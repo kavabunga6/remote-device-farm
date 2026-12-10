@@ -1,3 +1,4 @@
+import { registerIosSessionRoutes } from './ios-session-routes.js';
 import { hasPermission } from '../permissions.js';
 import { uiMessage } from '../messages.js';
 import { mergeLaunchStorage } from '../launch-options.js';
@@ -260,6 +261,7 @@ export function registerSessionRoutes(app: Express, context: ServerContext): voi
     await hub.command(session.hostId, session.id, 'logcat-clear', {}, 30_000);
     res.json({ ok: true });
   }));
+  registerIosSessionRoutes(app, context);
   const screenshots = new Map<string, Promise<Record<string, unknown>>>();
   app.get('/api/sessions/:id/screenshot', requireAuth, route(async (req, res) => {
     const { session, hostId } = await accessibleSession(context, req.params.id!, current(res), 'view', true);

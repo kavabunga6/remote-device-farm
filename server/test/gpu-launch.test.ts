@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile, readdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { once } from 'node:events';
 import express from 'express';
 import { PGlite } from '@electric-sql/pglite';
 import type { Pool } from 'pg';
@@ -17,6 +16,7 @@ import { createSession } from '../src/session-create.js';
 import { registerSessionRoutes } from '../src/routes/session-routes.js';
 import { registerQueueRoutes } from '../src/routes/queue-routes.js';
 import { runQueuePass } from '../src/queue-dispatcher.js';
+import { listenHttp } from './support/listen-http.js';
 
 const CPU = { image: 'registry.example/android:30', gpu_support: 'none', memory_mb: 4096 };
 const DUAL = { ...CPU, gpu_support: 'cuda', memory_mb: 6144 };
@@ -62,7 +62,7 @@ test('launch API keeps one image, matches node capabilities, and queue retains G
     const context = createServerContext(pool,config,auth,undefined,hub);
     const app=express();app.use(express.json());registerSessionRoutes(app,context);registerQueueRoutes(app,context,{startDispatcher:false});
     app.use((error:unknown,_req:express.Request,res:express.Response,_next:express.NextFunction)=>{res.status(error instanceof ApiError?error.status:500).json({error:{code:error instanceof ApiError?error.code:'internal',message:String(error)}});});
-    server=createServer(app);server.listen(0,'127.0.0.1');await once(server,'listening');const address=server.address();assert.ok(address&&typeof address==='object');
+    server=createServer(app);await listenHttp(server);const address=server.address();assert.ok(address&&typeof address==='object');
     const request=(route:string,body:unknown)=>fetch('http://127.0.0.1:'+address.port+'/api/'+route,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
     const start=async(body:unknown)=>{const result=await request('sessions',body);assert.equal(result.status,202,await result.clone().text());return (await result.json()).session as {id:string;gpuMode:string;launchImage:string;launchMemoryMb:number;launchOptions:Record<string,unknown>};};
     const directOptions = { diskGb: 32, sdCardMb: 2048, emulatorParams: '-no-boot-anim -timezone Europe/Moscow' };

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { once } from 'node:events';
 import test from 'node:test';
 import express from 'express';
 import { PGlite } from '@electric-sql/pglite';
@@ -14,6 +13,7 @@ import { ApiError } from '../src/http-common.js';
 import { createServerContext } from '../src/server-context.js';
 import { registerAdbPortRoutes } from '../src/routes/adb-port-routes.js';
 import { registerSessionRoutes } from '../src/routes/session-routes.js';
+import { listenHttp } from './support/listen-http.js';
 
 test('ADB key API returns the secret once, revokes old port on rotation, and accepts the replacement', async () => {
   const database = new PGlite();
@@ -68,8 +68,7 @@ test('ADB key API returns the secret once, revokes old port on rotation, and acc
       else { console.error(error); res.status(500).json({ code: 'internal_error' }); }
     });
     server = createServer(app);
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
+    await listenHttp(server);
     const address = server.address();
     assert.ok(address && typeof address !== 'string');
     const base = 'http://127.0.0.1:' + address.port;

@@ -5,7 +5,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 COPY tsconfig.json ./
 COPY src ./src
-COPY --from=rdf_agent_sources /src/no-proxy.mjs /src/no-proxy.d.mts /agent/src/
+COPY --from=rdf_agent_sources /src/no-proxy.mjs /src/no-proxy.d.mts /src/ios-control-input.mjs /src/ios-control-input.d.mts /agent/src/
 COPY --from=rdf_ui_messages / /shared/
 RUN npm run build
 
@@ -32,14 +32,14 @@ FROM ${NODE_IMAGE}
 ENV NODE_ENV=production
 WORKDIR /app
 COPY --chown=node:node package.json package-lock.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+RUN apk add --no-cache ffmpeg && npm ci --omit=dev && npm cache clean --force
 COPY --chown=node:node --from=build /app/dist ./dist
-COPY --chown=node:node --from=rdf_agent_sources /src/no-proxy.mjs /agent/src/no-proxy.mjs
+COPY --chown=node:node --from=rdf_agent_sources /src/no-proxy.mjs /src/ios-control-input.mjs /agent/src/
 COPY --chown=node:node --from=rdf_ui_messages / /shared/
 COPY --chown=node:node migrations ./migrations
 COPY --chown=node:node licenses /usr/share/doc/remote-device-farm
 COPY --chown=node:node --from=agent-bundle /out ./agent-bundle
-RUN mkdir -p /data/apps && chown node:node /data/apps
+RUN mkdir -p /data/apps /data/artifacts && chown node:node /data/apps /data/artifacts && chmod 700 /data/artifacts
 USER node
 RUN test -r package.json && test -x migrations && \
     for file in migrations/*.sql; do test -r "$file" || exit 1; done && \

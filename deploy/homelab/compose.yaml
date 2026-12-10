@@ -38,6 +38,7 @@ services:
       - /opt/device-farm/secrets/app.env
     volumes:
       - /opt/device-farm/data/app-store:${APP_STORE_DIR:-/data/apps}
+      - artifacts_data:${ARTIFACTS_DIR:-/data/artifacts}
       - registry_control:/run/registry-maintenance:ro
     environment:
       PORT: "8080"
@@ -92,6 +93,7 @@ services:
       - "80"
     ports:
       - "192.0.2.10:8443:443"
+      - "192.0.2.10:8444:8444"
     volumes:
       - /opt/device-farm/secrets/ip-192.0.2.10.crt:/etc/nginx/tls/ip.crt:ro
       - /opt/device-farm/secrets/ip-192.0.2.10.key:/etc/nginx/tls/ip.key:ro
@@ -210,6 +212,7 @@ networks:
     name: homelab-net
 
 volumes:
+  artifacts_data:
   agent_image_builds:
   registry_control:
   registry_data:

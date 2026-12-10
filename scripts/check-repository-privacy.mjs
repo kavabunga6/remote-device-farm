@@ -1,4 +1,4 @@
-import { readRepositoryFiles } from './repository-files.mjs';
+import { readRepositoryFiles, parseRepositoryFileArgs } from './repository-files.mjs';
 import { isIP } from 'node:net';
 import assert from 'node:assert/strict';
 
@@ -40,7 +40,8 @@ function checkPng(file, data) {
   }
 }
 
-if (process.argv.includes('--self-test')) {
+const options = parseRepositoryFileArgs();
+if (options.selfTest) {
   assert.deepEqual(checkText('README.md', ['C:', 'Users', 'example', 'Documents', 'log.txt'].join('/')), ['personal filesystem path']);
   assert.deepEqual(checkText('docs/example.md', 'https://192.168.50.20'), ['private IP in documentation or demo data']);
   assert.deepEqual(checkText('docs/example.md', 'https://192.0.2.20'), []);
@@ -52,16 +53,17 @@ if (process.argv.includes('--self-test')) {
   assert.deepEqual(checkText('agent/Dockerfile', '/android-home/home/.android'), []);
   console.log('9 privacy guard cases passed');
 } else {
-  const staged = process.argv.includes('--staged');
-  const repository = readRepositoryFiles(staged);
+  const scope = options.includeUntracked ? `PARTIAL SCOPE (all tracked working-tree files; untracked prefixes: ${options.includeUntracked.join(',')}): ` : options.staged ? 'Staged: ' : '';
+  if (options.includeUntracked) console.warn(scope + 'not a full repository check');
+  const repository = readRepositoryFiles(options.staged, options);
   const failures = [];
   let screenshots = 0;
   for (const [file, data] of repository) {
-    if (/(?:^|\/)(?:\.env(?:\..+)?|adbkey(?:\.pub)?|[^/]+\.(?:pem|key|p12|pfx|crt))$/i.test(file) && !/^\.env\.(?:agent\.)?example$/.test(file)) failures.push(file + ': sensitive file');
+    if (/(?:^|\/)(?:\.env(?:\..+)?|adbkey(?:\.pub)?|[^/]+\.(?:pem|key|p12|pfx|crt))$/i.test(file) && !/^\.env\.(?:(?:agent|browser)\.)?example$/.test(file)) failures.push(file + ': sensitive file');
     if (file.startsWith('docs/screenshots/') && file.endsWith('.png')) { checkPng(file, data); screenshots++; }
     if (data.includes(0)) continue;
     for (const reason of checkText(file, data.toString('utf8'))) failures.push(file + ': ' + reason);
   }
   if (failures.length) throw new Error(failures.join('\n'));
-  console.log(`${staged ? 'Staged: ' : ''}${repository.size} files; ${screenshots} screenshot metadata checked`);
+  console.log(`${scope}${repository.size} files; ${screenshots} screenshot metadata checked`);
 }

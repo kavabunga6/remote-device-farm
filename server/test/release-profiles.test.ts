@@ -53,6 +53,9 @@ test('starter approval migration disables bundled clones, preserves custom image
     await db.exec(sql);
     assert.deepEqual((await db.query("SELECT id,enabled,recommended FROM profiles ORDER BY id")).rows, [
       { id: 'android-30', enabled: true, recommended: false },
+      { id: 'device-browser', enabled: false, recommended: false },
+      { id: 'device-ios-simulator', enabled: false, recommended: false },
+      { id: 'device-usb-android', enabled: false, recommended: false },
       { id: 'legacy-copy', enabled: false, recommended: false },
     ]);
     assert.equal((await db.query("SELECT count(*)::int AS count FROM sessions WHERE profile_id='legacy-copy'")).rows[0]?.count, 1);

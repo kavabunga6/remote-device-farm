@@ -31,7 +31,6 @@ test('profiles keep emulator arguments and container variables apart, and only a
 
 // End to end through the admin routes and a real schema: the variables are stored, survive an edit that does not
 // mention them, and only administrators ever receive them.
-import { once } from 'node:events';
 import { createServer } from 'node:http';
 import express from 'express';
 import { PGlite } from '@electric-sql/pglite';
@@ -42,6 +41,7 @@ import type { Config } from '../src/config.js';
 import { migrate } from '../src/db.js';
 import { registerAdminRoutes } from '../src/routes/admin-routes.js';
 import { createServerContext } from '../src/server-context.js';
+import { listenHttp } from './support/listen-http.js';
 
 test('container variables round-trip through the admin API and never reach ordinary users', async () => {
   const db = new PGlite();
@@ -61,7 +61,7 @@ test('container variables round-trip through the admin API and never reach ordin
     app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
       res.status(error instanceof ApiError ? error.status : 500).json({ error: error instanceof ApiError ? error.code : 'internal' });
     });
-    server = createServer(app); server.listen(0, '127.0.0.1'); await once(server, 'listening');
+    server = createServer(app); await listenHttp(server);
     const address = server.address(); assert.ok(address && typeof address !== 'string');
     const call = (method: string, path: string, body?: unknown) => fetch(`http://127.0.0.1:${address.port}${path}`, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
 

@@ -1,4 +1,5 @@
 import { diagnostic } from './diagnostics.js';
+import { uiMessage } from './messages.js';
 import WebSocket from 'ws';
 import { randomUUID } from 'node:crypto';
 import { INPUT_MAX_AGE_MS, readInputMetadata, StreamInputError, type InputMetadata } from './stream-input.js';
@@ -6,6 +7,7 @@ interface StreamCommands {
   hasAgent(hostId: string): boolean;
   command(hostId: string, sessionId: string, action: string, params: Record<string, unknown>, timeoutMs?: number, input?: InputMetadata): Promise<Record<string, unknown>>;
 }
+export type MediaConsumer = (message: Record<string, unknown>) => void;
 const MAX_VIEWERS_PER_SESSION = 8;
 const MAX_VIEWERS_TOTAL = 128;
 const MAX_VIEWER_MEDIA_BUFFER = 256 * 1024;
@@ -13,6 +15,8 @@ const MAX_VIEWER_MEDIA_BUFFER = 256 * 1024;
 /** Viewer transport, expiring input and media backpressure share one resource owner. */
 export class AgentStreams {
   private readonly viewers = new Map<string, Set<WebSocket>>();
+  private readonly consumers = new Map<string, { hostId: string; listeners: Set<MediaConsumer> }>();
+  private readonly streamStarts = new Map<string, object>();
   private readonly viewersWaitingForKeyframe = new WeakSet<WebSocket>();
   private readonly lastKeyframeRequest = new Map<string, number>();
   private readonly viewerTransports = new WeakMap<WebSocket, 'webrtc' | 'websocket'>();
@@ -22,6 +26,24 @@ export class AgentStreams {
   private readonly sessionHosts = new Map<string, string>();
   private stopped = false;
   constructor(private readonly transport: StreamCommands) {}
+
+  registerMediaConsumer(sessionId: string, hostId: string, listener: MediaConsumer): () => void {
+    if (this.stopped || (this.consumers.get(sessionId)?.hostId ?? hostId) !== hostId) throw new Error('media_consumer_unavailable');
+    if (!this.consumers.has(sessionId) && this.consumers.size >= 64) throw new Error('media_consumer_limit');
+    const state = this.consumers.get(sessionId) ?? { hostId, listeners: new Set<MediaConsumer>() };
+    if (state.listeners.size >= 2) throw new Error('media_consumer_limit');
+    state.listeners.add(listener); this.consumers.set(sessionId, state);
+    const timer = this.streamStopTimers.get(sessionId);
+    if (timer) { clearTimeout(timer); this.streamStopTimers.delete(sessionId); }
+    this.refreshStream(sessionId, hostId);
+    return () => {
+      if (!state.listeners.delete(listener) || state.listeners.size) return;
+      this.consumers.delete(sessionId);
+      this.streamStarts.delete(sessionId);
+      if (this.viewers.get(sessionId)?.size) this.refreshStream(sessionId, hostId);
+      else if (!this.stopped && this.transport.hasAgent(hostId)) void this.transport.command(hostId, sessionId, 'stream-stop', {}).catch(() => {});
+    };
+  }
 
   setViewerTransport(viewer: WebSocket, transport: 'webrtc' | 'websocket'): void {
     this.viewerTransports.set(viewer, transport);
@@ -92,11 +114,13 @@ export class AgentStreams {
       current?.delete(socket);
       if (current && !current.size) {
         this.viewers.delete(sessionId);
+        if (this.consumers.has(sessionId)) { this.refreshStream(sessionId, hostId); return; }
+        this.streamStarts.delete(sessionId);
         this.lastKeyframeRequest.delete(sessionId);
         if (this.transport.hasAgent(hostId)) void this.transport.command(hostId, sessionId, 'stream-start', { relayMedia: false }).catch(() => {});
         const timer = setTimeout(() => {
           this.streamStopTimers.delete(sessionId);
-          if (!this.viewers.get(sessionId)?.size && this.transport.hasAgent(hostId)) void this.transport.command(hostId, sessionId, 'stream-stop', {}).catch(() => {});
+          if (!this.viewers.get(sessionId)?.size && !this.consumers.has(sessionId) && this.transport.hasAgent(hostId)) void this.transport.command(hostId, sessionId, 'stream-stop', {}).catch(() => {});
         }, 15_000);
         timer.unref();
         this.streamStopTimers.set(sessionId, timer);
@@ -138,16 +162,28 @@ export class AgentStreams {
 
   refreshStream(sessionId: string, hostId: string): void {
     const viewers = this.viewers.get(sessionId);
-    if (!viewers?.size) return;
-    const relayMedia = [...viewers].some(viewer => viewer.readyState === WebSocket.OPEN && this.viewerTransports.get(viewer) !== 'webrtc');
-    void this.transport.command(hostId, sessionId, 'stream-start', { relayMedia }).catch(error => {
-      for (const viewer of this.viewers.get(sessionId) || []) {
-        if (viewer.readyState === WebSocket.OPEN) viewer.send(JSON.stringify({ type: 'error', message: error.message }));
+    const consumers = this.consumers.get(sessionId), listeners = [...consumers?.listeners ?? []], sockets = [...viewers ?? []];
+    if (!viewers?.size && !consumers) return;
+    const demand = {}; this.streamStarts.set(sessionId, demand);
+    const relayMedia = this.consumers.has(sessionId) || [...viewers || []].some(viewer => viewer.readyState === WebSocket.OPEN && this.viewerTransports.get(viewer) !== 'webrtc');
+    void this.transport.command(hostId, sessionId, 'stream-start', { relayMedia }).catch(() => {
+      if (this.stopped || this.streamStarts.get(sessionId) !== demand) return;
+      for (const listener of listeners) {
+        if (this.streamStarts.get(sessionId) !== demand || this.consumers.get(sessionId) !== consumers || !consumers?.listeners.has(listener)) continue;
+        try { listener({ type: 'video-error', reason: 'stream_unavailable' }); } catch { /* Isolate consumers. */ }
+      }
+      for (const viewer of sockets) {
+        if (this.streamStarts.get(sessionId) === demand && this.viewers.get(sessionId) === viewers && viewers?.has(viewer) &&
+            viewer.readyState === WebSocket.OPEN) viewer.send(JSON.stringify({ type: 'error', message: uiMessage('api.provider_unavailable') }));
       }
     });
   }
 
   relay(sessionId: string, hostId: string, message: Record<string, unknown>): void {
+    const consumers = this.consumers.get(sessionId);
+    if (consumers?.hostId === hostId) for (const listener of [...consumers.listeners]) {
+      try { listener(message); } catch { /* A recorder must never interrupt live relay. */ }
+    }
     const viewers = this.viewers.get(sessionId);
     if (!viewers?.size) return;
     const json = JSON.stringify(message);
@@ -178,6 +214,11 @@ export class AgentStreams {
   }
 
   closeSession(sessionId: string): void {
+    this.streamStarts.delete(sessionId);
+    const consumers = this.consumers.get(sessionId); this.consumers.delete(sessionId);
+    for (const listener of consumers?.listeners ?? []) {
+      try { listener({ type: 'media-end' }); } catch { /* Continue session teardown. */ }
+    }
     const stopping = this.streamStopTimers.get(sessionId);
     if (stopping) { clearTimeout(stopping); this.streamStopTimers.delete(sessionId); }
     this.sessionHosts.delete(sessionId); this.lastKeyframeRequest.delete(sessionId);
@@ -186,10 +227,12 @@ export class AgentStreams {
   }
   dispose(): void {
     this.stopped = true;
+    for (const sessionId of this.consumers.keys()) this.closeSession(sessionId);
     for (const timer of this.streamStopTimers.values()) clearTimeout(timer);
     this.streamStopTimers.clear();
     const sockets = [...this.viewers.values()].flatMap(viewers => [...viewers]);
     this.viewers.clear(); this.sessionHosts.clear(); this.lastKeyframeRequest.clear();
+    this.streamStarts.clear();
     for (const viewer of sockets) { this.clearViewerDrainPoll(viewer); viewer.terminate(); }
   }
 }
