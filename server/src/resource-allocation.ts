@@ -98,7 +98,7 @@ export async function allocateResources(
             decision = { kind: 'assigned', sessionId: await create(entry, resource), hostId: resource.hostId }; break;
           } catch (error) {
             const code = error instanceof ApiError ? error.code : '';
-            if (code === 'no_free_slots' || code === 'device_unavailable') state.starved.add(key);
+            if (code === 'no_free_slots' || code === 'device_unavailable' || code === 'ios_disk_space') state.starved.add(key);
             else if (code === 'session_limit') { state.overLimit.add(entry.userId); break; }
             else if (code === 'queue_entry_gone') break pages;
             else if (code === 'unsupported_profile_image') { unsupported++; }

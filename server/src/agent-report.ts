@@ -60,5 +60,34 @@ export function cleanAgentMetrics(input: unknown): Record<string, unknown> {
   if (['container', 'kubernetes-pod', 'process'].includes(String(source.agentRuntime))) {
     result.agentRuntime = source.agentRuntime;
   }
+  if (source.iosDependencies && typeof source.iosDependencies === 'object' && !Array.isArray(source.iosDependencies)) {
+    const versions = source.iosDependencies as Record<string, unknown>;
+    const accepted = Object.fromEntries(['macOS', 'xcode', 'node', 'appium', 'xcuitest'].flatMap(key => {
+      const value = versions[key];
+      return typeof value === 'string' && value.length <= 40 && /^\d+(?:\.\d+){1,3}(?:[-+][\da-z.-]+)?$/i.test(value) ? [[key, value]] : [];
+    }));
+    if (Object.keys(accepted).length) result.iosDependencies = accepted;
+  }
+  if (source.iosStorage && typeof source.iosStorage === 'object' && !Array.isArray(source.iosStorage)) {
+    const storage = source.iosStorage as Record<string, unknown>;
+    const accepted = Object.fromEntries(['runtimeFreeGiB', 'runtimeTotalGiB', 'sessionFreeGiB'].flatMap(key => {
+      const value = storage[key];
+      return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000 ? [[key, value]] : [];
+    }));
+    if (accepted.runtimeFreeGiB != null && accepted.runtimeTotalGiB != null &&
+        accepted.runtimeFreeGiB > accepted.runtimeTotalGiB) delete accepted.runtimeFreeGiB;
+    if (Object.keys(accepted).length) result.iosStorage = accepted;
+  }
+  if (Array.isArray(source.iosRuntimes)) {
+    const accepted = new Map<string, Record<string, unknown>>();
+    for (const runtime of source.iosRuntimes.slice(0, 100)) {
+      if (!runtime || typeof runtime !== 'object') continue;
+      const { id, version, build, available } = runtime;
+      if (typeof id !== 'string' || !/^com\.apple\.CoreSimulator\.SimRuntime\.iOS-[\dA-Za-z-]{1,72}$/.test(id) ||
+          typeof version !== 'string' || !/^\d{1,2}\.\d{1,2}(?:\.\d{1,2})?$/.test(version) || typeof available !== 'boolean') continue;
+      accepted.set(id, { id, version, available, ...(typeof build === 'string' && /^[A-Za-z0-9.-]{1,32}$/.test(build) && { build }) });
+    }
+    result.iosRuntimes = [...accepted.values()];
+  }
   return result;
 }

@@ -3,8 +3,30 @@ import net from 'node:net';
 
 const SCRCPY_VERSION = '4.1';
 export const RESET_VIDEO_CONTROL_MESSAGE = Buffer.from([17]); // scrcpy v4.1 RESET_VIDEO
+export const DEFAULT_SCRCPY_FPS = 60;
+export const HIGH_SCRCPY_FPS = 120;
 
-export function scrcpyServerArgs(serial, deviceServerPath, scid, audioCodec, audioOnly = false) {
+export function scrcpyDisplayFps(output) {
+  const display = String(output).split('\n').find(line =>
+    /^\s*Display id 0:\s+DisplayInfo\{/.test(line) ||
+    (/^\s*mBaseDisplayInfo=DisplayInfo\{/.test(line) && /,\s*displayId 0[,}]/.test(line)));
+  if (!display) return null;
+
+  const activeMode = /,\s*mode (\d+)\b/.exec(display)?.[1];
+  const modeList = /,\s*(?:modes|supportedModes)\s*\[((?:\s*\{[^{}]*\},?)*)\s*\]/.exec(display)?.[1] ?? '';
+  const modes = [...modeList.matchAll(/\{id=(\d+),\s*width=(\d+),\s*height=(\d+),\s*(?:fps|refreshRate)=(\d+(?:\.\d+)?)\b/g)];
+  const current = modes.find(mode => mode[1] === activeMode);
+  if (current) {
+    const [, , width, height] = current;
+    const highRate = modes.some(mode => mode[2] === width && mode[3] === height && Number(mode[4]) >= 119.5);
+    return highRate ? HIGH_SCRCPY_FPS : DEFAULT_SCRCPY_FPS;
+  }
+  const renderRate = /,\s*renderFrameRate (\d+(?:\.\d+)?)\b/.exec(display)?.[1];
+  if (renderRate == null) return null;
+  return Number(renderRate) >= 119.5 ? HIGH_SCRCPY_FPS : DEFAULT_SCRCPY_FPS;
+}
+
+export function scrcpyServerArgs(serial, deviceServerPath, scid, audioCodec, audioOnly = false, maxFps = DEFAULT_SCRCPY_FPS) {
   if (audioOnly) return ['-s', serial, 'shell', 'CLASSPATH=' + deviceServerPath, 'app_process', '/',
     'com.genymobile.scrcpy.Server', SCRCPY_VERSION, 'scid=' + scid.toString(16).padStart(8, '0'),
     'log_level=verbose', 'tunnel_forward=true', 'video=false', 'audio=true', 'control=false',
@@ -15,7 +37,7 @@ export function scrcpyServerArgs(serial, deviceServerPath, scid, audioCodec, aud
     'scid=' + scid.toString(16).padStart(8, '0'),
     'log_level=verbose', 'tunnel_forward=true', 'control=true', 'send_device_meta=false',
     'send_dummy_byte=true', 'video_codec=h264', 'audio_codec=' + audioCodec,
-    'max_size=1280', 'max_fps=60', 'video_bit_rate=6000000',
+    'max_size=1280', `max_fps=${maxFps === HIGH_SCRCPY_FPS ? HIGH_SCRCPY_FPS : DEFAULT_SCRCPY_FPS}`, 'video_bit_rate=6000000',
     'video_codec_options=i-frame-interval:int=1'];
 }
 

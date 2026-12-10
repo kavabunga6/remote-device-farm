@@ -2,7 +2,7 @@ import WebSocket from 'ws';
 import { browserBrokerTlsOptions } from './browser-broker-tls.mjs';
 import { watchBrokerSocket } from './transport-liveness.mjs';
 
-export function createResourceAgentConnection({ config, runtime, WebSocketImpl = WebSocket, logger = console, channels }) {
+export function createResourceAgentConnection({ config, runtime, WebSocketImpl = WebSocket, logger = console, channels, commandErrorCode }) {
   const tlsOptions = browserBrokerTlsOptions(config.tlsPinFile);
   let socket;
   let reconnectTimer;
@@ -111,7 +111,7 @@ export function createResourceAgentConnection({ config, runtime, WebSocketImpl =
         send(connection, { type: 'result', id: message.id, ok: true, data });
       }, error => {
         // Never return provider/HTTP error text, which may contain capabilities or credentials.
-        const code = extension?.errorCode(message.action, error);
+        const code = extension?.errorCode(message.action, error) ?? commandErrorCode?.(message.action, error);
         send(connection, { type: 'result', id: message.id, ok: false, ...(code ? { code } : {}),
           error: code ?? 'browser_command_failed' });
       }).finally(() => pendingIds.delete(message.id));

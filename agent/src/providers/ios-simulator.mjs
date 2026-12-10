@@ -12,6 +12,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { controlIosDevice } from '../ios-control.mjs';
 import { DeviceProvider } from './base.mjs';
 import { QuarantineStore } from './quarantine-store.mjs';
+import { createIosRuntimeCatalogue, installedIosRuntimes, IOS_IPHONE_DUO_TYPE, IOS_RUNTIME_RESOURCE } from '../ios-runtime-catalog.mjs';
+import { assertIosDiskSpace, DEFAULT_IOS_DISK_RESERVE_GIB, readIosStorage } from '../ios-storage.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -51,12 +53,22 @@ export function createIosSimulatorRuntime({ appiumPath, workerRequest, appiumHom
       if (error) {
         const failure = new Error(`${path.posix.basename(file)} failed: ${cleanReason(stderr || error)}`, { cause: error });
         failure.uncertain = Boolean(error.killed || error.signal || ['ETIMEDOUT', 'ABORT_ERR', 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'].includes(error.code));
+        if (error.code === 'ENOSPC' || /\b(?:no space left on device|not enough disk space|insufficient disk space)\b/i.test(stderr + stdout)) {
+          failure.code = 'ios_disk_space';
+        }
         reject(failure);
         return;
       }
       resolve(stdout);
     });
   });
+  let versions = {};
+  let simulatorSdk;
+  let installedRuntimes;
+  let storage;
+  const runtimeCatalogue = createIosRuntimeCatalogue(execute, () => ({ ...versions, sdk: simulatorSdk, architecture: process.arch }),
+    runtimes => { installedRuntimes = runtimes; });
+  const refreshStorage = async () => { storage = await readIosStorage(workDir); return storage; };
   let audioCheck, audioCheckedAt = 0;
   async function checkAudioRoute() {
     if (!audioLoopback || Date.now() - audioCheckedAt < 5000) return;
@@ -90,6 +102,22 @@ export function createIosSimulatorRuntime({ appiumPath, workerRequest, appiumHom
     catch (error) { if (error.code === 'ESRCH') return false; throw error; }
   };
   return {
+    get versions() { return versions; },
+    get installedRuntimes() { return installedRuntimes; },
+    get storage() { return storage; },
+    refreshStorage,
+    async refreshInstalledRuntimes() {
+      try {
+        const { runtimes } = JSON.parse(await execute('/usr/bin/xcrun', ['simctl', 'list', 'runtimes', '--json']));
+        installedRuntimes = installedIosRuntimes(runtimes);
+      } catch {
+        installedRuntimes = undefined;
+      }
+    },
+    async checkStorage(reserveGiB, runtimeInstallGiB) {
+      assertIosDiskSpace(await refreshStorage(), reserveGiB, runtimeInstallGiB);
+    },
+    runtimeCatalogue,
     async validate() {
       if (process.platform !== 'darwin') throw new Error('iOS simulators require macOS');
       await access(appiumPath, constants.X_OK);
@@ -102,11 +130,43 @@ export function createIosSimulatorRuntime({ appiumPath, workerRequest, appiumHom
       await access(appiumHome, constants.R_OK | constants.W_OK);
       await mkdir(workDir, { recursive: true, mode: 0o700 });
       await execute('/usr/bin/xcrun', ['--find', 'simctl']);
-      await execute(appiumPath, ['--version'], { cwd: workDir });
+      const appium = (await execute(appiumPath, ['--version'], { cwd: workDir })).trim();
       const drivers = JSON.parse(await execute(appiumPath, ['driver', 'list', '--installed', '--json'], { cwd: workDir }));
       if (!object(drivers.xcuitest)) throw new Error('Appium XCUITest driver must be installed in appiumHome');
+      const [xcodeOutput, macOS, sdk] = await Promise.all([
+        execute('/usr/bin/xcrun', ['xcodebuild', '-version']),
+        execute('/usr/bin/sw_vers', ['-productVersion']),
+        execute('/usr/bin/xcrun', ['--sdk', 'iphonesimulator', '--show-sdk-version']).catch(() => ''),
+      ]);
+      const xcode = /^Xcode (\S+)/m.exec(xcodeOutput)?.[1];
+      versions = { macOS: macOS.trim(), xcode, node: process.versions.node, appium, xcuitest: drivers.xcuitest.version };
+      simulatorSdk = sdk.trim() || (Number(xcode?.split('.')[0]) >= 26 ? xcode : undefined);
     },
     list,
+    async downloadRuntime(resource, signal) {
+      if (resource.id.match(IOS_RUNTIME_RESOURCE)?.[1] !== resource.version) throw new Error('Invalid iOS runtime');
+      await execute('/usr/bin/xcrun', ['xcodebuild', '-downloadPlatform', 'iOS', '-buildVersion', resource.version],
+        { timeout: 50 * 60_000, signal });
+    },
+    async createSimulator(name, resource) {
+      const id = (await execute('/usr/bin/xcrun', ['simctl', 'create', name, resource.deviceType, resource.runtimeId])).trim();
+      if (!UUID.test(id)) throw new Error('CoreSimulator did not return a simulator UUID');
+      return id.toUpperCase();
+    },
+    async deleteSimulator(marker) {
+      const devices = await list();
+      const owned = devices.filter(device => device.name === marker.simulatorName);
+      if (owned.length > 1 || owned.some(device => !UUID.test(device.udid) ||
+          (marker.simulatorUdid && device.udid.toUpperCase() !== marker.simulatorUdid)) ||
+          (marker.simulatorUdid && devices.some(device => device.udid?.toUpperCase() === marker.simulatorUdid && device.name !== marker.simulatorName)))
+        throw new Error('Cannot verify simulator ownership');
+      if (!owned.length) return;
+      const [device] = owned;
+      if (device.state !== 'Shutdown') await execute('/usr/bin/xcrun', ['simctl', 'shutdown', device.udid]);
+      await execute('/usr/bin/xcrun', ['simctl', 'delete', device.udid]);
+      if ((await list()).some(item => item.udid === device.udid || item.name === marker.simulatorName))
+        throw new Error('Session simulator still exists after deletion');
+    },
     assertPortFree,
     async shutdown(slot) {
       const device = (await list()).find(d => d.udid?.toUpperCase() === slot.udid);
@@ -144,7 +204,15 @@ export function createIosSimulatorRuntime({ appiumPath, workerRequest, appiumHom
       const dir = await mkdtemp(path.posix.join(workDir, 'frame-'));
       const file = path.posix.join(dir, 'screen.png');
       try {
-        await execute('/usr/bin/xcrun', ['simctl', 'io', slot.udid, 'screenshot', '--type=png', file], { signal, timeout: 10000 });
+        const duo = slot.deviceType === IOS_IPHONE_DUO_TYPE;
+        if (duo && idbPath) {
+          // idb follows the active display, including changes in the Duo's posture.
+          await execute(idbPath, ['screenshot', '--udid', slot.udid, file],
+            { signal, timeout: 10000, env: { ...env, PATH: `${path.dirname(idbPath)}:${env.PATH}` } });
+        } else {
+          const display = duo ? ['--display=1'] : [];
+          await execute('/usr/bin/xcrun', ['simctl', 'io', slot.udid, 'screenshot', '--type=png', ...display, file], { signal, timeout: 10000 });
+        }
         if ((await stat(file)).size > 8 * 1024 * 1024) throw new Error('Simulator screenshot too large');
         return { mime: 'image/png', data: (await readFile(file, { signal })).toString('base64') };
       } finally { await rm(dir, { recursive: true, force: true }); }
@@ -171,7 +239,8 @@ export function createIosSimulatorRuntime({ appiumPath, workerRequest, appiumHom
         // preventing Appium's automatic config discovery from loading an inherited config.
         const child = spawn(appiumPath, args, { detached: true, shell: false, cwd: dir, stdio: 'ignore',
           env: { ...env, TMPDIR: dir } });
-        const handle = { child, dir, pid: child.pid, error: null };
+        const handle = { child, dir, pid: child.pid, error: null,
+          removeWorkDir: () => rm(dir, { recursive: true, force: true }) };
         child.on('error', error => { handle.error = error; });
         await new Promise((resolve, reject) => {
           child.once('spawn', resolve);
@@ -193,7 +262,9 @@ export function createIosSimulatorRuntime({ appiumPath, workerRequest, appiumHom
         if (!handle.pid || handle.child.exitCode !== null || handle.child.signalCode !== null) throw new Error('Appium exited during startup');
         try {
           const owners = await execute('/usr/sbin/lsof', ['-nP', '-a', `-iTCP:${slot.port}`, '-sTCP:LISTEN', '-Fp'], { timeout: 2000 });
-          if (owners.trim() !== `p${handle.pid}`) throw new Error('Appium listener is not owned by the spawned process');
+          // macOS lsof also emits file-descriptor records with -Fp.
+          const processes = owners.split('\n').filter(record => record.startsWith('p'));
+          if (processes.length !== 1 || processes[0] !== `p${handle.pid}`) throw new Error('Appium listener is not owned by the spawned process');
           const response = await workerRequest({ port: slot.port, method: 'GET', path: '/status',
             signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(2000)]) });
           if (response.status === 200 && response.body?.value?.ready === true) return;
@@ -202,7 +273,7 @@ export function createIosSimulatorRuntime({ appiumPath, workerRequest, appiumHom
       }
       throw new Error('Appium readiness timed out');
     },
-    async stopAppium(handle) {
+    async stopAppium(handle, { keepWorkDir = false } = {}) {
       if (!handle.pid) {
         if (!handle.error) throw new Error('Appium process ownership is unknown');
       } else {
@@ -226,7 +297,7 @@ export function createIosSimulatorRuntime({ appiumPath, workerRequest, appiumHom
           if (groupExists(handle.pid)) throw new Error('Appium process group is still running');
         }
       }
-      await rm(handle.dir, { recursive: true, force: true });
+      if (!keepWorkDir) await handle.removeWorkDir();
     },
     request: workerRequest,
   };
@@ -242,12 +313,13 @@ export class IosSimulatorProvider extends DeviceProvider {
    * must validate command bodies, navigation and scripts; raw HTTP forwarding is not a gateway.
    * Runtime and store injection are trusted operator/test dependencies, never client input.
    * One agent process must exclusively own this allowlist, port range and state directory. */
-  constructor({ allowlist, basePort = 4723, ports, wdaBasePort = 8100, mjpegBasePort = 9100,
+  constructor({ managed = false, allowlist, basePort = 4723, ports, wdaBasePort = 8100, mjpegBasePort = 9100,
     store, stateDir, runtime, webdriver, ...runtimeOptions } = {}) {
     super({ kind: 'ios-simulator', platform: 'ios' });
-    const ids = allowlist instanceof Set ? [...allowlist] : allowlist;
-    if (!Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== 'string' || !UUID.test(id))) throw new Error('An explicit strict UUID simulator allowlist is required');
-    const normalized = ids.map(id => id.toUpperCase());
+    this.managed = managed;
+    const ids = this.managed ? [null] : allowlist instanceof Set ? [...allowlist] : allowlist;
+    if (!Array.isArray(ids) || !ids.length || !this.managed && ids.some(id => typeof id !== 'string' || !UUID.test(id))) throw new Error('An explicit strict UUID simulator allowlist is required');
+    const normalized = ids.map(id => id?.toUpperCase() ?? null);
     if (new Set(normalized).size !== normalized.length) throw new Error('Duplicate simulator UDID');
     if (ports !== undefined && (!Array.isArray(ports) || ports.length !== ids.length)) throw new Error('One dedicated port per simulator is required');
     if (!portNumber(basePort)) throw new Error('Invalid Appium base port');
@@ -263,6 +335,10 @@ export class IosSimulatorProvider extends DeviceProvider {
     for (const name of ['validate', 'list', 'assertPortFree', 'shutdown', 'erase', 'boot', 'bootstatus', 'recoverProcess', 'startAppium', 'waitAppium', 'stopAppium', 'request']) {
       if (typeof this.runtime[name] !== 'function') throw new Error(`Missing simulator runtime method: ${name}`);
     }
+    if (this.managed) for (const name of ['runtimeCatalogue', 'downloadRuntime', 'createSimulator', 'deleteSimulator']) {
+      if (typeof this.runtime[name] !== 'function') throw new Error(`Missing managed simulator runtime method: ${name}`);
+    }
+    this.runtimeOptions = [];
     this.webdriver = webdriver;
     this.initialized = false;
     this.recovering = null;
@@ -325,9 +401,11 @@ export class IosSimulatorProvider extends DeviceProvider {
       try { return await pending; } finally { entry.operations.delete(pending); }
     } };
   }
-  key(slot) { return `${this.kind}:${slot.udid}`; }
+  key(slot) { return `${this.kind}:${this.managed ? 'managed' : slot.udid}`; }
   describe(entry) {
-    return { deviceSerial: entry.slot.udid, platform: this.platform, ...(entry.slot.osVersion && { osVersion: entry.slot.osVersion }), capabilities: this.capabilities,
+    const osVersion = entry.slot.osVersion ?? entry.runtimeResource?.version;
+    return { deviceSerial: entry.runtimeResource?.id ?? entry.slot.udid, platform: this.platform,
+      ...(osVersion && { osVersion }), capabilities: this.capabilities,
       ready: this.store.ready && !entry.startupPending && !entry.cleanupPending && !entry.controller.signal.aborted &&
         !entry.handle?.error && !(entry.handle?.child && (entry.handle.child.exitCode !== null || entry.handle.child.signalCode !== null)) &&
         [...this.sessions.values()].includes(entry), preparing: entry.startupPending === true && !entry.cleanupPending };
@@ -344,6 +422,12 @@ export class IosSimulatorProvider extends DeviceProvider {
       ...(safari ? { browserName: 'Safari', 'appium:safariInitialUrl': 'about:blank' } : { 'appium:newCommandTimeout': 0 }),
       'appium:udid': entry.slot.udid,
       'appium:wdaLocalPort': entry.slot.wdaPort, 'appium:mjpegServerPort': entry.slot.mjpegPort };
+    if (this.managed) {
+      // Start the listener timeout after compilation and stop this lease's WDA on quit.
+      pinned['appium:prebuildWDA'] = true;
+      pinned['appium:useNewWDA'] = true;
+      if (safari) pinned['appium:webviewConnectTimeout'] = 30_000;
+    }
     if (entry.handle?.dir) pinned['appium:derivedDataPath'] = path.posix.join(entry.handle.dir, 'DerivedData');
     const validate = caps => {
       for (const [key, value] of Object.entries(caps)) {
@@ -393,6 +477,16 @@ export class IosSimulatorProvider extends DeviceProvider {
   }
 
   async inventory() {
+    if (this.managed) {
+      [this.runtimeOptions] = await Promise.all([this.runtime.runtimeCatalogue(), this.runtime.refreshStorage?.()]);
+      const [slot] = this.slots;
+      return this.runtimeOptions.map(resource => ({ id: resource.id, kind: this.kind, platform: this.platform,
+        model: resource.model, osVersion: resource.version,
+        runtimeStatus: slot.downloading === resource.id && resource.status !== 'installed' ? 'downloading' : resource.status,
+        ...(resource.runtimeInstallGiB != null && { runtimeInstallGiB: resource.runtimeInstallGiB }),
+        state: this.store.ready ? slot.state : 'unverified', reason: this.store.reason(this.key(slot)), capabilities: this.capabilities }));
+    }
+    await Promise.all([this.runtime.refreshStorage?.(), this.runtime.refreshInstalledRuntimes?.()]);
     return this.slots.map(slot => ({ id: slot.udid, kind: this.kind, platform: this.platform,
       model: slot.model ?? null, ...(slot.osVersion ? { osVersion: slot.osVersion } : {}),
       state: !this.store.ready ? 'unverified' : slot.state,
@@ -410,6 +504,25 @@ export class IosSimulatorProvider extends DeviceProvider {
     this.recovering = (async () => {
       if (!this.store.ready) await this.store.load();
       await this.runtime.validate();
+      if (this.managed) {
+        const [slot] = this.slots;
+        const key = this.key(slot);
+        try {
+          await this.runtime.assertPortFree(slot.port);
+          if (this.store.isDirty(key)) {
+            const marker = this.store.canaryOf(key);
+            if (!/^RDF Session [a-f0-9-]{36}$/.test(marker?.simulatorName ?? '') ||
+                marker.simulatorUdid != null && !UUID.test(marker.simulatorUdid)) throw new Error('Unverified managed simulator');
+            await this.runtime.deleteSimulator(marker);
+          }
+          await this.runtime.assertPortFree(slot.wdaPort);
+          await this.runtime.assertPortFree(slot.mjpegPort);
+          await this.store.markClean(key);
+          slot.state = 'free';
+        } catch (error) { await this.quarantine(slot, error); }
+        this.initialized = true;
+        return [];
+      }
       const devices = await this.runtime.list();
       // Only simctl inventory is consulted, never physical-device discovery tools.
       if (!Array.isArray(devices) || this.slots.some(slot => !devices.some(d => d.udid?.toUpperCase() === slot.udid && d.isAvailable === true))) throw new Error('Every allowlisted UUID must be an available precreated simulator');
@@ -417,6 +530,7 @@ export class IosSimulatorProvider extends DeviceProvider {
         const device = devices.find(d => d.udid?.toUpperCase() === slot.udid);
         slot.model = device.name;
         slot.osVersion = device.osVersion;
+        slot.deviceType = device.deviceTypeIdentifier;
         slot.state = 'cleaning';
         try {
           if (this.store.isQuarantined(this.key(slot))) throw new Error(this.store.reason(this.key(slot)) || 'Simulator is quarantined; operator recovery required');
@@ -441,41 +555,53 @@ export class IosSimulatorProvider extends DeviceProvider {
   async start(sessionId, params = {}, { signal } = {}) {
     if (!this.initialized || !this.store.ready) throw new Error('Simulator recovery and a durable state store are required');
     if (typeof sessionId !== 'string' || !sessionId) throw new Error('Invalid session ID');
-    if (!object(params) || Object.keys(params).some(key => !['kind', 'deviceSerial'].includes(key)) || (params.kind !== undefined && params.kind !== this.kind)) throw new Error('Client simulator capabilities and executable paths are not permitted');
-    if (params.deviceSerial !== undefined && (typeof params.deviceSerial !== 'string' || !UUID.test(params.deviceSerial))) throw new Error('A strict UUID simulator deviceSerial is required');
-    const requestedUdid = params.deviceSerial?.toUpperCase();
+    if (!object(params) || Object.keys(params).some(key => !['kind', 'deviceSerial', 'iosDiskReserveGiB'].includes(key)) || (params.kind !== undefined && params.kind !== this.kind)) throw new Error('Client simulator capabilities and executable paths are not permitted');
+    const reserveGiB = params.iosDiskReserveGiB ?? DEFAULT_IOS_DISK_RESERVE_GIB;
+    if (!Number.isSafeInteger(reserveGiB) || reserveGiB < 0 || reserveGiB > 1024) throw new Error('Invalid iOS disk reserve');
+    if (params.deviceSerial !== undefined && (typeof params.deviceSerial !== 'string' ||
+        !(this.managed ? IOS_RUNTIME_RESOURCE : UUID).test(params.deviceSerial)))
+      throw new Error(this.managed ? 'Invalid iOS runtime resource ID' : 'A strict UUID simulator deviceSerial is required');
+    const requested = this.managed ? params.deviceSerial : params.deviceSerial?.toUpperCase();
     signal?.throwIfAborted();
     const existing = this.sessions.get(sessionId);
     if (existing) {
-      if (requestedUdid !== undefined && requestedUdid !== existing.slot.udid) throw new Error('Simulator session target mismatch');
+      if (requested !== undefined && requested !== (existing.runtimeResource?.id ?? existing.slot.udid)) throw new Error('Simulator session target mismatch');
       if (!this.describe(existing).ready) throw new Error('Invalid or duplicate session start: simulator session is not running');
       return this.describe(existing);
     }
-    const slot = this.slots.find(s => requestedUdid !== undefined ? s.udid === requestedUdid : s.state === 'free' && this.store.isClean(this.key(s)));
-    if (!slot || slot.state !== 'free' || !this.store.isClean(this.key(slot))) throw new Error(requestedUdid !== undefined ? 'Requested iOS simulator is unknown or unavailable' : 'No free iOS simulators');
+    const runtimeResource = this.managed ? this.runtimeOptions.find(resource => !requested || resource.id === requested) : undefined;
+    if (this.managed && !runtimeResource) throw new Error('Requested iOS runtime is unknown or unavailable');
+    const slot = this.slots.find(s => !this.managed && requested !== undefined ? s.udid === requested : s.state === 'free' && this.store.isClean(this.key(s)));
+    if (!slot || slot.state !== 'free' || !this.store.isClean(this.key(slot))) throw new Error(requested !== undefined ? 'Requested iOS simulator is unknown or unavailable' : 'No free iOS simulators');
     // Reserve synchronously, before the first await, against concurrent starts/stops.
     slot.state = 'busy';
     slot.generation++;
     const entry = { slot, resourceId: randomUUID(), startupPending: true, cleanupPending: false,
-      controller: new AbortController(), handle: null, operations: new Set() };
+      controller: new AbortController(), handle: null, operations: new Set(), runtimeResource };
     this.sessions.set(sessionId, entry);
     const combined = signal ? AbortSignal.any([signal, entry.controller.signal]) : entry.controller.signal;
     const starting = (async () => {
       try {
-        await this.store.markDirty(this.key(slot), sessionId, { canary: { simulatorMayBeActive: true } });
-        entry.mutationRecorded = true;
-        combined.throwIfAborted();
-        await this.runtime.assertPortFree(slot.port);
-        await this.runtime.shutdown(slot);
-        await this.runtime.assertPortFree(slot.wdaPort);
-        await this.runtime.assertPortFree(slot.mjpegPort);
-        await this.runtime.erase(slot);
+        if (runtimeResource) await this.prepareManagedSimulator(entry, sessionId, combined, reserveGiB);
+        else {
+          await this.runtime.checkStorage?.(reserveGiB);
+          combined.throwIfAborted();
+          entry.mutationAttempted = true;
+          await this.store.markDirty(this.key(slot), sessionId, { canary: { simulatorMayBeActive: true } });
+          entry.mutationRecorded = true;
+          combined.throwIfAborted();
+          await this.runtime.assertPortFree(slot.port);
+          await this.runtime.shutdown(slot);
+          await this.runtime.assertPortFree(slot.wdaPort);
+          await this.runtime.assertPortFree(slot.mjpegPort);
+          await this.runtime.erase(slot);
+        }
         combined.throwIfAborted();
         await this.runtime.boot(slot);
         await this.runtime.bootstatus(slot);
         combined.throwIfAborted();
         // Persist launch intent BEFORE spawning, including the crash-before-PID window.
-        await this.store.markDirty(this.key(slot), sessionId, { canary: { simulatorMayBeActive: true, appiumMayExist: true } });
+        await this.store.markDirty(this.key(slot), sessionId, { canary: { simulatorMayBeActive: true, ...entry.simulator, appiumMayExist: true } });
         combined.throwIfAborted();
         entry.launchAttempted = true;
         entry.handle = await this.runtime.startAppium(slot);
@@ -485,9 +611,14 @@ export class IosSimulatorProvider extends DeviceProvider {
         if (!this.describe(entry).ready) throw new Error('Appium exited during startup');
         return this.describe(entry);
       } catch (error) {
+        if (error.code === 'ios_disk_space' && !entry.mutationAttempted) {
+          slot.state = 'free';
+          this.sessions.delete(sessionId);
+          throw error;
+        }
         entry.startupPending = true;
         if (!entry.handle && error.appiumNotStarted === true) entry.launchAttempted = false;
-        entry.mutationUncertain = error.uncertain === true;
+        entry.mutationUncertain = error.uncertain === true && (!this.managed || entry.mutationRecorded);
         entry.cleanupPending = true;
         try { await this.cleanup(sessionId, entry); }
         catch (cleanupError) { throw new AggregateError([error, cleanupError], 'Simulator start and cleanup failed'); }
@@ -496,6 +627,37 @@ export class IosSimulatorProvider extends DeviceProvider {
     })();
     entry.starting = starting;
     return starting;
+  }
+
+  async prepareManagedSimulator(entry, sessionId, signal, reserveGiB) {
+    const { slot, runtimeResource } = entry;
+    for (const port of [slot.port, slot.wdaPort, slot.mjpegPort]) await this.runtime.assertPortFree(port);
+    this.runtimeOptions = await this.runtime.runtimeCatalogue();
+    let resource = this.runtimeOptions.find(item => item.id === runtimeResource.id);
+    if (resource?.status === 'downloadable') {
+      await this.runtime.checkStorage?.(reserveGiB, resource.runtimeInstallGiB);
+      signal.throwIfAborted();
+      slot.downloading = resource.id;
+      try { await this.runtime.downloadRuntime(resource, signal); }
+      finally { slot.downloading = undefined; }
+      this.runtimeOptions = await this.runtime.runtimeCatalogue();
+      resource = this.runtimeOptions.find(item => item.id === runtimeResource.id);
+    }
+    if (resource?.status !== 'installed') throw new Error('Requested iOS runtime is not installed');
+    await this.runtime.checkStorage?.(reserveGiB);
+    signal.throwIfAborted();
+    entry.simulator = { simulatorName: 'RDF Session ' + entry.resourceId };
+    // The unique name makes crash recovery possible even if simctl created the
+    // device before its UUID could be read and persisted.
+    entry.mutationAttempted = true;
+    await this.store.markDirty(this.key(slot), sessionId, { canary: entry.simulator });
+    entry.mutationRecorded = true;
+    signal.throwIfAborted();
+    slot.udid = await this.runtime.createSimulator(entry.simulator.simulatorName, resource);
+    entry.simulator = { ...entry.simulator, simulatorUdid: slot.udid };
+    slot.osVersion = resource.version;
+    slot.deviceType = resource.deviceType;
+    await this.store.markDirty(this.key(slot), sessionId, { canary: entry.simulator });
   }
 
   async cleanup(sessionId, entry) {
@@ -507,17 +669,30 @@ export class IosSimulatorProvider extends DeviceProvider {
       // All in-flight gateway requests settle before process teardown and device erasure.
       await Promise.allSettled([...entry.operations]);
       await entry.requestPending?.catch(() => {});
-      if (!entry.mutationRecorded) throw new Error('Simulator mutation intent was not durably recorded');
-      if (entry.handle) await this.runtime.stopAppium(entry.handle);
+      if (!entry.mutationRecorded && !this.managed) throw new Error('Simulator mutation intent was not durably recorded');
+      if (!this.store.ready) throw new Error('Simulator state store is unavailable');
+      if (this.managed && entry.backendSession && !entry.driverEnded) {
+        // Appium owns the detached xcodebuild process. Give it a chance to stop
+        // the runner and flush Xcode's session files before deleting the work directory.
+        await this.runtime.request({ port: slot.port, method: 'DELETE', path: `/session/${entry.backendSession}`,
+          signal: AbortSignal.timeout(15000) }).catch(() => {});
+      }
+      if (entry.handle) await this.runtime.stopAppium(entry.handle, { keepWorkDir: this.managed });
       else if (entry.launchAttempted) throw new Error('Appium launch outcome is unknown; operator recovery required');
       if (entry.mutationUncertain) throw new Error('Simulator mutation outcome is unknown; operator recovery required');
       await this.runtime.assertPortFree(slot.port);
-      await this.runtime.shutdown(slot);
+      if (this.managed) {
+        if (entry.mutationRecorded) await this.runtime.deleteSimulator(entry.simulator);
+        slot.udid = null;
+        slot.osVersion = undefined;
+        slot.deviceType = undefined;
+      } else await this.runtime.shutdown(slot);
       // WDA runs inside the simulator, outside the Appium process group. Its
       // listeners need not disappear until the assigned simulator is shut down.
       await this.runtime.assertPortFree(slot.wdaPort);
       await this.runtime.assertPortFree(slot.mjpegPort);
-      await this.runtime.erase(slot);
+      if (!this.managed) await this.runtime.erase(slot);
+      if (this.managed) await entry.handle?.removeWorkDir?.();
       await this.store.markClean(this.key(slot));
       slot.state = 'free';
       this.sessions.delete(sessionId);
@@ -546,7 +721,7 @@ export class IosSimulatorProvider extends DeviceProvider {
 
   async reconcile() {
     const candidates = [...this.sessions].filter(([, entry]) => !entry.startupPending && !entry.cleanupPending);
-    const idle = this.slots.filter(slot => slot.state === 'free').map(slot => ({ slot, generation: slot.generation }));
+    const idle = this.managed ? [] : this.slots.filter(slot => slot.state === 'free').map(slot => ({ slot, generation: slot.generation }));
     const devices = await this.runtime.list();
     for (const { slot, generation } of idle) {
       if (slot.state !== 'free' || slot.generation !== generation) continue;

@@ -31,6 +31,7 @@ import { useSessionConsole } from './useSessionConsole';
 import { useSessionCapture } from './useSessionCapture';
 import { useSessionStream, type ConnectionMode } from './useSessionStream';
 import { SessionAudioControl, SessionMediaStatus } from './SessionMediaStatus';
+import { StreamFps, StreamFpsToggle } from './StreamFps';
 import { DeviceControls, useDeviceControlsPosition } from './DeviceControls';
 import { DeviceTextInput } from './DeviceTextInput';
 import { hasCapability, type Capability } from './devices';
@@ -101,6 +102,7 @@ export function SessionView({ sessionId, user, profiles, onBack, onNotFound, onR
   const networkEnabled = session?.networkEnabled !== false;
   const [imageFrameReady, setImageFrameReady] = useState(false);
   const [connectionMode, setConnectionMode] = useState<ConnectionMode>('websocket');
+  const [showFps, setShowFps] = useState(false);
   const stream = useSessionStream(sessionId, audioEnabled, connectionMode);
   const isRunning = session?.status === 'running';
   const canControl = isRunning && !readOnly && stream.inputReady;
@@ -442,6 +444,7 @@ export function SessionView({ sessionId, user, profiles, onBack, onNotFound, onR
               onModeChange={mode => { resetPointer(); setConnectionMode(mode); }} onReconnect={stream.reconnect} metrics={stream.metrics}
               {...audioControl} onUnlockAudio={activeWorkspaceMode === 'tools' ? audioControl.onUnlockAudio : undefined}
               onToggleAudio={activeWorkspaceMode === 'tools' ? audioControl.onToggleAudio : undefined} />}
+            {!isPreparing && <StreamFpsToggle enabled={showFps} onToggle={() => setShowFps(value => !value)} />}
             <SessionAdbControl ref={adbControlRef} sessionId={sessionId} session={session} user={user} isPreparing={isPreparing} />
             <details ref={sessionMetadataRef} className="session-metadata">
               <summary className="session-badge" aria-label={t('ui.a1ea04f1a70b')} title={t('ui.a1ea04f1a70b')}><Icon name="info" size={16} /><span>{t('ui.a1ea04f1a70b')}</span><Icon name="chevronDown" size={16} /></summary>
@@ -524,6 +527,7 @@ export function SessionView({ sessionId, user, profiles, onBack, onNotFound, onR
           <div className={'device-screen ' + (landscape ? 'landscape' : 'portrait')}>
             <img ref={stream.imageRef} alt={t('ui.b4a6c9bc414c')} className={stream.format === 'image' ? 'active-frame' : ''} draggable={false} onLoad={() => setImageFrameReady(true)} onError={() => setImageFrameReady(false)} />
             <canvas ref={stream.canvasRef} className={stream.format === 'video' ? 'active-frame' : ''} />
+            {showFps && stream.status === 'live' && <StreamFps value={stream.metrics.fps} />}
             <div className="touch-layer" role="application" aria-label={t('ui.684de2e969ef')} tabIndex={readOnly ? -1 : 0} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerCancel} onLostPointerCapture={pointerCancel} onKeyDown={deviceKeyDown}><span ref={touchIndicator.markerRef} className="session-touch-marker" aria-hidden="true" hidden /></div>
             {(session && (session.status === 'error' || (session.error && (session.status === 'stopping' || session.status === 'stopped')))) ? <div className="stream-placeholder"><div className="placeholder-device"><Icon name="alert" size={34}/></div><h3>{t('ui.f70ff6228697')}</h3><p>{session.error || t('ui.2a05b00bc38f')}</p></div> : stream.status !== 'live' && <div className="stream-placeholder"><div className="placeholder-device"><Icon name="phone" size={38} /></div><h3>{stream.status === 'connecting' ? t('ui.bd77b9fa4fd6') : stream.status === 'unsupported' ? t('ui.3a6ec360f375') : t('ui.fb3ce9cae1e8')}</h3><p>{stream.streamError || t('ui.ebcb4d3177c6')}</p>{stream.status !== 'connecting' && <button className="button ghost-light" onClick={stream.reconnect}><Icon name="refresh" size={16} />{t('ui.2de34a1774f6')}</button>}</div>}
             {dragging && <div className="drop-overlay"><Icon name="upload" size={34} /><strong>{t('ui.9c12eed10791')}</strong><span>{t('ui.4b2f4b989bf1')}</span></div>}

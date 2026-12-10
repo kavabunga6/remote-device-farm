@@ -13,7 +13,8 @@ test('one capture feeds video and audio to independent playable MP4 readers', { 
   const launch = (exe, args, options) => {
     if (exe === '/tools/idb') {
       assert.deepEqual(args.slice(0, 3), ['video-stream', '--udid', udid]); sources++;
-      return spawn('ffmpeg', ['-v','error','-re','-f','lavfi','-i','testsrc2=size=160x240:rate=30','-c:v','mjpeg','-threads','1','-f','mjpeg','pipe:1'], options);
+      assert.equal(args[args.indexOf('--fps') + 1], '60');
+      return spawn('ffmpeg', ['-v','error','-re','-f','lavfi','-i','testsrc2=size=160x240:rate=60','-c:v','mjpeg','-threads','1','-f','mjpeg','pipe:1'], options);
     }
     const audio = args.indexOf('avfoundation');
     assert.equal(args[audio + 2], ':BlackHole 2ch');
@@ -46,10 +47,11 @@ test('one capture feeds video and audio to independent playable MP4 readers', { 
     const second = await open();
     const joined = await sample(second);
     for (const data of [original, joined]) {
-      const probe = spawnSync('ffprobe', ['-v','error','-count_frames','-show_entries','stream=codec_name,nb_read_frames','-of','json','pipe:0'], { input: data });
+      const probe = spawnSync('ffprobe', ['-v','error','-count_frames','-show_entries','stream=codec_name,nb_read_frames,r_frame_rate','-of','json','pipe:0'], { input: data });
       assert.equal(probe.status, 0, probe.stderr.toString());
       const { streams } = JSON.parse(probe.stdout);
       assert.deepEqual(streams.map(s => s.codec_name), ['h264','aac']);
+      assert.equal(streams[0].r_frame_rate, '60/1');
       assert.ok(streams.every(s => Number(s.nb_read_frames) > 1));
     }
     assert.equal(sources, 1);

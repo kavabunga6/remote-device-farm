@@ -7,13 +7,17 @@ import { assertHostLaunchOptions, normalizeProfileResources, resolveLaunchOption
 import { resolveProfileLaunch } from './profile-launch.js';
 import { hostGpuBackend } from './gpu-modes.js';
 import { devicePlaceholderProfile } from './device-session.js';
-import { normalizePhysicalDevices, normalizeProviderStatuses, normalizeCapabilities, sessionCapabilities, type DeviceAvailability } from './generated/device-contract.js';
+import { normalizePhysicalDevices, normalizeProviderStatuses, normalizeCapabilities, sessionCapabilities, type DeviceAvailability, type DeviceDescriptor } from './generated/device-contract.js';
 import { matchesResourceSelector, parseResourceSelector, type ResourceSelector } from './resource-selector.js';
 import { uiMessage } from './messages.js';
+import { iosDiskSpaceBlocked } from './ios-node.js';
 
 export type Resource = ResourceSelector & {
   id: string; hostId: string; name: string; state: DeviceAvailability; capabilities: NonNullable<ResourceSelector['capabilities']>;
   selector: ResourceSelector;
+  runtimeStatus?: DeviceDescriptor['runtimeStatus'];
+  runtimeInstallGiB?: number;
+  diskSpaceBlocked?: boolean;
 };
 type Actor = { id: string; role: string };
 const opaqueId = (...parts: string[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
@@ -60,12 +64,13 @@ export async function resourcePage(pool: Pool, user: Actor, options: CatalogOpti
   const active = await pool.query("SELECT host_id,device_kind,device_id FROM sessions WHERE host_id=$1 AND device_kind<>'emulator' AND state IN ('starting','running','stopping')", [hostId]);
   const leased = new Set(active.rows.map(row => JSON.stringify([row.host_id, row.device_kind, row.device_id])));
   const resources: Resource[] = [];
-  const add = (selector: ResourceSelector, name: string, state: DeviceAvailability) => {
+  const add = (selector: ResourceSelector, name: string, state: DeviceAvailability, runtime: Partial<Pick<Resource, 'runtimeStatus' | 'runtimeInstallGiB' | 'diskSpaceBlocked'>> = {}) => {
     if (options.includeBusy === false && state !== 'free') return;
     const canonical = parseResourceSelector(selector);
     if (options.selector && !matchesResourceSelector(canonical, options.selector)) return;
     resources.push({ ...canonical, id: opaqueId(selector.hostId!, selector.kind, selector.deviceId ?? selector.profileId!),
-      hostId: selector.hostId!, name, state, capabilities: selector.capabilities ?? [], selector: canonical });
+      hostId: selector.hostId!, name, state, capabilities: selector.capabilities ?? [], selector: canonical,
+      ...runtime });
   };
   for (const host of hosts.rows) {
     const live = host.status === 'online' && host.last_seen_at && Date.now() - new Date(host.last_seen_at).getTime() <= 45_000;
@@ -77,12 +82,19 @@ export async function resourcePage(pool: Pool, user: Actor, options: CatalogOpti
       const ready = provider?.status === 'ready';
       const capabilities = normalizeCapabilities(device.capabilities).filter(cap => normalizeCapabilities(providerCaps[device.kind]).includes(cap)).sort();
       let state: DeviceAvailability = !live ? 'offline' : !ready ? 'unverified' : device.state;
-      if (state === 'free' && leased.has(JSON.stringify([host.id, device.kind, device.id]))) state = 'busy';
+      if (state === 'free' && (leased.has(JSON.stringify([host.id, device.kind, device.id])) ||
+          device.runtimeStatus && active.rows.some(row => row.device_kind === 'ios-simulator'))) state = 'busy';
       if (state === 'free' && (device.kind === 'browser' || device.kind === 'ios-simulator') && !capabilities.includes('webdriver')) state = 'unverified';
+      const diskSpaceBlocked = live && ready && iosDiskSpaceBlocked(host, device);
+      if (state === 'free' && diskSpaceBlocked) state = 'unverified';
       add({ kind: device.kind, platform: device.platform, hostId: String(host.id), deviceId: device.id, capabilities,
         ...(device.osVersion ? { osVersion: device.osVersion } : {}), ...(device.model ? { model: device.model } : {}),
         ...(device.browserName ? { browserName: device.browserName } : {}), ...(device.browserVersion ? { browserVersion: device.browserVersion } : {}),
-        ...(device.browserProfile ? { browserProfile: device.browserProfile } : {}) }, device.model ?? device.id, state);
+        ...(device.browserProfile ? { browserProfile: device.browserProfile } : {}) }, device.model ?? device.id, state, {
+        ...(device.runtimeStatus && { runtimeStatus: device.runtimeStatus }),
+        ...(device.runtimeInstallGiB != null && { runtimeInstallGiB: device.runtimeInstallGiB }),
+        ...(diskSpaceBlocked && { diskSpaceBlocked: true }),
+      });
     }
     if (!live || (providers.length && !providers.some(item => item.kind === 'emulator' && item.status === 'ready'))) continue;
     const capacity = Math.min(Number(host.slots), host.slot_cap == null ? Infinity : Number(host.slot_cap));

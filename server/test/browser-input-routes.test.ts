@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { request as httpRequest } from 'node:http';
 import type { Pool } from 'pg';
 import type WebSocket from 'ws';
 import { AgentHub } from '../src/agent.js';
@@ -163,8 +164,16 @@ test('browser input checks ownership, permissions, leases, fixed fields and dela
       const before = calls.length;
       for (const body of invalid.filter(value => !(value && typeof value === 'object' && 'x' in value && value.x === Infinity))) await check(member, 400, body);
       for (const suffix of ['?target=host', '?', '/']) {
-        const res = await request(member, valid[0], suffix);
-        assert.equal(res.status, 400); await res.arrayBuffer();
+        const status = await new Promise<number | undefined>((resolve, reject) => {
+          // Use the raw request target so an empty query still reaches the server.
+          const req = httpRequest(f.url, {
+            path: base + suffix, method: 'POST',
+            headers: { origin: f.url, cookie: member, 'content-type': 'application/json' },
+          }, res => { res.resume(); res.once('end', () => resolve(res.statusCode)); });
+          req.once('error', reject);
+          req.end(JSON.stringify(valid[0]));
+        });
+        assert.equal(status, 400, suffix);
       }
       for (const path of [base.replace('/browser/', '/%62rowser/'), base.replace(id, '%31' + id.slice(1))]) {
         const res = await fetch(f.url + path, { method: 'POST', headers: { origin: f.url, cookie: member, 'content-type': 'application/json' }, body: JSON.stringify(valid[0]) });

@@ -1,13 +1,36 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
 import { t } from './i18n';
+import { StreamFps } from './StreamFps';
 
 type Gesture = { x: number; y: number } | { direction: 'up' | 'down' | 'left' | 'right' };
-type Props = { sessionId: string; active: boolean; live: boolean; muted: boolean; connected: boolean; onGesture: (g: Gesture) => void };
+type Props = { sessionId: string; active: boolean; live: boolean; muted: boolean; showFps: boolean; connected: boolean; onGesture: (g: Gesture) => void };
+
+function VideoFrameRate({ movie }: { movie: RefObject<HTMLVideoElement | null> }) {
+  const [fps, setFps] = useState<number | null>(null);
+  useEffect(() => {
+    const player = movie.current;
+    if (!player || typeof player.getVideoPlaybackQuality !== 'function') return;
+    const displayedFrames = () => {
+      const { totalVideoFrames, droppedVideoFrames } = player.getVideoPlaybackQuality();
+      return totalVideoFrames - droppedVideoFrames;
+    };
+    let previousFrames = displayedFrames(), previousTime = performance.now();
+    const timer = window.setInterval(() => {
+      const frames = displayedFrames(), now = performance.now();
+      setFps(player.readyState >= player.HAVE_CURRENT_DATA && frames >= previousFrames
+        ? Math.round((frames - previousFrames) * 1000 / (now - previousTime)) : null);
+      previousFrames = frames;
+      previousTime = now;
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [movie]);
+  return <StreamFps value={fps}/>;
+}
 
 export function IosSimulatorScreen(props: Props) {
   return <div className="ios-simulator-screen">{props.active && <Screen key={props.sessionId + String(props.live)} {...props}/>}</div>;
 }
-function Screen({ sessionId, live, muted, connected, onGesture }: Props) {
+function Screen({ sessionId, live, muted, showFps, connected, onGesture }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const pointer = useRef<{ id: number; x: number; y: number } | null>(null);
   const [ready, setReady] = useState(false);
@@ -60,5 +83,6 @@ function Screen({ sessionId, live, muted, connected, onGesture }: Props) {
         onWaiting={() => setReady(false)} onError={() => setFailed(true)} onEnded={() => setFailed(true)}/>
       : <img src={base + '/screenshot'} alt={t('devices.kind.iosSimulator')} draggable={false}
         data-interactive={enabled || undefined} onLoad={() => setReady(true)} onError={() => setFailed(true)}/>}
+    {showFps && live && !failed && <VideoFrameRate key={generation} movie={movie}/>}
   </div>;
 }

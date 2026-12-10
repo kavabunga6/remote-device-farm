@@ -7,6 +7,7 @@ import { EventEmitter } from 'node:events';
 import { QuarantineStore } from './quarantine-store.mjs';
 import { ProviderRegistry } from './registry.mjs';
 import { IosSimulatorProvider, createIosSimulatorRuntime } from './ios-simulator.mjs';
+import { assertIosDiskSpace } from '../ios-storage.mjs';
 
 const A = 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA';
 const B = 'BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB';
@@ -101,6 +102,125 @@ test('rejects malformed, empty, duplicate and non-UUID allowlists and invalid po
   }
   assert.throws(() => construct({ allowlist: [A], webdriver: undefined }), /validating WebDriver/);
   assert.throws(() => construct({ allowlist: [A], store: undefined }), /durable store/);
+});
+
+test('cancelling an iOS runtime download frees the slot without creating a device', async t => {
+  const runtimeId = 'ios-runtime:18.0';
+  const downloading = deferred();
+  const { provider, store } = await fixture(t, { managed: true, runtime: {
+    async runtimeCatalogue() { return [{ id: runtimeId, version: '18.0', status: 'downloadable' }]; },
+    async downloadRuntime(_runtime, signal) {
+      downloading.resolve();
+      await new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    },
+    async createSimulator() { assert.fail('Cancelled download must not create a simulator'); },
+    async deleteSimulator() { assert.fail('No simulator belongs to the cancelled session'); },
+  } });
+  await provider.inventory();
+  const start = provider.start('cancelled-download', { deviceSerial: runtimeId });
+  const rejected = assert.rejects(start, /stopped/);
+  await downloading.promise;
+  assert.equal((await provider.inventory())[0].runtimeStatus, 'downloading');
+  await provider.stop('cancelled-download');
+  await rejected;
+  assert.equal(provider.sessions.size, 0);
+  assert.equal(store.isClean(key('managed')), true);
+  assert.equal((await provider.inventory())[0].state, 'free');
+});
+
+test('space lost during a download keeps the installed runtime and leaves the slot clean', async t => {
+  const runtimeId = 'ios-runtime:18.0';
+  let downloaded = false;
+  const storageChecks = [];
+  const { provider, store } = await fixture(t, { managed: true, runtime: {
+    async runtimeCatalogue() {
+      return [{ id: runtimeId, version: '18.0', status: downloaded ? 'installed' : 'downloadable', runtimeInstallGiB: 16 }];
+    },
+    async checkStorage(reserve, install) {
+      storageChecks.push([reserve, install]);
+      if (downloaded) throw Object.assign(new Error('Disk reserve crossed'), { code: 'ios_disk_space' });
+    },
+    async downloadRuntime() { downloaded = true; },
+    async createSimulator() { assert.fail('Insufficient disk space must prevent simulator creation'); },
+    async deleteSimulator() { assert.fail('No simulator belongs to the rejected session'); },
+  } });
+  await provider.inventory();
+  await assert.rejects(provider.start('low-disk', { deviceSerial: runtimeId, iosDiskReserveGiB: 12 }), { code: 'ios_disk_space' });
+  assert.deepEqual(storageChecks, [[12, 16], [12, undefined]]);
+  const [inventory] = await provider.inventory();
+  assert.equal(inventory.runtimeStatus, 'installed');
+  assert.equal(inventory.state, 'free');
+  assert.equal(provider.sessions.size, 0);
+  assert.equal(store.isClean(key('managed')), true);
+});
+
+test('a configured reserve stops an on-demand download before mutation and a retry can use the same slot', async t => {
+  const runtimeId = 'ios-runtime:27.2';
+  let free = 26, installed = false, downloads = 0, removed = 0;
+  const steps = [];
+  const { provider, store } = await fixture(t, { managed: true, runtime: {
+    async runtimeCatalogue() {
+      return [{ id: runtimeId, version: '27.2', status: installed ? 'installed' : 'downloadable', runtimeInstallGiB: 16 }];
+    },
+    async checkStorage(reserve, install) {
+      steps.push('check');
+      assertIosDiskSpace({ runtimeFreeGiB: free, sessionFreeGiB: free }, reserve, install);
+    },
+    async downloadRuntime() { steps.push('download'); downloads++; installed = true; },
+    async createSimulator() { steps.push('create'); return B; },
+    async startAppium() {
+      return { pid: 1234, dir: '/private/test/appium', async removeWorkDir() { removed++; } };
+    },
+    async deleteSimulator({ simulatorUdid }) { assert.equal(simulatorUdid, B); steps.push('delete'); },
+  } });
+  const params = { deviceSerial: runtimeId, iosDiskReserveGiB: 11 };
+  await provider.inventory();
+  await assert.rejects(provider.start('retryable', params), { code: 'ios_disk_space' });
+  assert.deepEqual(steps, ['check']);
+  assert.ok(store.isClean(key('managed')));
+  assert.equal((await provider.inventory())[0].runtimeStatus, 'downloadable');
+  free = 27;
+  const started = await provider.start('retryable', params);
+  assert.equal(started.ready, true);
+  assert.deepEqual(steps, ['check', 'check', 'download', 'check', 'create']);
+  await provider.stop('retryable');
+  assert.equal(steps.at(-1), 'delete');
+  assert.equal(downloads, 1);
+  assert.equal(removed, 1);
+  assert.ok(store.isClean(key('managed')));
+  assert.equal((await provider.inventory())[0].runtimeStatus, 'installed');
+});
+
+test('disk preflight on an allowlisted simulator leaves its journal and device untouched', async t => {
+  const { provider, calls, store, states } = await fixture(t, { runtime: {
+    async checkStorage(reserve) { assertIosDiskSpace({ sessionFreeGiB: 0 }, reserve); },
+  } });
+  calls.length = 0;
+  await assert.rejects(provider.start('legacy-low-disk', { deviceSerial: A }), { code: 'ios_disk_space' });
+  assert.deepEqual(calls, []);
+  assert.ok(store.isClean(key(A)));
+  assert.equal(states.get(A), 'Shutdown');
+  assert.equal((await provider.inventory())[0].state, 'free');
+  const started = await provider.start('legacy-retry', { deviceSerial: A, iosDiskReserveGiB: 0 });
+  assert.equal(started.ready, true);
+  await provider.stop('legacy-retry');
+  assert.ok(store.isClean(key(A)));
+});
+
+test('managed recovery deletes a simulator by its journalled name when create was interrupted', async t => {
+  const simulatorName = 'RDF Session 9430ac78-061a-4a05-aa8d-4cfd3e9b86c8';
+  const deleted = [];
+  const { provider, store } = await fixture(t, { managed: true, recover: false, runtime: {
+    async runtimeCatalogue() { return []; },
+    async downloadRuntime() { assert.fail('Recovery must not download'); },
+    async createSimulator() { assert.fail('Recovery must not create'); },
+    async deleteSimulator(marker) { deleted.push(marker); },
+  } });
+  await store.load();
+  await store.markDirty(key('managed'), 'interrupted', { canary: { simulatorName } });
+  await provider.recover();
+  assert.deepEqual(deleted, [{ simulatorName }]);
+  assert.equal(store.isClean(key('managed')), true);
 });
 
 test('recovery validates tools and every simulator before any shutdown or erase', async t => {
@@ -735,6 +855,8 @@ test('default runtime uses execFile simctl and isolated loopback Appium spawn; v
     let realTemp = false;
     let tempDir;
     let commandFailure;
+    let managedDevice;
+    let listenerOwners = 'p4321\nf12\n';
     let child = new EventEmitter();
     Object.assign(child, { pid: 4321, exitCode: null, signalCode: null });
     const childMock = mock.module('node:child_process', { namedExports: {
@@ -744,10 +866,27 @@ test('default runtime uses execFile simctl and isolated loopback Appium spawn; v
         assert.equal(options.killSignal, 'SIGKILL');
         if (commandFailure && args[1] === 'boot') { done(commandFailure, '', ''); return; }
         let stdout = '';
-        if (args.includes('list')) stdout = JSON.stringify({ devices: { 'com.apple.CoreSimulator.SimRuntime.iOS-18-0': [{ udid: A, state, isAvailable: true }] } });
-        if (args.includes('shutdown')) state = 'Shutdown';
+        if (args.includes('list')) stdout = JSON.stringify({ devices: { 'com.apple.CoreSimulator.SimRuntime.iOS-18-0':
+          [{ udid: A, state, isAvailable: true }, ...(managedDevice ? [managedDevice] : [])] } });
+        if (args[1] === 'create') {
+          managedDevice = { udid: B, name: args[2], state: 'Shutdown', isAvailable: true };
+          stdout = B;
+        }
+        if (args.includes('shutdown')) {
+          if (args[2] === B) managedDevice.state = 'Shutdown';
+          else state = 'Shutdown';
+        }
+        if (args[1] === 'delete' && args[2] === B) managedDevice = undefined;
         if (args.includes('boot')) state = 'Booted';
-        if (file === '/usr/sbin/lsof') stdout = 'p4321\n';
+        if (file === '/usr/sbin/lsof') stdout = listenerOwners;
+        if (file === '/usr/bin/sw_vers') stdout = '15.5\n';
+        if (args[0] === 'xcodebuild' && args[1] === '-version') stdout = 'Xcode 16.4\nBuild version 16F6\n';
+        if (args.includes('--show-sdk-version')) stdout = '18.5\n';
+        if (file === '/opt/appium') stdout = args[0] === '--version' ? '4.1.0\n' : '{"xcuitest":{"version":"13.9.1"}}';
+        if (args[3] === 'screenshot' || args[0] === 'screenshot') {
+          void writeFile(args.at(-1), 'frame').then(() => done(null, '', ''), done);
+          return;
+        }
         done(null, stdout, '');
       },
       spawn(file, args, options) {
@@ -813,6 +952,11 @@ test('default runtime uses execFile simctl and isolated loopback Appium spawn; v
     await runtime.bootstatus(slot);
     const handle = await runtime.startAppium(slot);
     await runtime.waitAppium(handle, slot);
+    for (const owners of ['p1234\nf12\n', 'p4321\nf12\np1234\nf13\n']) {
+      listenerOwners = owners;
+      await assert.rejects(runtime.waitAppium(handle, slot, AbortSignal.timeout(20)));
+    }
+    listenerOwners = 'p4321\nf12\n';
     const spawned = calls.find(c => c[0] === 'spawn');
     assert.equal(spawned[1], '/opt/appium');
     assert.deepEqual(spawned[2], ['--address', '127.0.0.1', '--port', '4723', '--base-path', '/', '--use-drivers', 'xcuitest',
@@ -838,6 +982,51 @@ test('default runtime uses execFile simctl and isolated loopback Appium spawn; v
     await assert.rejects(runtime.stopAppium(handle), /leader exited/);
     assert.equal(calls.filter(c => c[0] === 'kill' && c[2] !== 0).length, signalsBefore, 'do not signal a group whose ownership is uncertain');
     assert.equal(calls.filter(c => c[0] === 'rm').length, removalsBefore, 'retain temp data when a process may still use it');
+
+    await t.test('dependency versions come from the selected tools without reporting filesystem paths',
+      { skip: process.platform !== 'darwin' }, async () => {
+        await runtime.validate();
+        assert.deepEqual(runtime.versions, { macOS: '15.5', xcode: '16.4', node: process.versions.node,
+          appium: '4.1.0', xcuitest: '13.9.1' });
+      });
+
+    await t.test('runtime downloads use the exact iOS version and cleanup deletes only the owned simulator UUID', async () => {
+      const position = calls.length;
+      const id = 'ios-runtime:18.0';
+      const simulatorName = 'RDF Session 9430ac78-061a-4a05-aa8d-4cfd3e9b86c8';
+      const runtimeId = 'com.apple.CoreSimulator.SimRuntime.iOS-18-0';
+      const deviceType = 'com.apple.CoreSimulator.SimDeviceType.iPhone-16';
+      await runtime.downloadRuntime({ id, version: '18.0' });
+      assert.equal(await runtime.createSimulator(simulatorName, { runtimeId, deviceType }), B);
+      await assert.rejects(runtime.deleteSimulator({ simulatorName, simulatorUdid: A }), /ownership/);
+      managedDevice.state = 'Booted';
+      await runtime.deleteSimulator({ simulatorName, simulatorUdid: B });
+      assert.deepEqual(calls.slice(position).map(call => call[2]).filter(args => !args.includes('list')), [
+        ['xcodebuild', '-downloadPlatform', 'iOS', '-buildVersion', '18.0'],
+        ['simctl', 'create', simulatorName, deviceType, runtimeId],
+        ['simctl', 'shutdown', B],
+        ['simctl', 'delete', B],
+      ]);
+    });
+
+    await t.test('iPhone Duo screenshots follow the active display through idb or select the cover with simctl', async () => {
+      realTemp = true;
+      const position = calls.length;
+      try {
+        const signal = new AbortController().signal;
+        await runtime.screenshot(slot, signal);
+        const duo = { ...slot, deviceType: 'com.apple.CoreSimulator.SimDeviceType.iPhone-Duo' };
+        await runtime.screenshot(duo, signal);
+        const idbRuntime = isolated.createIosSimulatorRuntime({ appiumPath: '/opt/appium', appiumHome: '/private/drivers',
+          workDir: '/private/work', idbPath: '/opt/idb/idb', workerRequest: async () => ({}) });
+        await idbRuntime.screenshot(duo, signal);
+        assert.deepEqual(calls.slice(position).filter(call => call[0] === 'execFile').map(call => call[2].slice(0, -1)), [
+          ['simctl', 'io', A, 'screenshot', '--type=png'],
+          ['simctl', 'io', A, 'screenshot', '--type=png', '--display=1'],
+          ['screenshot', '--udid', A],
+        ]);
+      } finally { realTemp = false; }
+    });
 
     await t.test('terminated or output-limited simctl commands report uncertain daemon mutations', async () => {
       for (const reason of [{ code: 'ETIMEDOUT' }, { signal: 'SIGKILL' }, { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' }]) {
@@ -919,6 +1108,7 @@ test('default runtime uses execFile simctl and isolated loopback Appium spawn; v
     });
 
     await t.test('provider lifecycle with the default runtime stops the worker before pinned erase', async () => {
+      const lifecycleStart = calls.length;
       child = new EventEmitter();
       Object.assign(child, { pid: 4321, exitCode: null, signalCode: null });
       alive = true;
@@ -937,7 +1127,7 @@ test('default runtime uses execFile simctl and isolated loopback Appium spawn; v
       assert.equal(child.signalCode, 'SIGTERM');
       assert.equal((await provider.inventory())[0].state, 'free');
       assert.equal(provider.sessions.size, 0);
-      assert.equal(calls.filter(c => c[0] === 'execFile' && ['shutdown', 'erase', 'boot', 'bootstatus'].includes(c[2][1]))
+      assert.equal(calls.slice(lifecycleStart).filter(c => c[0] === 'execFile' && ['shutdown', 'erase', 'boot', 'bootstatus'].includes(c[2][1]))
         .every(c => c[2][2] === A), true, 'every destructive simctl action uses only the assigned allowlisted UUID');
     });
   });

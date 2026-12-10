@@ -24,6 +24,8 @@ export type DeviceDescriptor = {
   state: DeviceAvailability;
   reason: string | null;
   osVersion?: string | null;
+  runtimeStatus?: "installed" | "downloadable" | "downloading";
+  runtimeInstallGiB?: number;
   sdkLevel?: number | null;
   browserName?: "chromium" | "chrome" | "firefox" | "edge";
   browserVersion?: string;
@@ -98,6 +100,10 @@ export function normalizePhysicalDevices(value: unknown): DeviceDescriptor[] {
       reason: boundedText(d.reason, 300),
     };
     if ('osVersion' in d) device.osVersion = boundedText(d.osVersion, 64);
+    if (device.kind === 'ios-simulator' && (d.runtimeStatus === 'installed' || d.runtimeStatus === 'downloadable' || d.runtimeStatus === 'downloading'))
+      device.runtimeStatus = d.runtimeStatus;
+    if (device.kind === 'ios-simulator' && typeof d.runtimeInstallGiB === 'number' && Number.isSafeInteger(d.runtimeInstallGiB) && d.runtimeInstallGiB >= 0 && d.runtimeInstallGiB <= 200)
+      device.runtimeInstallGiB = d.runtimeInstallGiB;
     Object.assign(device, browserMetadata(d));
     if ('sdkLevel' in d) device.sdkLevel = typeof d.sdkLevel === 'number' && Number.isInteger(d.sdkLevel) &&
       d.sdkLevel >= 1 && d.sdkLevel <= 1000 ? d.sdkLevel : null;

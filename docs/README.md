@@ -26,6 +26,8 @@
 
 - [Установка и обновление сервера](deployment/server.md).
 - [Установка и обновление агента](deployment/agent.md).
+- [Установка iOS-агента на Mac](deployment/ios-simulator.md).
+- [Развёртывание сервера и узлов для ИИ-агента](deployment/ai-deployment.md).
 - [Экспериментальный browser-only агент для Linux](deployment/browser-agent.md).
 - [Рецепты Chrome for Testing и Edge с operator-locked версиями](deployment/browser-images.md).
 - [Домашний старт, registry, HTTPS и каталог образов](deployment/registry.md).

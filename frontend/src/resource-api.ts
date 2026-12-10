@@ -1,4 +1,4 @@
-import { DEVICE_CAPABILITIES, type DeviceCapability } from './generated/device-contract';
+import { DEVICE_CAPABILITIES, type DeviceCapability, type DeviceDescriptor } from './generated/device-contract';
 import { t } from './i18n';
 import { withRequestDeadline } from './request-deadline';
 import { ApiError } from './api';
@@ -15,6 +15,9 @@ export interface Resource {
   deviceId?: string; profileId?: string; name: string; state: string; capabilities: DeviceCapability[];
   model?: string; osVersion?: string; deviceType?: string; browserName?: string;
   browserVersion?: string; browserProfile?: string; selector: ResourceSelector;
+  runtimeStatus?: DeviceDescriptor['runtimeStatus'];
+  runtimeInstallGiB?: number;
+  diskSpaceBlocked?: boolean;
 }
 export interface ResourceRequest {
   id: string; state: 'waiting' | 'assigning' | 'assigned' | 'cancelled' | 'expired';

@@ -91,6 +91,8 @@ Additional Linux nodes can [download the agent archive directly](docs/deployment
 
 [All documentation](docs/README.md) · [Server configuration](.env.example) · [Agent configuration](.env.agent.example)
 
+[Deployment instructions for AI agents](docs/deployment/ai-deployment.md)
+
 [Resource request API](docs/guides/resource-requests.md) · [Browser automation](docs/guides/browser-sessions.md) · [Private session artifacts](docs/guides/session-artifacts.md)
 
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Apache-2.0](LICENSE) · [Third-party terms](THIRD_PARTY.md)

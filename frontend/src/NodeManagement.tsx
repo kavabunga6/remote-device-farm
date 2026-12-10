@@ -7,7 +7,7 @@ import { Icon } from './icons';
 import { useAdminDialog } from './useAdminDialog';
 import './NodeManagement.css';
 import './AdminAgents.css';
-import { NodeDiagnostics, NodeFreshness } from './NodeHealth';
+import { IosNodeStorage, NodeDiagnostics, NodeFreshness } from './NodeHealth';
 import { previewNodeCapacity, profilesExceedingSlot } from './node-capacity';
 import { HostCard } from './HostCard';
 import { AgentOnboardingDialog } from './AgentOnboardingDialog';
@@ -19,9 +19,11 @@ import './slot-occupancy.css';
 const errorText = (error: unknown) => error instanceof Error ? error.message : t('ui.8f9c4884b8f9');
 function NodeDialog({ host, profiles, onClose, onRefresh }: { host: Host; profiles: Profile[]; onClose: () => void; onRefresh: () => void }) {
   const can = useAccess();
+  const hasIos = host.providers?.some(provider => provider.kind === 'ios-simulator') === true;
+  const iosOnly = hasIos && !host.providers?.some(provider => provider.kind === 'emulator');
   const [form, setForm] = useState<Omit<NodeSettingsInput, 'disabled'>>({
     displayName: host.displayName, slotMode: host.slotMode, manualSlots: host.manualSlots,
-    slotCpu: host.slotCpu, slotMemoryMb: host.slotMemoryMb,
+    slotCpu: host.slotCpu, slotMemoryMb: host.slotMemoryMb, iosDiskReserveGiB: host.iosDiskReserveGiB,
   });
   const [disabled, setDisabled] = useState(host.disabled);
   const [credential, setCredential] = useState<AgentCredential | null>(null);
@@ -49,14 +51,17 @@ function NodeDialog({ host, profiles, onClose, onRefresh }: { host: Host; profil
       .catch(cause => { if (active) setOccupancyError(errorText(cause)); })
       .finally(() => { if (active) setOccupancyLoading(false); });
     return () => { active = false; };
-  }, [host.id, host.activeSessions]);
+  }, [host.id, host.activeSessions, host.iosActiveSessions]);
   const set = <K extends keyof typeof form>(key: K, value: typeof form[K]) =>
     setForm(previous => ({ ...previous, [key]: value }));
   const save = async (event: FormEvent) => {
     event.preventDefault(); if (busy) return;
     setOperation('settings'); setError(''); setNotice('');
     try {
-      const result = await api.updateHostSettings(host.id, { ...form, displayName: form.displayName?.trim() || null });
+      const displayName = form.displayName?.trim() || null;
+      const result = await api.updateHostSettings(host.id, iosOnly
+        ? { displayName, iosDiskReserveGiB: form.iosDiskReserveGiB }
+        : { ...form, displayName });
       setNotice(result.policyError || t('ui.463fb930fe0b'));
       onRefresh();
     } catch (cause) { setError(errorText(cause)); }
@@ -73,7 +78,7 @@ function NodeDialog({ host, profiles, onClose, onRefresh }: { host: Host; profil
     } catch (cause) { setError(errorText(cause)); }
     finally { setOperation(null); }
   };
-  const active = Math.max(host.activeSessions, occupants.length);
+  const active = Math.max(host.activeSessions + (host.iosActiveSessions ?? 0), occupants.length);
   const capacity = previewNodeCapacity(host, { ...form, disabled });
   const incompatible = profilesExceedingSlot(profiles, form.slotCpu, form.slotMemoryMb);
   const stateLabels = { starting: t('ui.a207dbeaf97a'), running: t('ui.0232a305412b'), stopping: t('ui.75adfadd9b91'), stopped: t('ui.d0dd0cfdf601'), error: t('ui.bf22dfeeba8b') };
@@ -95,6 +100,14 @@ function NodeDialog({ host, profiles, onClose, onRefresh }: { host: Host; profil
               </label>
               <p id="node-name-hint" className="node-field-note">{t('ui.1f0939baf917')}</p>
             </div>
+            {hasIos && form.iosDiskReserveGiB != null && <section className="node-settings-section" aria-labelledby="node-ios-storage-title">
+              <div className="node-section-heading"><h3 id="node-ios-storage-title">{t('ios.storage.title')}</h3></div>
+              <label className="node-field" htmlFor="node-ios-reserve"><span>{t('ios.storage.reserve')}</span>
+                <input id="node-ios-reserve" type="number" min={0} max={1024} step={1} value={Number.isNaN(form.iosDiskReserveGiB) ? '' : form.iosDiskReserveGiB} onChange={event => set('iosDiskReserveGiB', event.target.valueAsNumber)} required disabled={busy} aria-describedby="node-ios-reserve-hint" />
+              </label>
+              <p id="node-ios-reserve-hint" className="node-field-note">{t('ios.storage.reserveHint')}</p>
+            </section>}
+            {!iosOnly && <>
             <section className="node-settings-section" aria-labelledby="node-slots-title">
               <div className="node-section-heading"><h3 id="node-slots-title">{t('ui.ce0106333bfa')}</h3><p>{t('ui.8f66283db52d')}</p></div>
               <div className="node-slot-mode" role="group" aria-label={t('ui.78df45cee088')}>
@@ -140,6 +153,7 @@ function NodeDialog({ host, profiles, onClose, onRefresh }: { host: Host; profil
             </section>
             {!host.policySupported && <div className="inline-warning">{t('ui.c52da62f79fd')}</div>}
             {host.policyPending && <div className="inline-warning">{t('ui.cdb80d7563b3')}</div>}
+            </>}
           </form>
           <aside className="node-dialog-side" aria-label={t('ui.cc55d1a1c3d8')}>
             <section className="node-availability">
@@ -153,10 +167,11 @@ function NodeDialog({ host, profiles, onClose, onRefresh }: { host: Host; profil
             <section className="node-occupancy">
               <div className="node-side-heading"><h3>{t('ui.80384178a7df')}</h3><span className="count-pill">{active}</span></div>
               {occupancyError && <p className="inline-error" role="alert">{localizeText(occupancyError)}</p>}
-              {occupancyLoading ? <p>{t('ui.f416ed081b69')}</p> : occupants.length ? <ul>{occupants.map(item => <li className="interactive-card" key={item.slotIndex}>
-                <span>#{item.slotIndex + 1}</span><div><strong><a className="card-primary-action" href={'#/session/' + encodeURIComponent(item.sessionId)} aria-label={t('copy.NodeManagement.e973c6b1', { p0: item.profileName })} onClick={event => { if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) onClose(); }}>{item.profileName}</a></strong><small>{item.ownerName} · {stateLabels[item.state]}</small></div>
+              {occupancyLoading ? <p>{t('ui.f416ed081b69')}</p> : occupants.length ? <ul>{occupants.map(item => <li className="interactive-card" key={item.sessionId}>
+                <span>{item.slotIndex == null ? t('devices.kind.iosSimulator') : '#' + (item.slotIndex + 1)}</span><div><strong><a className="card-primary-action" href={'#/session/' + encodeURIComponent(item.sessionId)} aria-label={t('copy.NodeManagement.e973c6b1', { p0: item.profileName })} onClick={event => { if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) onClose(); }}>{item.profileName}</a></strong><small>{item.ownerName} · {stateLabels[item.state]}</small></div>
               </li>)}</ul> : !occupancyError && <p>{active > 0 ? t('ui.254edcbcdd2a') : t('ui.4d0a2d856df5')}</p>}
             </section>
+            {hasIos && <IosNodeStorage host={host} />}
             <NodeDiagnostics host={host} />
             {credential && credential.source !== 'environment' && credential.canRevoke !== false && <section className="node-token">
               <details><summary>{t('ui.ea7ba3379efe')}</summary><div className="node-token-body">

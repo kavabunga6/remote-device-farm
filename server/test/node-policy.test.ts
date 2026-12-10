@@ -23,7 +23,7 @@ test('manual default 1 can switch to daemon-aware dynamic capacity without evict
 
 test('node settings are typed and profiles fit per-slot ceilings', () => {
   assert.deepEqual(parseNodeSettings({ slotMode: 'dynamic', slotCpu: 8, slotMemoryMb: 8192 }, row), {
-    displayName: null, slotMode: 'dynamic', manualSlots: 1, slotCpu: 8, slotMemoryMb: 8192, disabled: false,
+    displayName: null, slotMode: 'dynamic', manualSlots: 1, slotCpu: 8, slotMemoryMb: 8192, disabled: false, iosDiskReserveGiB: 10,
   });
   assert.throws(() => parseNodeSettings({ manualSlots: null }, row));
   assert.throws(() => parseNodeSettings({ slotCpu: 4, HostConfig: { Privileged: true } }, row));

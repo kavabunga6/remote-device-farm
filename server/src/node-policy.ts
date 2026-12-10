@@ -1,5 +1,6 @@
 import { uiMessage } from './messages.js';
 import { ApiError } from './http-common.js';
+import { DEFAULT_IOS_DISK_RESERVE_GIB } from './ios-node.js';
 
 export const MAX_NODE_SLOTS = 32;
 export type SlotMode = 'manual' | 'dynamic';
@@ -13,7 +14,7 @@ function boundedInteger(value: unknown, min: number, max: number): number | null
 
 export function parseNodeSettings(input: Record<string, unknown>, current: HostRow) {
   if (!input || typeof input !== 'object' || Array.isArray(input) ||
-      Object.keys(input).some(key => !['displayName', 'slotMode', 'manualSlots', 'slotCpu', 'slotMemoryMb', 'disabled'].includes(key))) {
+      Object.keys(input).some(key => !['displayName', 'slotMode', 'manualSlots', 'slotCpu', 'slotMemoryMb', 'disabled', 'iosDiskReserveGiB'].includes(key))) {
     throw new ApiError(400, 'invalid_node_settings', uiMessage('ui.87e5d1d05b5c', {}, 'en'));
   }
   const displayName = input.displayName === undefined ? current.display_name : input.displayName;
@@ -22,14 +23,16 @@ export function parseNodeSettings(input: Record<string, unknown>, current: HostR
   const slotCpu = boundedInteger(input.slotCpu === undefined ? current.slot_cpu : input.slotCpu, 1, 16);
   const slotMemoryMb = boundedInteger(input.slotMemoryMb === undefined ? current.slot_memory_mb : input.slotMemoryMb, 1024, 65536);
   const disabled = input.disabled === undefined ? current.disabled : input.disabled;
+  const iosDiskReserveGiB = boundedInteger(input.iosDiskReserveGiB === undefined
+    ? current.ios_disk_reserve_gib ?? DEFAULT_IOS_DISK_RESERVE_GIB : input.iosDiskReserveGiB, 0, 1024);
   if ((displayName !== null && (typeof displayName !== 'string' || displayName.trim().length > 120 ||
       /[\x00-\x1f\x7f]/.test(displayName))) ||
       (mode !== 'manual' && mode !== 'dynamic') || manualSlots === null || slotCpu === null ||
-      slotMemoryMb === null || typeof disabled !== 'boolean') {
+      slotMemoryMb === null || iosDiskReserveGiB === null || typeof disabled !== 'boolean') {
     throw new ApiError(400, 'invalid_node_settings', uiMessage('ui.87e5d1d05b5c', {}, 'en'));
   }
   return { displayName: typeof displayName === 'string' ? displayName.trim() || null : null,
-    slotMode: mode as SlotMode, manualSlots, slotCpu, slotMemoryMb, disabled };
+    slotMode: mode as SlotMode, manualSlots, slotCpu, slotMemoryMb, disabled, iosDiskReserveGiB };
 }
 
 export function desiredNodePolicy(row: HostRow): NodePolicy {

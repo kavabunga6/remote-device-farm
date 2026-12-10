@@ -73,6 +73,10 @@ export function normalizePhysicalDevices(value) {
         };
         if ('osVersion' in d)
             device.osVersion = boundedText(d.osVersion, 64);
+        if (device.kind === 'ios-simulator' && (d.runtimeStatus === 'installed' || d.runtimeStatus === 'downloadable' || d.runtimeStatus === 'downloading'))
+            device.runtimeStatus = d.runtimeStatus;
+        if (device.kind === 'ios-simulator' && typeof d.runtimeInstallGiB === 'number' && Number.isSafeInteger(d.runtimeInstallGiB) && d.runtimeInstallGiB >= 0 && d.runtimeInstallGiB <= 200)
+            device.runtimeInstallGiB = d.runtimeInstallGiB;
         Object.assign(device, browserMetadata(d));
         if ('sdkLevel' in d)
             device.sdkLevel = typeof d.sdkLevel === 'number' && Number.isInteger(d.sdkLevel) &&

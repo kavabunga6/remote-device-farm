@@ -75,7 +75,6 @@ Desktop.ini
 # Local task notes and project-specific editor instructions.
 /TODO.MD
 /TODO-CHECKS.md
-/AGENTS.md
 
 # One-off deployment, audit and benchmark reports.
 /docs/release-readiness-*.md

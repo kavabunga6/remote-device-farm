@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
@@ -111,7 +111,7 @@ class TestAgent extends AgentHub {
   }
 }
 export async function apiFixture({ port = 0, origin }: { port?: number; origin?: string } = {}) {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'rdf-api-contract-'));
+  const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'rdf-api-contract-')));
   const pool = testPool(new PGlite());
   let hub: TestAgent | undefined;
   let cleanup: (() => Promise<void>) | undefined;
@@ -124,6 +124,7 @@ export async function apiFixture({ port = 0, origin }: { port?: number; origin?:
       LOCAL_ADMIN_USERNAME: credentials.username,
       LOCAL_ADMIN_PASSWORD: credentials.password,
       APP_STORE_DIR: dir,
+      ARTIFACTS_DIR: path.join(dir, 'artifacts'),
       COOKIE_SECURE: 'false',
       OPS_SAMPLE_SECONDS: '0',
       ...(origin ? { FRONTEND_ORIGIN: origin } : {}),

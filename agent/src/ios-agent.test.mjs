@@ -7,13 +7,16 @@ import { iosAgentConfig } from './ios-agent.mjs';
 import { controlIosDevice } from './ios-control.mjs';
 import { iosWebDriver, iosWorkerRequest } from './ios-webdriver.mjs';
 
-test('one provisioned simulator and an authenticated TLS broker are required', () => {
+test('managed simulators are the default and existing UUID configuration remains valid', () => {
   const env = { AGENT_SERVER_URL: 'https://farm.example.test', AGENT_TOKEN: 'a'.repeat(48),
     AGENT_IOS_SIMULATOR_UDID: randomUUID(), AGENT_IOS_ISOLATION: 'trusted-lab-only',
     AGENT_STATE_DIR: '/var/lib/device-farm', AGENT_IOS_APPIUM_PATH: '/opt/appium/bin/appium', AGENT_IOS_APPIUM_HOME: '/opt/drivers' };
   const config = iosAgentConfig(env, 'darwin');
   assert.deepEqual(config.allowlist, [env.AGENT_IOS_SIMULATOR_UDID]);
   assert.equal(config.brokerUrl, 'wss://farm.example.test/agent/connect');
+  const managed = iosAgentConfig({ ...env, AGENT_IOS_SIMULATOR_UDID: undefined }, 'darwin');
+  assert.equal(managed.managed, true);
+  assert.equal(managed.allowlist, undefined);
   assert.throws(() => iosAgentConfig(env, 'linux'));
   for (const bad of [{ AGENT_SERVER_URL: 'http://farm.example.test' }, { AGENT_IOS_ISOLATION: '' },
     { NODE_TLS_REJECT_UNAUTHORIZED: '0' }, { AGENT_IOS_SIMULATOR_UDID: 'all' }, { AGENT_STATE_DIR: '../state' },

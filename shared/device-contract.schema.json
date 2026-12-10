@@ -182,6 +182,15 @@
           ],
           "maxLength": 64
         },
+        "runtimeStatus": {
+          "type": "string",
+          "enum": ["installed", "downloadable", "downloading"]
+        },
+        "runtimeInstallGiB": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200
+        },
         "sdkLevel": {
           "type": [
             "integer",

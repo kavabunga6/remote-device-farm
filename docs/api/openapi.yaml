@@ -3395,7 +3395,7 @@ paths:
     patch:
       operationId: patchAdminHostsByIdSettings
       tags: [ Administration ]
-      summary: Update node policy and slot limits
+      summary: Update node settings, including slot limits and the iOS disk reserve
       parameters:
         - name: id
           in: path
@@ -5852,7 +5852,7 @@ paths:
         firstMatch alternatives; duplicate keys are invalid. One matching alternative is
         selected from the bounded catalog before enqueueing, without parallel allocations.
         For Mobile Safari request browserName Safari with platformName iOS. This selects an
-        ios-simulator slot. The operator pins XCUITest and the simulator. Safari accepts no
+        ios-simulator slot. Select the iOS version with rdf:options.osVersion. Safari accepts no
         browserVersion, desktop profile or video recording option. Active simulator sessions
         also support the Appium orientation command with PORTRAIT and LANDSCAPE. For desktop workers,
         browserName is required (chrome, chromium, firefox or edge), browserVersion is exact,
@@ -5860,7 +5860,7 @@ paths:
         Chrome inventory and falls back to configured Chromium only when no Chrome candidate
         is visible. rdf:options is removed before worker forwarding. Binary, protocol and
         launch restrictions remain enforced by the own-worker gateway. Queue and start wait
-        share queueTimeoutMs (default 120000, maximum 300000). Disconnect cancels waiting
+        share queueTimeoutMs (default 120000, maximum 300000 for desktop or 3600000 for iOS). Disconnect cancels waiting
         work or durably stops an assignment. Default leases are managed at 300 seconds and
         renew on admitted commands; an explicit leaseTtlSeconds renews during establishment
         only and thereafter requires the existing farm lease API. The backend session ID is
@@ -6070,6 +6070,18 @@ components:
         browserVersion: { type: string }
         browserProfile: { type: string }
         osVersion: { type: string }
+        runtimeStatus:
+          type: string
+          enum: [installed, downloadable, downloading]
+          description: Installation status of a managed iOS runtime on this host.
+        runtimeInstallGiB:
+          type: integer
+          minimum: 0
+          maximum: 200
+          description: Estimated additional space needed to install the iOS runtime.
+        diskSpaceBlocked:
+          type: boolean
+          description: Current iOS storage is below the host's configured reserve plus any required installation space.
         model: { type: string }
         deviceType: { type: string }
         name: { type: string }
@@ -6129,7 +6141,8 @@ components:
             browserProfile: { type: string, minLength: 1, maxLength: 100 }
             leaseTtlSeconds: { type: integer, minimum: 30, maximum: 3600 }
             label: { type: string, maxLength: 60 }
-            queueTimeoutMs: { type: integer, minimum: 1, maximum: 300000, default: 120000 }
+            osVersion: { type: string, pattern: '^\d{1,2}\.\d{1,2}(\.\d{1,2})?$', description: Exact iOS runtime version for Safari. }
+            queueTimeoutMs: { type: integer, minimum: 1, maximum: 3600000, default: 120000, description: Desktop requests are limited to 300000 ms. }
             recordVideo: { type: boolean, default: false, description: Request private browser recording before driver establishment; requires video capability and artifact quota. }
     BrowserDevToolsIdentifier:
       type: string
@@ -6394,7 +6407,7 @@ components:
     DeviceCapabilityReason: {"type":"string","enum":["not-supported","android-version-unsupported","device-probe-unavailable"]}
     DeviceCapabilities: {"type":"array","maxItems":32,"uniqueItems":true,"items":{"$ref":"#/components/schemas/DeviceCapability"}}
     DeviceCapabilityReasons: {"type":"object","maxProperties":32,"additionalProperties":{"$ref":"#/components/schemas/DeviceCapabilityReason"}}
-    DeviceDescriptor: {"type":"object","additionalProperties":false,"oneOf":[{"properties":{"kind":{"enum":["usb-android"]},"platform":{"enum":["android"]}}},{"properties":{"kind":{"enum":["browser"]},"platform":{"enum":["web"]}}},{"properties":{"kind":{"enum":["ios-simulator"]},"platform":{"enum":["ios"]}}}],"required":["kind","platform","id","model","state","reason"],"properties":{"kind":{"$ref":"#/components/schemas/PhysicalDeviceKind"},"platform":{"$ref":"#/components/schemas/DevicePlatform"},"id":{"type":"string","minLength":1,"maxLength":100,"pattern":"^[^\\x00-\\x1f\\x7f]+$"},"model":{"type":"string","maxLength":100,"nullable":true},"state":{"$ref":"#/components/schemas/DeviceAvailability"},"reason":{"type":"string","maxLength":300,"nullable":true},"osVersion":{"type":"string","maxLength":64,"nullable":true},"sdkLevel":{"type":"integer","minimum":1,"maximum":1000,"nullable":true},"browserName":{"type":"string","enum":["chromium","chrome","firefox","edge"]},"browserVersion":{"type":"string","maxLength":100},"browserProfile":{"type":"string","maxLength":40},"capabilities":{"$ref":"#/components/schemas/DeviceCapabilities"},"capabilityReasons":{"$ref":"#/components/schemas/DeviceCapabilityReasons"}}}
+    DeviceDescriptor: {"type":"object","additionalProperties":false,"oneOf":[{"properties":{"kind":{"enum":["usb-android"]},"platform":{"enum":["android"]}}},{"properties":{"kind":{"enum":["browser"]},"platform":{"enum":["web"]}}},{"properties":{"kind":{"enum":["ios-simulator"]},"platform":{"enum":["ios"]}}}],"required":["kind","platform","id","model","state","reason"],"properties":{"kind":{"$ref":"#/components/schemas/PhysicalDeviceKind"},"platform":{"$ref":"#/components/schemas/DevicePlatform"},"id":{"type":"string","minLength":1,"maxLength":100,"pattern":"^[^\\x00-\\x1f\\x7f]+$"},"model":{"type":"string","maxLength":100,"nullable":true},"state":{"$ref":"#/components/schemas/DeviceAvailability"},"reason":{"type":"string","maxLength":300,"nullable":true},"osVersion":{"type":"string","maxLength":64,"nullable":true},"runtimeStatus":{"type":"string","enum":["installed","downloadable","downloading"]},"runtimeInstallGiB":{"type":"integer","minimum":0,"maximum":200},"sdkLevel":{"type":"integer","minimum":1,"maximum":1000,"nullable":true},"browserName":{"type":"string","enum":["chromium","chrome","firefox","edge"]},"browserVersion":{"type":"string","maxLength":100},"browserProfile":{"type":"string","maxLength":40},"capabilities":{"$ref":"#/components/schemas/DeviceCapabilities"},"capabilityReasons":{"$ref":"#/components/schemas/DeviceCapabilityReasons"}}}
     DeviceProviderState: {"type":"string","enum":["ready","unavailable","unknown"]}
     DeviceProviderCode: {"type":"string","enum":["inventory-unavailable","maintenance-unavailable","reconcile-unavailable"]}
     DeviceProviderStatus: {"type":"object","additionalProperties":false,"oneOf":[{"properties":{"kind":{"enum":["emulator","usb-android"]},"platform":{"enum":["android"]}}},{"properties":{"kind":{"enum":["browser"]},"platform":{"enum":["web"]}}},{"properties":{"kind":{"enum":["ios-simulator"]},"platform":{"enum":["ios"]}}}],"required":["kind","platform","status","code"],"properties":{"kind":{"$ref":"#/components/schemas/DeviceKind"},"platform":{"$ref":"#/components/schemas/DevicePlatform"},"status":{"$ref":"#/components/schemas/DeviceProviderState"},"code":{"type":"string","enum":["inventory-unavailable","maintenance-unavailable","reconcile-unavailable",null],"nullable":true}}}
@@ -6776,6 +6789,7 @@ components:
           type: number
         disabled:
           type: boolean
+        iosDiskReserveGiB: { type: integer, minimum: 0, maximum: 1024, default: 10 }
     patchAdminHostsByidSettingsResponseHostMetricsGpuTelemetryItem:
       type: object
       properties:
@@ -8025,6 +8039,33 @@ components:
     getHostsResponseHostsItemMetrics:
       type: object
       properties:
+        iosStorage:
+          type: object
+          additionalProperties: false
+          properties:
+            runtimeFreeGiB: { type: integer, minimum: 0 }
+            runtimeTotalGiB: { type: integer, minimum: 0 }
+            sessionFreeGiB: { type: integer, minimum: 0 }
+        iosRuntimes:
+          type: array
+          items:
+            type: object
+            required: [id, version, available]
+            additionalProperties: false
+            properties:
+              id: { type: string }
+              version: { type: string }
+              build: { type: string }
+              available: { type: boolean }
+        iosDependencies:
+          type: object
+          additionalProperties: false
+          properties:
+            macOS: { type: string }
+            xcode: { type: string }
+            node: { type: string }
+            appium: { type: string }
+            xcuitest: { type: string }
         agentVersion:
           type: string
         agentBuild:
@@ -8143,6 +8184,8 @@ components:
           nullable: true
         usedSlots:
           type: number
+        iosDiskReserveGiB: { type: integer, minimum: 0, maximum: 1024 }
+        iosActiveSessions: { type: integer, minimum: 0 }
         metrics:
           $ref: "#/components/schemas/getHostsResponseHostsItemMetrics"
         lastSeenAt:
@@ -8759,6 +8802,8 @@ components:
       properties:
         slotIndex:
           type: number
+          nullable: true
+          description: Null for an iOS session, which does not occupy an Android emulator slot.
         sessionId:
           type: string
         state:

@@ -13,6 +13,7 @@ import { hashPassword, newToken, tokenHash } from '../auth.js';
 import { profileField } from '../user-profile.js';
 import { transaction } from '../db.js';
 import { desiredNodePolicy, parseNodeSettings } from '../node-policy.js';
+import { iosDiskSpaceBlocked, isIosOnlyNode } from '../ios-node.js';
 import { listAgentInventory } from '../agent-inventory.js';
 import type { ServerContext } from '../server-context.js';
 import type { ImageManagement } from '../image-management.js';
@@ -68,6 +69,10 @@ export function registerAdminRoutes(app: Express, context: ServerContext, images
     const busy = await pool.query(
       "SELECT host_id,device_kind,device_id FROM sessions WHERE device_id IS NOT NULL AND state IN ('starting','running','stopping')");
     const taken = new Set(busy.rows.map(row => `${row.host_id}\u0000${row.device_kind}\u0000${row.device_id}`));
+    const iosActive = new Map<string, number>();
+    for (const row of busy.rows) if (row.device_kind === 'ios-simulator') {
+      iosActive.set(row.host_id, (iosActive.get(row.host_id) ?? 0) + 1);
+    }
     const isAdmin = hasPermission(current(res).user, 'nodes.view');
     // Users only see nodes that can take a session right now; offline and paused ones are an administrator's concern.
     const now = Date.now();
@@ -75,14 +80,19 @@ export function registerAdminRoutes(app: Express, context: ServerContext, images
       row.last_seen_at && now - new Date(String(row.last_seen_at)).getTime() <= 45_000 ? 'online' : 'offline' }));
     const visible = isAdmin ? liveRows : liveRows.filter(row => row.status === 'online' && row.disabled !== true);
     res.json({ hosts: visible.map(row => {
-      const full = hostJson(row);
+      const full = hostJson({ ...row, ios_active_sessions: iosActive.get(row.id) });
       // Users only need what decides whether a profile fits; addresses, hardware and telemetry are for administrators.
       const host = isAdmin ? full : { ...full, metrics: pickUserMetrics(full.metrics as Record<string, unknown>),
-        agentName: full.name, reportedSlots: full.slots, slotCap: null, manualSlots: full.slots };
+        agentName: full.name, reportedSlots: full.slots, slotCap: null, manualSlots: full.slots,
+        iosDiskReserveGiB: undefined, iosActiveSessions: undefined };
       return { ...host, devices: host.devices.map(item => {
         const device = item as Record<string, unknown>;
-        const state = taken.has(`${host.id}\u0000${device.kind}\u0000${device.id}`) && device.state === 'free' ? 'busy' : device.state;
-        return isAdmin ? { ...device, state } : { ...device, state, reason: null };
+        const occupied = taken.has(`${host.id}\u0000${device.kind}\u0000${device.id}`) ||
+          device.kind === 'ios-simulator' && device.runtimeStatus && iosActive.has(host.id);
+        const diskSpaceBlocked = row.status === 'online' && iosDiskSpaceBlocked(row, device);
+        const state = device.state === 'free' ? occupied ? 'busy' : diskSpaceBlocked ? 'unverified' : 'free' : device.state;
+        const reason = diskSpaceBlocked ? uiMessage('ios.storage.blocked') : device.reason;
+        return { ...device, state, reason: isAdmin ? reason : null };
       }) };
     }) });
   }));
@@ -93,10 +103,11 @@ export function registerAdminRoutes(app: Express, context: ServerContext, images
     const { rows } = await pool.query(
       `SELECT hs.slot_index AS "slotIndex",s.id AS "sessionId",s.state,s.started_at AS "startedAt",
               u.id AS "ownerId",u.display_name AS "ownerName",p.name AS "profileName"
-       FROM host_slots hs JOIN sessions s ON s.id=hs.session_id
+       FROM sessions s LEFT JOIN host_slots hs ON s.id=hs.session_id AND hs.host_id=s.host_id
        JOIN users u ON u.id=s.owner_user_id JOIN profiles p ON p.id=s.profile_id
-       WHERE hs.host_id=$1 AND s.state IN ('starting','running','stopping')
-       ORDER BY hs.slot_index`, [hostId]);
+       WHERE s.host_id=$1 AND s.state IN ('starting','running','stopping')
+         AND (hs.session_id IS NOT NULL OR s.device_kind='ios-simulator')
+       ORDER BY hs.slot_index,s.id`, [hostId]);
     res.json({ occupants: rows });
   }));
   app.patch('/api/admin/hosts/:id/settings', requireAuth, requireAdmin, route(async (req, res) => {
@@ -105,16 +116,16 @@ export function registerAdminRoutes(app: Express, context: ServerContext, images
       const existing = await client.query('SELECT * FROM hosts WHERE id=$1 AND removed_at IS NULL FOR UPDATE', [hostId]);
       if (!existing.rows[0]) throw new ApiError(404, 'not_found', uiMessage('ui.aa0a65c4fcfd', {}, 'en'));
       const settings = parseNodeSettings(req.body || {}, existing.rows[0]);
-      if (Number(existing.rows[0].agent_policy_version) < 1 &&
+      if (!isIosOnlyNode(existing.rows[0]) && Number(existing.rows[0].agent_policy_version) < 1 &&
           (settings.slotMode === 'dynamic' || settings.manualSlots > Number(existing.rows[0].slots))) {
         throw new ApiError(409, 'agent_upgrade_required', uiMessage('ui.d0ce9b3e8723', {}, 'en'));
       }
       const result = await client.query(
         `UPDATE hosts SET display_name=$2,slot_mode=$3,manual_slots=$4,slot_cpu=$5,
-          slot_memory_mb=$6,disabled=$7,policy_revision=policy_revision+1,
+          slot_memory_mb=$6,disabled=$7,ios_disk_reserve_gib=$8,policy_revision=policy_revision+1,
           applied_policy_revision=-1 WHERE id=$1 RETURNING *`,
         [hostId, settings.displayName, settings.slotMode, settings.manualSlots,
-         settings.slotCpu, settings.slotMemoryMb, settings.disabled]);
+         settings.slotCpu, settings.slotMemoryMb, settings.disabled, settings.iosDiskReserveGiB]);
       const desired = desiredNodePolicy(result.rows[0]);
       await client.query('UPDATE hosts SET slots=LEAST(slots,$2) WHERE id=$1', [hostId, desired.slots]);
     });
@@ -124,7 +135,9 @@ export function registerAdminRoutes(app: Express, context: ServerContext, images
       catch (error) { policyError = uiMessage('ui.735f9fe926a8'); }
     }
     const { rows } = await pool.query(
-      `SELECT h.*,(SELECT COUNT(*)::integer FROM host_slots hs WHERE hs.host_id=h.id AND hs.session_id IS NOT NULL) AS used_slots
+      `SELECT h.*,(SELECT COUNT(*)::integer FROM host_slots hs WHERE hs.host_id=h.id AND hs.session_id IS NOT NULL) AS used_slots,
+       (SELECT COUNT(*)::integer FROM sessions s WHERE s.host_id=h.id AND s.device_kind='ios-simulator'
+        AND s.state IN ('starting','running','stopping')) AS ios_active_sessions
        FROM hosts h WHERE h.id=$1`, [hostId]);
     res.json({ host: hostJson(rows[0]), policyError });
   }));

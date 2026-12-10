@@ -442,6 +442,8 @@ export class AgentHub {
           ? new ApiError(503, 'browser_devtools_unavailable', uiMessage('api.provider_unavailable'))
         : message.code === 'performance_busy'
           ? new ApiError(409, message.code, uiMessage('performance.busy'))
+        : message.code === 'ios_disk_space' && entry.action === 'start'
+          ? new ApiError(409, 'ios_disk_space', uiMessage('ios.storage.blocked'))
         : message.code === 'device_capability_unavailable' || message.code === 'capability_unavailable'
           ? new ApiError(409, 'device_capability_unavailable', uiMessage('api.device_capability_unavailable', {}, 'en'))
           : new Error(String(message.error || 'agent rejected command')));

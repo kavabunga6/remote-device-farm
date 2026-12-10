@@ -39,7 +39,7 @@ export function registerIosSessionRoutes(app: Express, context: ServerContext): 
     const params = req.body;
     if (!req.is('application/json') || !validIosControl(params))
       throw new ApiError(400, 'invalid_input', uiMessage('error.invalid'));
-    const { deadlineAt, timeoutMs } = sessionCommandDeadline(session, params.action === 'connect' ? 180000 : 15000);
+    const { deadlineAt, timeoutMs } = sessionCommandDeadline(session, params.action === 'connect' ? 240_000 : 15_000);
     context.activity.touch(session.id);
     const result = await runLeaseCommand(context, req, res, session, permissions, deadlineAt, signal =>
       hub.command(session.hostId, session.id, 'ios-control', params, timeoutMs, undefined, signal, deadlineAt));

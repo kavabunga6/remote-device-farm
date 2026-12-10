@@ -12,6 +12,7 @@ import type { ServerContext } from './server-context.js';
 import { assertProfileAllowed, sessionLimitFor } from './session-policy.js';
 import { matchesResource } from './resource-matching.js';
 import type { ResourceSelector } from './resource-selector.js';
+import { DEFAULT_IOS_DISK_RESERVE_GIB, iosDiskSpaceBlocked } from './ios-node.js';
 
 export const DEVICE_KINDS = PHYSICAL_DEVICE_KINDS;
 export type DeviceKind = PhysicalDeviceKind;
@@ -40,6 +41,7 @@ export async function createDeviceSession(
   const leaseTtlSeconds = parseLeaseTtlSeconds(input.leaseTtlSeconds);
   if (input.sessionId !== undefined && !isUuid(input.sessionId)) throw new ApiError(400, 'invalid_session_id', uiMessage('error.invalid'));
   const id = input.sessionId ?? randomUUID();
+  let iosDiskReserveGiB: number | undefined;
   const created = await transaction(pool, async client => {
     if (input.sessionId) {
       await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['device-session:' + id]);
@@ -86,6 +88,15 @@ export async function createDeviceSession(
       throw new ApiError(503, 'provider_unavailable', uiMessage('api.provider_unavailable', {}, 'en'));
     }
     if (device.state !== 'free') throw new ApiError(409, 'device_unavailable', uiMessage('ui.3ee4153300d6', { p0: String(device.state) }, 'en'));
+    if (iosDiskSpaceBlocked(row, device)) throw new ApiError(409, 'ios_disk_space', uiMessage('ios.storage.blocked'));
+    if (kind === 'ios-simulator' && row.metrics?.iosStorage) {
+      iosDiskReserveGiB = Number(row.ios_disk_reserve_gib ?? DEFAULT_IOS_DISK_RESERVE_GIB);
+    }
+    // Managed iOS runtimes are alternative launch targets sharing a single Mac slot.
+    // The host row lock serializes leases for different runtime IDs too.
+    if (kind === 'ios-simulator' && device.runtimeStatus && (await client.query(
+      "SELECT 1 FROM sessions WHERE host_id=$1 AND device_kind='ios-simulator' AND state IN ('starting','running','stopping') LIMIT 1", [hostId],
+    )).rowCount) throw new ApiError(409, 'device_unavailable', uiMessage('ui.6afc7bfc54b3', {}, 'en'));
     const available = normalizeCapabilities((row.provider_capabilities as Record<string, string[]> | null)?.[kind]);
     const capabilities = normalizeCapabilities(device.capabilities).filter(capability => available.includes(capability));
     if (input.selector && !matchesResource(input.selector, { ...normalizeDeviceMetadata({ ...device, kind, platform: devicePlatform(kind) }),
@@ -109,6 +120,7 @@ export async function createDeviceSession(
     }
     return true;
   });
-  if (created) launchSession(context, id, hostId, { kind, deviceSerial: deviceId });
+  if (created) launchSession(context, id, hostId, { kind, deviceSerial: deviceId,
+    ...(iosDiskReserveGiB !== undefined && { iosDiskReserveGiB }) });
   return id;
 }

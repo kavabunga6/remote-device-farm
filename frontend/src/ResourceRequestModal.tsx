@@ -3,7 +3,7 @@ import { api } from './api';
 import { t } from './i18n';
 import { Icon } from './icons';
 import { useAccess } from './permissions';
-import { DEVICE_STATE_LABEL } from './devices';
+import { DEVICE_STATE_LABEL, runtimeStatusLabel } from './devices';
 import { resourceKindLabel } from './resource-label';
 import type { ResourceKind, ResourceSelector } from './resource-api';
 import { useResourceRequest } from './useResourceRequest';
@@ -35,6 +35,8 @@ export function ResourceRequestModal({ onClose, onOpen, browserOnly = false, ios
   const matching = offered.filter(resource => Object.entries(effectiveFilters).every(([key, value]) => !value || resourceFieldValue(resource, key) === value));
   const selected = matching.find(resource => resource.id === target);
   const hasSelection = currentKind !== 'browser' || Boolean(effectiveFilters.browserName);
+  const diskBlocked = target ? selected?.diskSpaceBlocked : matching.length > 0 && matching.every(resource => resource.diskSpaceBlocked === true);
+  const canSubmit = allowed('sessions.create') && hasSelection && matching.length > 0 && (!target || selected) && !diskBlocked;
   const requirements = (nextKind: ResourceKind, nextFilters: Record<string, string>, nextTarget = '') =>
     (resources.find(resource => resource.id === nextTarget)?.selector ?? { kind: nextKind, ...Object.fromEntries(Object.entries(nextFilters).filter(([, value]) => value)) }) as ResourceSelector;
   const change = (nextKind: ResourceKind, nextFilters: Record<string, string>, nextTarget = '') => {
@@ -50,7 +52,7 @@ export function ResourceRequestModal({ onClose, onOpen, browserOnly = false, ios
   return <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) close(); }}>
     <div ref={dialogRef} tabIndex={-1} className="modal device-request-modal resource-request-modal" role="dialog" aria-modal="true" aria-labelledby="resource-heading" aria-describedby={browserOnly ? undefined : 'resource-description'}>
       <div className="modal-top"><div><h2 id="resource-heading">{t(iosOnly ? 'devices.kind.iosSimulator' : browserOnly ? 'dashboard.launchBrowser' : 'resources.title')}</h2>{!browserOnly && <p id="resource-description" className="modal-description">{t(currentKind === 'browser' ? 'resources.browserNotice' : 'resources.queueNotice')}</p>}</div><button type="button" className="icon-button" aria-label={t('ui.a7a4033657e8')} disabled={flow.busy || releasing} onClick={close}><Icon name="close" size={19}/></button></div>
-      <form className="device-request-form" onSubmit={event => { event.preventDefault(); if (allowed('sessions.create') && hasSelection && matching.length && (!target || selected)) void flow.submit(requirements(currentKind, effectiveFilters, target)); }}>
+      <form className="device-request-form" onSubmit={event => { event.preventDefault(); if (canSubmit) void flow.submit(requirements(currentKind, effectiveFilters, target)); }}>
         <div className="device-request-body">
         {flow.loading ? <p role="status">{t('ui.f416ed081b69')}</p> : !resources.length && !flow.error ? <p role="status">{t('resources.empty')}</p> : null}
         {!flow.request && !!offered.length && <fieldset className="resource-request-fields" disabled={flow.busy}>
@@ -64,14 +66,18 @@ export function ResourceRequestModal({ onClose, onOpen, browserOnly = false, ios
             if (value && !values.includes(value)) values.unshift(value);
             return values.length > 0 && <label key={field} className="device-request-field"><span>{fieldLabels[field]}</span><select value={value} onChange={event => change(currentKind, { ...preceding, [field]: event.target.value })}>{!concrete && <option value="">{t(currentKind === 'browser' && field === 'hostId' ? 'resources.anyHost' : 'browser.all')}</option>}{values.map(value => <option key={value} value={value}>{field === 'browserName' ? browserLabel({ browserName: value }) : field === 'profileId' ? offered.find(resource => resource.profileId === value)?.name || value : value}</option>)}</select></label>;
           })}
-          <label className="device-request-field device-request-field-wide"><span>{t('resources.target')}</span><select value={target} onChange={event => change(currentKind, effectiveFilters, event.target.value)}>{!singleSimulator && <option value="">{t(currentKind === 'browser' ? 'resources.autoTarget' : 'browser.all')}</option>}{matching.map(resource => <option key={resource.id} value={resource.id}>{resource.name} · {DEVICE_STATE_LABEL[resource.state] || t('ui.6d8e839d9f67')}</option>)}</select></label>
+          <label className="device-request-field device-request-field-wide"><span>{t(currentKind === 'ios-simulator' ? 'ios.runtime.title' : 'resources.target')}</span><select value={target} onChange={event => change(currentKind, effectiveFilters, event.target.value)}>{!singleSimulator && <option value="">{t(currentKind === 'browser' ? 'resources.autoTarget' : 'browser.all')}</option>}{matching.map(resource => <option key={resource.id} value={resource.id} disabled={resource.diskSpaceBlocked}>{[
+            resource.name, resource.kind === 'ios-simulator' && resource.osVersion,
+            runtimeStatusLabel(resource.runtimeStatus), resource.diskSpaceBlocked ? t('ios.storage.low') : DEVICE_STATE_LABEL[resource.state] || t('ui.6d8e839d9f67'),
+          ].filter(Boolean).join(' · ')}</option>)}</select></label>
         </fieldset>}
+        {!flow.request && diskBlocked && <p className="banner-error" role="status">{t('ios.storage.blocked')}</p>}
         {flow.request && <div role="status"><strong>{pending ? t('resources.waiting', { position: flow.request.position ?? '—' }) : flow.request.state === 'assigned' && !released ? t('resources.assigned') : t('resources.finished')}</strong><p>{t('resources.closeNotice')}</p></div>}
         {(flow.error || releaseError) && <p className="banner-error" role="alert">{flow.error || t('resources.failed')}</p>}
         </div>
         <div className="device-request-footer"><button type="button" className="button outline" disabled={flow.busy || releasing} onClick={close}>{t('ui.a7a4033657e8')}</button>
-          {!flow.request && <button type="submit" className="button primary" disabled={!allowed('sessions.create') || flow.loading || flow.busy || !hasSelection || !matching.length || !!target && !selected}>{flow.busy ? t('ui.4f5ff3d9ae22') : t('ui.c9d2fdd1623c')}</button>}
-          {!flow.request && !flow.loading && !resources.length && <button type="button" className="button outline" disabled={flow.loading || flow.busy || !allowed('sessions.create')} onClick={flow.retryCatalogue}>{t('ui.5189135a6110')}</button>}
+          {!flow.request && <button type="submit" className="button primary" disabled={flow.loading || flow.busy || !canSubmit}>{flow.busy ? t('ui.4f5ff3d9ae22') : t('ui.c9d2fdd1623c')}</button>}
+          {!flow.request && !flow.loading && (!resources.length || diskBlocked) && <button type="button" className="button outline" disabled={flow.loading || flow.busy || !allowed('sessions.create')} onClick={flow.retryCatalogue}>{t('ui.5189135a6110')}</button>}
           {pending && <button type="button" className="button" disabled={flow.busy} onClick={() => void flow.cancel()}>{t('ui.7c47f7292ba4')}</button>}
           {flow.request?.state === 'assigned' && flow.request.sessionId && !released && <><button type="button" className="button primary" onClick={() => onOpen(flow.request!.sessionId!)}>{t('ui.76e6c474e686')}</button>
             {flow.cancelling && allowed('sessions.stop') && <button type="button" className="button danger" disabled={releasing} onClick={() => { setReleasing(true); setReleaseError(false); void api.releaseSession(flow.request!.sessionId!).then(() => setReleased(true)).catch(() => setReleaseError(true)).finally(() => setReleasing(false)); }}>{t('ui.73cf3a18cd74')}</button>}</>}

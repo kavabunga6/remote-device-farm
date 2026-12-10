@@ -12,6 +12,8 @@
 .node-diagnostics dd small{display:block;color:var(--ui-muted);font-size:.75rem}
 .node-diagnostics-note{margin:0;color:var(--ui-muted);font-size:.75rem;line-height:1.5}
 .node-diagnostics .text-button{justify-self:start;white-space:normal;text-align:start}
+.node-ios-storage .node-capacity-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+.node-ios-storage .node-capacity-stats dd{font-size:.875rem}
 
 .node-gpu-samples{display:grid;gap:10px}.node-gpu-samples>div{display:grid;gap:3px}.node-gpu-samples strong{font-size:.8125rem}
 

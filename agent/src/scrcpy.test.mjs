@@ -237,6 +237,24 @@ test('scrcpy launch requests an IDR at least once per second', () => {
   assert.ok(args.includes('scid=0000002a'));
 });
 
+test('an encoder failure at 120 FPS retries the same device at 60 before falling back to screenshots', async () => {
+  const starts = [];
+  class FakeScrcpy extends ScrcpyStream {
+    async start() {
+      this.maxFps ??= 120;
+      starts.push(this.maxFps);
+      if (this.maxFps === 120) throw new Error('Unsupported encoder configuration');
+    }
+    async close() { this.closed = true; }
+  }
+  const manager = new StreamManager({ adb: {}, serverPath: '/unused', emit() {},
+    createScrcpyStream: options => new FakeScrcpy(options) });
+  try {
+    assert.equal((await manager.start('high-refresh', 'usb-device')).mode, 'scrcpy');
+    assert.deepEqual(starts, [120, 60]);
+  } finally { await manager.stop('high-refresh'); }
+});
+
 test('a scrcpy dimension packet waits for complete codec config before notifying viewers', async () => {
   const events = [];
   const stream = new ScrcpyStream({ sessionId: 'session-1', serial: 'emulator:5555', adb: {}, serverPath: '/unused', emit: event => events.push(event) });

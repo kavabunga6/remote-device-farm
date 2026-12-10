@@ -24,7 +24,7 @@ test('a server address and new token enroll exactly one node; forged IDs and rev
     for (const invalid of [[], { hostId: null }, { hostId: '' }]) assert.equal((await request('/api/admin/agents', 'POST', invalid, cookie)).status, 400);
     const issued = await request('/api/admin/agents', 'POST', {}, cookie); assert.equal(issued.status, 201);
     const { token, agent } = await issued.json();
-    const config = loadConfig({ AGENT_SERVER_URL: f.url, AGENT_TOKEN: token });
+    const config = loadConfig({ AGENT_SERVER_URL: f.url, AGENT_TOKEN: token, AGENT_SELF_CONTAINER_ID: 'agent-container' });
     assert.equal(config.agentId, agent.hostId); assert.equal(agent.hostId, agentIdForToken(token));
     assert.equal((await f.pool.query('SELECT 1 FROM hosts WHERE id=$1', [agent.hostId])).rowCount, 0);
     assert.equal((await f.pool.query('SELECT token_hash FROM agent_credentials WHERE host_id=$1', [agent.hostId])).rows[0].token_hash, tokenHash(token));

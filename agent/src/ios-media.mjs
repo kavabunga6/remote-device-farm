@@ -3,20 +3,22 @@ import { dirname, delimiter } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { randomUUID } from 'node:crypto';
 
+const VIDEO_FPS = '60';
+
 // Capture only the explicitly leased UDID. No display, microphone, or default
 // audio device is opened. Audio is opt-in on a dedicated simulator loopback.
 export function startIosMedia(slot, options, signal, launch = spawn) {
   const { idbPath, ffmpegPath, audioLoopback, env } = options;
   signal.throwIfAborted();
   const spawnOptions = { shell: false, env: { ...env, PATH: [dirname(idbPath), dirname(ffmpegPath), env.PATH].join(delimiter) } };
-  const capture = launch(idbPath, ['video-stream', '--udid', slot.udid, '--format', 'mjpeg', '--fps', '30', '--compression-quality', '0.9'],
+  const capture = launch(idbPath, ['video-stream', '--udid', slot.udid, '--format', 'mjpeg', '--fps', VIDEO_FPS, '--compression-quality', '0.9'],
     { ...spawnOptions, stdio: ['ignore', 'pipe', 'ignore'] });
   const audio = audioLoopback ? ['-thread_queue_size','64','-f','avfoundation','-i',':BlackHole 2ch',
     '-map','0:v:0','-map','1:a:0','-c:a','aac','-b:a','128k'] : ['-map','0:v:0','-an'];
   const mux = launch(ffmpegPath, ['-nostdin','-hide_banner','-loglevel','error','-fflags','+genpts',
-    '-probesize','64k','-analyzeduration','100000','-use_wallclock_as_timestamps','1','-framerate','30','-f','mjpeg','-i','pipe:0', ...audio,
-    '-vf','pad=ceil(iw/2)*2:ceil(ih/2)*2','-r','30',
-    '-c:v','h264_videotoolbox','-realtime','1','-pix_fmt','yuv420p','-b:v','8M','-g','12','-bf','0','-movflags','empty_moov+default_base_moof+frag_keyframe',
+    '-probesize','64k','-analyzeduration','100000','-use_wallclock_as_timestamps','1','-framerate',VIDEO_FPS,'-f','mjpeg','-i','pipe:0', ...audio,
+    '-vf','pad=ceil(iw/2)*2:ceil(ih/2)*2','-r',VIDEO_FPS,
+    '-c:v','h264_videotoolbox','-realtime','1','-pix_fmt','yuv420p','-b:v','8M','-g','24','-bf','0','-movflags','empty_moov+default_base_moof+frag_keyframe',
     '-flush_packets','1','-f','mp4','pipe:1'], { ...spawnOptions, stdio: ['pipe','pipe','ignore'] });
   const children = [capture, mux];
   const closed = Promise.all(children.map(child => new Promise(resolve => child.once('close', resolve))));

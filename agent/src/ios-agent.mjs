@@ -15,8 +15,9 @@ export function iosAgentConfig(env = process.env, platform = process.platform) {
   if (url.protocol !== 'wss:' || url.pathname !== '/agent/connect' || url.username || url.password || url.search || url.hash ||
       env.NODE_TLS_REJECT_UNAUTHORIZED === '0') throw new Error('A verified TLS broker is required');
   const agentId = agentIdentity(env);
+  const simulator = env.AGENT_IOS_SIMULATOR_UDID;
   if (!/^[\x21-\x7e]{32,4096}$/.test(env.AGENT_TOKEN ?? '') || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(agentId ?? '') ||
-      !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(env.AGENT_IOS_SIMULATOR_UDID ?? '')) throw new Error('Invalid iOS agent identity or simulator UDID');
+      simulator && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(simulator)) throw new Error('Invalid iOS agent identity or simulator UDID');
   function absolute(name) {
     const value = env[name];
     if (!value || value === '/' || !path.posix.isAbsolute(value) || path.posix.normalize(value) !== value || /[\x00-\x1f\x7f\\]/.test(value)) throw new Error('Invalid path: ' + name);
@@ -30,7 +31,7 @@ export function iosAgentConfig(env = process.env, platform = process.platform) {
   const name = env.AGENT_NAME || os.hostname();
   if (name.length > 120 || /[\x00-\x1f\x7f]/.test(name)) throw new Error('Invalid iOS agent name');
   return { ...media, audioLoopback: Boolean(env.AGENT_IOS_AUDIO_LOOPBACK), brokerUrl: url.href, agentId, token: env.AGENT_TOKEN, name, stateDir,
-    allowlist: [env.AGENT_IOS_SIMULATOR_UDID], appiumPath: absolute('AGENT_IOS_APPIUM_PATH'),
+    ...(simulator ? { allowlist: [simulator] } : { managed: true }), appiumPath: absolute('AGENT_IOS_APPIUM_PATH'),
     appiumHome: absolute('AGENT_IOS_APPIUM_HOME'), workDir: path.posix.join(stateDir, 'work'),
     heartbeatMs: 10000, maintenanceMs: 5000, disconnectGraceMs: 20000, reconnectMs: 1000,
     registrationTimeoutMs: 10000, shutdownTimeoutMs: 180000, maxPending: 64 };
@@ -49,20 +50,26 @@ export function createIosAgent(config, provider = new IosSimulatorProvider({ ...
     closeChannels: () => { for (const entry of provider.sessions.values()) entry.media?.stop(); },
     pendingCleanup: source => [...source.sessions].filter(([, entry]) => entry.cleanupPending && !entry.stopping).map(([id]) => id),
     capabilities: () => provider.capabilities,
+    metrics: () => ({ iosDependencies: provider.runtime.versions, iosRuntimes: provider.runtime.installedRuntimes,
+      iosStorage: provider.runtime.storage, diskFreeGb: provider.runtime.storage?.runtimeFreeGiB,
+      diskTotalGb: provider.runtime.storage?.runtimeTotalGiB }),
     device: (device, session, cleaning) => device.state === 'quarantined' ? device :
       { ...device, state: cleaning ? 'cleaning' : session ? 'busy' : device.state },
     dispatch({ sessionId, action, deadlineAt, message, job }) {
       const entry = provider.sessions.get(sessionId);
       if (!entry || !provider.describe(entry).ready) throw new Error('Simulator unavailable');
       job.entry = entry;
+      const maxCommandMs = action === 'ios-control' && message.params?.action === 'connect' ? 240_000 : 180_000;
       const signal = action === 'ios-control' || apps.includes(action) || diagnostics.includes(action)
-        ? AbortSignal.any([job.abort.signal, AbortSignal.timeout(Math.max(0, Math.min(180000, deadlineAt - Date.now())))])
+        ? AbortSignal.any([job.abort.signal, AbortSignal.timeout(Math.max(0, Math.min(maxCommandMs, deadlineAt - Date.now())))])
         : job.abort.signal;
       return provider.ops[action](entry, message.params ?? {}, { sessionId, deadlineAt, signal });
     },
   };
   const runtime = createResourceAgentRuntime({ provider, config, protocol });
-  return createResourceAgentConnection({ config, runtime });
+  return createResourceAgentConnection({ config, runtime,
+    commandErrorCode: (action, error) => action === 'start' && ['ios_disk_space', 'ENOSPC'].includes(error?.code)
+      ? 'ios_disk_space' : undefined });
 }
 
 async function main() {
@@ -79,7 +86,11 @@ async function main() {
   try {
     await Promise.race([agent.start(), agent.done]);
     return (await agent.done).exitCode;
-  } catch { await agent.stop('startup-failed'); return 1; }
+  } catch (error) {
+    console.error('iOS agent startup failed:', error.message);
+    await agent.stop('startup-failed');
+    return 1;
+  }
   finally { lock.close(); process.removeListener('SIGINT', stop); process.removeListener('SIGTERM', stop); }
 }
 

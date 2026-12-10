@@ -43,6 +43,8 @@ export function HostCard({ host, canManage = false, className = '', layout = 'ca
   const availableMemory = gpu.telemetryFresh ? host.availableMemoryMb ?? host.freeMemoryMb : undefined;
   const freeDisk = gpu.telemetryFresh ? host.diskFreeGb : undefined;
   const runnable = emulatorAvailable(host);
+  const iosOnly = host.providers?.some(provider => provider.kind === 'ios-simulator') &&
+    !host.providers.some(provider => provider.kind === 'emulator');
   const gpuName = host.gpuModel || host.gpuVendor ||
     (host.gpuPresent ? t('ui.35731beb667a') : host.gpuPresent === false ? t('ui.43687686a7cc') : t('ui.76848548e29c'));
   const cpuUsed = gpu.telemetryFresh ? percent(host.cpuUsagePercent) : null;
@@ -66,7 +68,10 @@ export function HostCard({ host, canManage = false, className = '', layout = 'ca
       <div className="host-spec" data-resource="disk"><span>{t('ui.cd9bad6b5a92')}{diskUsed != null && <b title={t('ui.843bf7929e82')} aria-label={t('copy.HostCard.058b7fd9', { p0: diskUsed })}>{diskUsed}%</b>}</span><div><strong>{host.diskTotalGb == null ? t('ui.76848548e29c') : t('ui.38299421d537', { p0: host.diskTotalGb })}</strong><small>{freeDisk == null ? t('ui.ace019c5938b') : t('ui.78df6bb62418', { p0: freeDisk })}</small></div><div className="host-meters">{diskUsed != null && <Meter value={diskUsed} label={t('ui.843bf7929e82')}/>}</div></div>
     </div>
     <NodeProviderStatus host={host} failuresOnly />
-    {footer}
+    {iosOnly ? <div className="host-card-footer"><div className="host-capacity">
+      <div><strong>{t('devices.kind.iosSimulator')}</strong>{host.iosActiveSessions != null &&
+        <span>{t('ui.80384178a7df')} <b>{host.iosActiveSessions}</b></span>}</div>
+    </div></div> : footer}
   </article>;
 }
 

@@ -1,5 +1,5 @@
 import { diagnostic } from './diagnostics.mjs';
-import { RESET_VIDEO_CONTROL_MESSAGE, scrcpyServerArgs, SocketReader, parseMediaHeader, parseAudioCodecHeader, shouldRetryAac, encodeTouchEvent, encodeKeyPress, encodeTextInput, connectPort, within, connectVideoPortWithHandshake } from './scrcpy-protocol.mjs';
+import { DEFAULT_SCRCPY_FPS, HIGH_SCRCPY_FPS, RESET_VIDEO_CONTROL_MESSAGE, scrcpyDisplayFps, scrcpyServerArgs, SocketReader, parseMediaHeader, parseAudioCodecHeader, shouldRetryAac, encodeTouchEvent, encodeKeyPress, encodeTextInput, connectPort, within, connectVideoPortWithHandshake } from './scrcpy-protocol.mjs';
 export { scrcpyServerArgs, SocketReader, parseMediaHeader, parseAudioCodecHeader, shouldRetryAac, encodeTouchEvent, encodeKeyPress, encodeTextInput, connectPort, within, connectVideoPortWithHandshake } from './scrcpy-protocol.mjs';
 import { spawn } from 'node:child_process';
 import { access } from 'node:fs/promises';
@@ -11,9 +11,19 @@ import { TouchGeometryCache, parseTouchGeometryChange } from './touch-geometry.m
 const KEYFRAME_PROBE_TIMEOUT_MS = 4000;
 const isControlStream = stream => stream instanceof ScrcpyStream || stream?.mode === 'emulator-rtc';
 
+async function detectScrcpyFps(adb, serial) {
+  for (const command of [['shell', 'cmd', 'display', 'get-displays'], ['shell', 'dumpsys', 'display']]) {
+    const result = await adb.run(serial, command, { timeoutMs: 2000, maxOutputBytes: 512 * 1024 }).catch(() => null);
+    if (result?.exitCode !== 0) continue;
+    const fps = scrcpyDisplayFps(result.stdout);
+    if (fps != null) return fps;
+  }
+  return DEFAULT_SCRCPY_FPS;
+}
+
 export class ScrcpyStream {
   constructor({ sessionId, serial, adb, serverPath, emit, canEmitVideo = () => true,
-    audioEnabled = false, audioCodec = 'opus', audioOnly = false, onFailure, onAudioFailure, createProcess = spawn,
+    audioEnabled = false, audioCodec = 'opus', audioOnly = false, maxFps, onFailure, onAudioFailure, createProcess = spawn,
     createEmulatorTouch = options => new EmulatorTouchController(options),
     maxInputAgeMs = 500, now = Date.now }) {
     this.sessionId = sessionId;
@@ -25,6 +35,7 @@ export class ScrcpyStream {
     this.audioEnabled = audioEnabled;
     this.audioCodec = audioCodec;
     this.audioOnly = audioOnly;
+    this.maxFps = maxFps;
     this.createProcess = createProcess;
     this.closed = false;
     this.videoConfig = null;
@@ -56,7 +67,10 @@ export class ScrcpyStream {
   async start() {
     await access(this.serverPath);
     await this.adb.connect(this.serial);
-    if (!this.audioOnly) void this.startNativeTouch();
+    if (!this.audioOnly) {
+      this.maxFps ??= await detectScrcpyFps(this.adb, this.serial);
+      void this.startNativeTouch();
+    }
     this.scid = crypto.randomBytes(4).readUInt32BE(0) & 0x7fffffff;
     this.deviceServerPath = `/data/local/tmp/rdf-scrcpy-${this.scid.toString(16).padStart(8, '0')}.jar`;
     const pushed = await this.adb.run(this.serial, ['push', this.serverPath, this.deviceServerPath], { timeoutMs: 30000 });
@@ -66,7 +80,7 @@ export class ScrcpyStream {
     if (forwarded.exitCode !== 0) throw new Error(forwarded.stderr || diagnostic('scrcpy.ce97c9716d'));
     this.port = Number(forwarded.stdout.trim());
     if (!Number.isInteger(this.port) || this.port < 1 || this.port > 65535) throw new Error(diagnostic('scrcpy.7ff723e956'));
-    const args = scrcpyServerArgs(this.serial, this.deviceServerPath, this.scid, this.audioCodec, this.audioOnly);
+    const args = scrcpyServerArgs(this.serial, this.deviceServerPath, this.scid, this.audioCodec, this.audioOnly, this.maxFps);
     this.process = this.createProcess('adb', args, { shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     this.process.stdout.on('data', data => this.observeDisplayOutput(data, 'stdout'));
     this.process.stderr.on('data', data => {
@@ -506,13 +520,13 @@ export class StreamManager {
       if (startup) throw new Error(diagnostic('scrcpy.6431866ac8'));
       return true;
     };
-    const makeStream = (audioCodec) => {
+    const makeStream = (audioCodec, maxFps) => {
       const scrcpy = this.createScrcpyStream({ sessionId, serial, adb: this.adb, serverPath: this.serverPath,
         emit: event => {
           if (this.streams.get(sessionId) === scrcpy ||
               (startup && !startup.closed && this.streams.get(sessionId) === startup)) this.emit(event);
         },
-        canEmitVideo: this.canEmitVideo, audioCodec,
+        canEmitVideo: this.canEmitVideo, audioCodec, maxFps,
         onAudioFailure: () => {
           void this.restoreEmulatorAudio(sessionId, serial, scrcpy);
         },
@@ -520,6 +534,7 @@ export class StreamManager {
           if (this.streams.get(sessionId) !== scrcpy) return;
           console.warn(diagnostic('scrcpy.fadeeda20f', { p0: sessionId, p1: error.message }));
           const replacement = this.screenshotStream(sessionId, serial);
+          if (scrcpy.maxFps === HIGH_SCRCPY_FPS) replacement.maxFps = DEFAULT_SCRCPY_FPS;
           this.streams.set(sessionId, replacement);
           this.scheduleScrcpyRetry(sessionId, serial, replacement);
           if (this.audio.get(sessionId) && !this.emulatorAudio.has(sessionId)) {
@@ -529,9 +544,11 @@ export class StreamManager {
       return scrcpy;
     };
     let failure;
-    for (const codec of ['opus', 'aac']) {
+    let codec = 'opus';
+    let maxFps = fallback?.maxFps;
+    for (;;) {
       if (cancelled()) return { mode: 'screenshots' };
-      const scrcpy = makeStream(codec);
+      const scrcpy = makeStream(codec, maxFps);
       if (startup) startup.candidate = scrcpy;
       try {
         await scrcpy.start();
@@ -555,6 +572,12 @@ export class StreamManager {
         if (cancelled()) return { mode: 'screenshots' };
         if (codec === 'opus' && shouldRetryAac(error)) {
           console.warn(diagnostic('scrcpy.ad803193a1', { p0: sessionId }));
+          codec = 'aac';
+          maxFps = scrcpy.maxFps ?? maxFps;
+          continue;
+        }
+        if (scrcpy.maxFps === HIGH_SCRCPY_FPS && maxFps !== DEFAULT_SCRCPY_FPS) {
+          maxFps = DEFAULT_SCRCPY_FPS;
           continue;
         }
         break;
@@ -562,6 +585,7 @@ export class StreamManager {
     }
     if (cancelled()) return { mode: 'screenshots' };
     const activeFallback = fallback || this.screenshotStream(sessionId, serial);
+    activeFallback.maxFps = maxFps;
     this.streams.set(sessionId, activeFallback);
     this.scheduleScrcpyRetry(sessionId, serial, activeFallback);
     if (this.audio.get(sessionId) && !this.emulatorAudio.has(sessionId)) {

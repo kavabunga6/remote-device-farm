@@ -30,6 +30,9 @@ export function storedStartupProgress(value: unknown): StartupProgress | null {
 
 /** Public failure reasons are fixed product messages, never Docker output or image credentials. */
 export function startupFailureMessage(progress: unknown, error?: unknown): string {
+  if (error instanceof Error && (error as { code?: string }).code === 'ios_disk_space') {
+    return uiMessage('ios.storage.blocked');
+  }
   if (error instanceof Error && error.message === 'Emulator container stopped before Android finished booting') {
     return uiMessage('ui.b5ef4c66e768');
   }

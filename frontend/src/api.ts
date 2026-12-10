@@ -55,6 +55,9 @@ export interface LiveHostTelemetry {
 export type DeviceKind = PhysicalDeviceKind;
 export type DeviceState = DeviceAvailability | string;
 export type HostDevice = DeviceDescriptor;
+type IosDependencies = Partial<Record<'macOS' | 'xcode' | 'node' | 'appium' | 'xcuitest', string>>;
+type IosStorage = { runtimeFreeGiB?: number; runtimeTotalGiB?: number; sessionFreeGiB?: number };
+type IosRuntime = { id: string; version: string; build?: string; available: boolean };
 
 export interface Host extends LiveHostTelemetry {
   providers?: DeviceProviderStatus[];
@@ -99,6 +102,11 @@ export interface Host extends LiveHostTelemetry {
   displayName: string | null;
   activeSessions: number;
   architecture?: string;
+  iosDependencies?: IosDependencies;
+  iosStorage?: IosStorage;
+  iosRuntimes?: IosRuntime[];
+  iosDiskReserveGiB?: number;
+  iosActiveSessions?: number;
   gpuCapabilities?: ('cuda' | 'gpu')[];
   nvidiaGpuAvailable?: boolean;
   driGpuAvailable?: boolean;
@@ -125,6 +133,8 @@ interface HostPayload {
   reportedSlots: number;
   slotCap: number | null;
   usedSlots: number;
+  iosDiskReserveGiB?: number;
+  iosActiveSessions?: number;
   metrics?: LiveHostTelemetry & {
     privilegedEmulatorsAllowed?: boolean;
     cpuCores?: number;
@@ -148,6 +158,9 @@ interface HostPayload {
     nvidiaGpuAvailable?: boolean;
     driGpuAvailable?: boolean;
     architecture?: string;
+    iosDependencies?: IosDependencies;
+    iosStorage?: IosStorage;
+    iosRuntimes?: IosRuntime[];
     environmentType?: Host['environmentType'];
     virtualizationType?: string;
     agentRuntime?: Host['agentRuntime'];
@@ -185,13 +198,16 @@ function hostFromPayload(host: HostPayload): Host {
     maxSessions: host.slots,
     reportedSlots: host.reportedSlots, slotCap: host.slotCap,
     activeSessions: host.usedSlots, architecture: host.metrics?.architecture,
+    iosDependencies: host.metrics?.iosDependencies,
+    iosStorage: host.metrics?.iosStorage, iosRuntimes: host.metrics?.iosRuntimes,
+    iosDiskReserveGiB: host.iosDiskReserveGiB, iosActiveSessions: host.iosActiveSessions,
     gpuCapabilities: host.metrics?.gpuCapabilities,
     nvidiaGpuAvailable: host.metrics?.nvidiaGpuAvailable, driGpuAvailable: host.metrics?.driGpuAvailable, lastSeenAt: host.lastSeenAt,
   };
 }
 
 export interface NodeOccupant {
-  slotIndex: number;
+  slotIndex: number | null;
   sessionId: string;
   state: SessionStatus;
   startedAt: string | null;
@@ -214,6 +230,7 @@ export interface NodeSettingsInput {
   slotCpu: number;
   slotMemoryMb: number;
   disabled: boolean;
+  iosDiskReserveGiB?: number;
 }
 
 export interface SessionLaunchOptions {

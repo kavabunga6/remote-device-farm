@@ -9,6 +9,7 @@ import type { Config } from './config.js';
 import { validateContainerEnv } from './container-env.js';
 import { cleanPhysicalDevices } from './physical-devices.js';
 import { storedStartupProgress, type StartupProgress } from './startup-progress.js';
+import { DEFAULT_IOS_DISK_RESERVE_GIB } from './ios-node.js';
 
 export class ApiError extends Error {
   constructor(public readonly status: number, public readonly code: string, message: string) { super(message); }
@@ -139,6 +140,7 @@ export function hostJson(row: Record<string, unknown>) {
   const slotCap = row.slot_cap == null ? null : Number(row.slot_cap);
   const policySupported = Number(row.agent_policy_version) >= 1;
   const disabled = row.disabled === true;
+  const providers = normalizeProviderStatuses(row.provider_status);
   return {
     id: String(row.id), name: String(row.display_name || row.name),
     agentName: String(row.name), displayName: row.display_name == null ? null : String(row.display_name),
@@ -148,7 +150,11 @@ export function hostJson(row: Record<string, unknown>) {
     slotMemoryMb: Number(row.slot_memory_mb ?? 4096), disabled, policySupported, imageBuilder: row.image_builder === true,
     policyPending: policySupported && Number(row.applied_policy_revision) !== Number(row.policy_revision),
     usedSlots: Number(row.used_slots || 0), metrics: row.metrics || {}, devices: cleanPhysicalDevices(row.devices),
-    providers: normalizeProviderStatuses(row.provider_status),
+    providers,
+    ...(providers.some(provider => provider.kind === 'ios-simulator') && {
+      iosDiskReserveGiB: Number(row.ios_disk_reserve_gib ?? DEFAULT_IOS_DISK_RESERVE_GIB),
+      iosActiveSessions: Number(row.ios_active_sessions ?? 0),
+    }),
     lastSeenAt: row.last_seen_at ? new Date(String(row.last_seen_at)).toISOString() : null,
   };
 }

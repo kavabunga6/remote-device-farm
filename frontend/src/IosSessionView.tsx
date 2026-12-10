@@ -7,6 +7,7 @@ import type { SessionPageProps } from './SessionPage';
 import { ResourceWorkspace } from './ResourceWorkspace';
 import { useSessionWorkspaceMode } from './useSessionWorkspace';
 import { IosSimulatorScreen } from './IosSimulatorScreen';
+import { StreamFpsToggle } from './StreamFps';
 import { IosAppsPanel } from './IosAppsPanel';
 import { IosInspector } from './IosInspector';
 import { IosCrashes } from './IosCrashes';
@@ -29,6 +30,7 @@ export function IosSessionView(props: SessionPageProps & { initialSession: Devic
   const [session, setSession] = useState(props.initialSession);
   const [connected, setConnected] = useState(false);
   const [muted, setMuted] = useState(true);
+  const [showFps, setShowFps] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const [visible, setVisible] = useState(document.visibilityState === 'visible');
@@ -75,7 +77,7 @@ export function IosSessionView(props: SessionPageProps & { initialSession: Devic
     const controller = new AbortController(); command.current = controller; setError(false); setBusy(true);
     try {
       const result = await apiRequest<{ available: boolean }>('/sessions/' + encodeURIComponent(sessionId) + '/ios/control',
-        { method: 'POST', body: JSON.stringify(input), signal: controller.signal, timeoutMs: input.action === 'connect' ? 185000 : 18000 });
+        { method: 'POST', body: JSON.stringify(input), signal: controller.signal, timeoutMs: input.action === 'connect' ? 245_000 : 18_000 });
       if (!controller.signal.aborted) { setConnected(result.available); if (input.action === 'text') setText(''); }
     } catch (cause) {
       if (!controller.signal.aborted) {
@@ -110,12 +112,13 @@ export function IosSessionView(props: SessionPageProps & { initialSession: Devic
     onBack={props.onBack} onRelease={allowed && can(user, 'sessions.stop') ? () => props.onRelease(session) : undefined}
     toolIds={toolIds} toolTabs={toolTabs} toolbar={<>
       <div className="browser-viewer-status" role="status">{t(connected && manual ? 'browser.connected' : 'browser.readOnly')}</div>
+      {video && <StreamFpsToggle enabled={showFps} onToggle={() => setShowFps(value => !value)}/>}
       {video && session.capabilities?.includes('audio') && <button className="button outline" aria-pressed={!muted}
         aria-label={t(muted ? 'ui.e94b876c3606' : 'ui.3a8735ac215d')} onClick={() => setMuted(value => !value)}>
         <Icon name={muted ? 'volumeOff' : 'volume'} size={16}/></button>}
       {manual && !connected && <button className="button primary ios-connect" disabled={busy} onClick={() => void send({ action: 'connect' })}>{t('browser.connect')}</button>}
     </>} notices={error && <p className="banner-error" role="alert">{t('api.provider_unavailable')}</p>}
-    renderScreen={shown => <IosSimulatorScreen sessionId={sessionId} muted={muted} live={video} active={Boolean(shown && visible && running && (video || session.capabilities?.includes('screenshot')))}
+    renderScreen={shown => <IosSimulatorScreen sessionId={sessionId} muted={muted} live={video} showFps={showFps} active={Boolean(shown && visible && running && (video || session.capabilities?.includes('screenshot')))}
       connected={Boolean(connected && manual)} onGesture={g => void send('direction' in g ? { action: 'swipe', ...g } : { action: 'tap', ...g })}/>}
     renderTools={tools => <>
       {tools.render('ios-controls', <div className="browser-tools-content">

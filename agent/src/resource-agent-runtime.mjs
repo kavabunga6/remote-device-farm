@@ -100,7 +100,7 @@ export function createResourceAgentRuntime({ provider, config, protocol, logger 
     const bySlot = new Map(activeSessions.map(session => [session.deviceSerial, session]));
     const available = healthy && !draining && !closing;
     return { type, hostId: config.agentId, name: config.name, slots: 0,
-      metrics: { architecture: process.arch, kvm: false, cpuCores: os.cpus().length, memoryTotalMb: Math.floor(os.totalmem() / 1024 / 1024) },
+      metrics: { architecture: process.arch, kvm: false, cpuCores: os.cpus().length, memoryTotalMb: Math.floor(os.totalmem() / 1024 / 1024), ...protocol.metrics?.() },
       activeSessions, providers: [{ kind: protocol.kind, platform: protocol.platform, capabilities: protocol.capabilities(activeSessions),
         status: available ? 'ready' : 'unavailable', code: healthy ? null : 'inventory-unavailable',
         devices: available ? devices.map(device => {

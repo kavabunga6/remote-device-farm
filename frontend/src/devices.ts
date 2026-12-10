@@ -20,6 +20,8 @@ export const DEVICE_STATE_LABEL: Record<string, string> = {
   get unauthorized() { return t('ui.c617bb37a2ff'); }, get offline() { return t('ui.b528560dd90f'); },
 };
 export const deviceStateLabel = (state: DeviceState): string => DEVICE_STATE_LABEL[state] ?? state;
+const runtimeLabels = { installed: 'ios.runtime.installed', downloadable: 'ios.runtime.downloadable', downloading: 'ios.runtime.downloading' } as const;
+export const runtimeStatusLabel = (status: HostDevice['runtimeStatus']) => status && t(runtimeLabels[status]);
 
 /** Ignore provider capacity records and normalize inventory-backed resources. */
 export function physicalDevices(value: unknown): HostDevice[] {

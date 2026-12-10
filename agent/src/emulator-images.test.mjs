@@ -9,7 +9,7 @@ import { ImageJobStore } from './emulator-image-job-store.mjs';
 import { EmulatorImages, CONTEXT_FILES, buildProgress, hostAbi, tarArchive } from './emulator-images.mjs';
 
 const evidence = { version: 1, imageId:'sha256:test-image', checks: { off: Object.fromEntries(['bootCompleted','adbSecure','unauthorizedAdb','rendererVerified','deviceVerified','resourcesVerified'].map(k=>[k,true])) } };
-const testedImages = options => new EmulatorImages({ verify: async()=>structuredClone(evidence), builder: { build: async (tag, args, { contextTar, target, onLine, signal }) => {
+const testedImages = options => new EmulatorImages({ abi: 'x86_64', verify: async()=>structuredClone(evidence), builder: { build: async (tag, args, { contextTar, target, onLine, signal }) => {
   const query = new URLSearchParams({ t: tag, rm: '1', forcerm: '1', buildargs: JSON.stringify(args), ...(target ? { target } : {}) });
   await options.docker.request('POST', '/build?' + query, undefined, { rawBody: contextTar, contentType: 'application/x-tar', signal, onJsonEvent: event => { for (const line of String(event.stream ?? '').split(/\r?\n/)) if (line.trim()) onLine(line.trim()); } });
 } }, ...options });
@@ -487,7 +487,7 @@ test('catalog cache follows proxy settings and build credentials never enter sna
 test('queued builds carry their proxy snapshot and redact its password on both output and failure', async () => {
   const proxy = { url: 'http://proxy.example:3128', username: 'builder', password: 'private-job-proxy-value' };
   let observed;
-  const images = new EmulatorImages({ docker: fakeDocker(), builder: { build: async (_image, _args, options) => {
+  const images = new EmulatorImages({ docker: fakeDocker(), abi: 'x86_64', builder: { build: async (_image, _args, options) => {
     if (options.target === 'tools') return;
     observed = options.proxy; options.onLine('upstream ' + proxy.password);
     throw new Error('upstream ' + encodeURIComponent(proxy.password));

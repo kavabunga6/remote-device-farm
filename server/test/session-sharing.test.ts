@@ -63,7 +63,14 @@ async function harness() {
     setViewerTransport: () => {},
     addViewer: (_sessionId: string, hostId: string) => { assert.equal(hostId, 'host-1'); viewers.push(hostId); },
     requestKeyframe: (_sessionId: string, hostId: string) => { assert.equal(hostId, 'host-1'); return true; },
-    onSessionClosed: (listener: (id: string) => void) => { closedListeners.push(listener); },
+    onSessionClosed: (listener: (id: string) => void) => {
+      closedListeners.push(listener);
+      return () => {
+        const index = closedListeners.indexOf(listener);
+        if (index >= 0) closedListeners.splice(index, 1);
+      };
+    },
+    onDevTools: () => () => {},
     command: async (hostId: string, _id: string, action: string, params: unknown) => { assert.equal(hostId, 'host-1'); commands.push({ action, params });
       if (action === 'rtc-capabilities') return { available: true, iceServers: [] };
       if (action === 'rtc-offer') return { description: { type: 'answer', sdp: 'synthetic-answer' } };
@@ -496,7 +503,18 @@ test('an expired share stops WebRTC while the viewer is unable to acknowledge cl
 
 test('session end notifies the share module and shared access stays limited to viewer routes', async () => {
   const h = await harness();
-  try { assert.equal(h.closedListeners.length, 1); } finally { await h.close(); }
+  let socket: WebSocket | undefined;
+  try {
+    const { body } = await h.share();
+    h.state.actor = FRIEND;
+    await h.redeem(body.token);
+    socket = new WebSocket(`ws://127.0.0.1:${h.port}/api/sessions/${SID}/stream`);
+    await once(socket, 'open', { signal: AbortSignal.timeout(2000) });
+    const closed = once(socket, 'close', { signal: AbortSignal.timeout(2000) });
+    for (const listener of h.closedListeners) listener(SID);
+    assert.equal((await closed)[0], 4003);
+    assert.equal((await h.db.query('SELECT id FROM session_shares WHERE session_id=$1', [SID])).rows.length, 0);
+  } finally { socket?.terminate(); await h.close(); }
   const files: string[] = [];
   for (const dir of ['src', 'src/routes']) for (const name of await readdir(new URL(`../${dir}/`, import.meta.url))) if (name.endsWith('.ts')) files.push(`${dir}/${name}`);
   const users: string[] = [];
