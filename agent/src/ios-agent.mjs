@@ -24,13 +24,14 @@ export function iosAgentConfig(env = process.env, platform = process.platform) {
     return value;
   }
   const stateDir = absolute('AGENT_STATE_DIR');
+  const tlsPinFile = env.AGENT_IOS_TLS_PIN_FILE === undefined ? undefined : absolute('AGENT_IOS_TLS_PIN_FILE');
   const mediaEnabled = Boolean(env.AGENT_IOS_IDB_PATH || env.AGENT_IOS_FFMPEG_PATH);
   const media = mediaEnabled ? { idbPath: absolute('AGENT_IOS_IDB_PATH'), ffmpegPath: absolute('AGENT_IOS_FFMPEG_PATH') } : {};
   if (env.AGENT_IOS_AUDIO_LOOPBACK && (!mediaEnabled || env.AGENT_IOS_AUDIO_LOOPBACK !== 'BlackHole 2ch'))
     throw new Error('Audio requires a dedicated BlackHole 2ch simulator output');
   const name = env.AGENT_NAME || os.hostname();
   if (name.length > 120 || /[\x00-\x1f\x7f]/.test(name)) throw new Error('Invalid iOS agent name');
-  return { ...media, audioLoopback: Boolean(env.AGENT_IOS_AUDIO_LOOPBACK), brokerUrl: url.href, agentId, token: env.AGENT_TOKEN, name, stateDir,
+  return { ...media, tlsPinFile, audioLoopback: Boolean(env.AGENT_IOS_AUDIO_LOOPBACK), brokerUrl: url.href, agentId, token: env.AGENT_TOKEN, name, stateDir,
     ...(simulator ? { allowlist: [simulator] } : { managed: true }), appiumPath: absolute('AGENT_IOS_APPIUM_PATH'),
     appiumHome: absolute('AGENT_IOS_APPIUM_HOME'), workDir: path.posix.join(stateDir, 'work'),
     heartbeatMs: 10000, maintenanceMs: 5000, disconnectGraceMs: 20000, reconnectMs: 1000,

@@ -22,6 +22,7 @@ Environment overrides:
   RDF_XCUITEST_VERSION XCUITest driver version (default: 13.9.1)
   DEVELOPER_DIR        Use Xcode at a non-default path
   NODE_EXTRA_CA_CERTS  Extra CA bundle for the farm's HTTPS certificate
+  AGENT_IOS_TLS_PIN_FILE  Verified PEM leaf certificate for the broker connection
   NONINTERACTIVE=1     Use non-interactive sudo and Homebrew
 HELP
 }
@@ -93,6 +94,8 @@ if [[ -n "$token_file" ]]; then
   [[ "$(/usr/bin/stat -f '%u' "$token_file")" == "$uid" ]] && (( (8#$mode & 077) == 0 )) ||
     fail 'The token file must belong to the service account and have no group or public access.'
 fi
+pin_file=${AGENT_IOS_TLS_PIN_FILE:-}
+if [[ -n "$pin_file" ]]; then pin_file=$(absolute_file "$pin_file"); fi
 ca_file=${NODE_EXTRA_CA_CERTS:-}
 if [[ -n "$ca_file" ]]; then ca_file=$(absolute_file "$ca_file"); fi
 
@@ -246,6 +249,7 @@ fi
   printf 'export AGENT_IOS_ISOLATION=trusted-lab-only\n'
   printf 'unset AGENT_IOS_SIMULATOR_UDID\n'
   if [[ -n "$server" ]]; then printf 'export AGENT_SERVER_URL=%q\n' "$server"; fi
+  if [[ -n "$pin_file" ]]; then printf 'export AGENT_IOS_TLS_PIN_FILE=%q\n' "$pin_file"; fi
   if [[ -n "$ca_file" ]]; then printf 'export NODE_EXTRA_CA_CERTS=%q\n' "$ca_file"; fi
   if (( video )); then
     printf 'export AGENT_IOS_IDB_PATH=%q\n' "$idb"

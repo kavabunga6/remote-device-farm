@@ -14,13 +14,15 @@ test('managed simulators are the default and existing UUID configuration remains
   const config = iosAgentConfig(env, 'darwin');
   assert.deepEqual(config.allowlist, [env.AGENT_IOS_SIMULATOR_UDID]);
   assert.equal(config.brokerUrl, 'wss://farm.example.test/agent/connect');
+  assert.equal(config.tlsPinFile, undefined);
+  assert.equal(iosAgentConfig({ ...env, AGENT_IOS_TLS_PIN_FILE: '/etc/farm/broker.pem' }, 'darwin').tlsPinFile, '/etc/farm/broker.pem');
   const managed = iosAgentConfig({ ...env, AGENT_IOS_SIMULATOR_UDID: undefined }, 'darwin');
   assert.equal(managed.managed, true);
   assert.equal(managed.allowlist, undefined);
   assert.throws(() => iosAgentConfig(env, 'linux'));
   for (const bad of [{ AGENT_SERVER_URL: 'http://farm.example.test' }, { AGENT_IOS_ISOLATION: '' },
     { NODE_TLS_REJECT_UNAUTHORIZED: '0' }, { AGENT_IOS_SIMULATOR_UDID: 'all' }, { AGENT_STATE_DIR: '../state' },
-    { AGENT_TOKEN: '' }, { AGENT_IOS_APPIUM_PATH: 'appium' }]) assert.throws(() => iosAgentConfig({ ...env, ...bad }, 'darwin'));
+    { AGENT_IOS_TLS_PIN_FILE: '' }, { AGENT_IOS_TLS_PIN_FILE: '../broker.pem' }, { AGENT_TOKEN: '' }, { AGENT_IOS_APPIUM_PATH: 'appium' }]) assert.throws(() => iosAgentConfig({ ...env, ...bad }, 'darwin'));
 });
 
 test('loopback Appium transport preserves W3C bodies and rejects redirects, oversized and non-JSON replies', async t => {
