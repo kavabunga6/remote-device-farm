@@ -99,6 +99,17 @@ test('transport bounds chunked bodies and single-call deadlines, rejects redirec
   }
 });
 
+test('a deadline cancels a stalled response reader after headers arrive', { timeout: 2000 }, async () => {
+  let cancelled = false;
+  const stream = new ReadableStream({
+    start(controller) { controller.enqueue(new TextEncoder().encode('{')); },
+    cancel() { cancelled = true; },
+  });
+  const client = createClient(config(env), new AbortController(), { fetchImpl: async () => new Response(stream) });
+  await assert.rejects(client.request('GET', '/api/sessions', undefined, { deadline: Date.now() + 50 }), /timed out/);
+  assert.equal(cancelled, true);
+});
+
 test('renewal is single-flight during startup and work; failure aborts work and joins before release', async () => {
   let active = 0, maxActive = 0, renewals = 0, reads = 0, released = 0;
   const signals = new EventEmitter();

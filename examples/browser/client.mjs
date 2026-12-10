@@ -33,14 +33,20 @@ export function createClient(settings, running, { timeoutMs = 30_000, fetchImpl 
     if (!route.startsWith('/api/') || /[?#%]/.test(route) || route.split('/').some(p => p === '..' || p === '.')) {
       throw new ClientError('Invalid farm request path');
     }
-    const timed = AbortSignal.timeout(Math.max(1, Math.ceil(remaining)));
-    const combined = signal ? AbortSignal.any([signal, timed]) : timed;
+    const controller = new AbortController();
+    let reader;
+    const abort = () => {
+      controller.abort();
+      void reader?.cancel().catch(() => {});
+    };
+    const timer = setTimeout(abort, Math.max(1, Math.ceil(remaining)));
+    signal?.addEventListener('abort', abort, { once: true });
     let response;
     try {
-      combined.throwIfAborted();
+      signal?.throwIfAborted();
       const payload = body === undefined ? undefined : JSON.stringify(body);
       if (payload !== undefined && Buffer.byteLength(payload) > 2 * 1024 * 1024) throw new ClientError('Farm request body too large');
-      response = await fetchImpl(settings.base + route, { method, redirect: 'error', signal: combined,
+      response = await fetchImpl(settings.base + route, { method, redirect: 'error', signal: controller.signal,
         headers: { authorization: `Bearer ${settings.token}`, ...(webdriver ? { 'X-RDF-WebDriver-Client': 'automation' } : {}),
           ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
         ...(payload === undefined ? {} : { body: payload }) });
@@ -48,12 +54,16 @@ export function createClient(settings, running, { timeoutMs = 30_000, fetchImpl 
       if (Number(response.headers.get('content-length')) > MAX_RESPONSE_BYTES) throw new ClientError('Farm response too large');
       const chunks = [];
       let size = 0;
-      for await (const chunk of response.body) {
+      reader = response.body.getReader();
+      while (true) {
+        controller.signal.throwIfAborted();
+        const { done, value: chunk } = await reader.read();
+        if (done) break;
         size += chunk.byteLength;
         if (size > MAX_RESPONSE_BYTES) throw new ClientError('Farm response too large');
         chunks.push(chunk);
       }
-      combined.throwIfAborted();
+      controller.signal.throwIfAborted();
       try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
       catch { throw new ClientError('Invalid farm JSON response'); }
     } catch (error) {
@@ -61,7 +71,10 @@ export function createClient(settings, running, { timeoutMs = 30_000, fetchImpl 
       if (error instanceof ClientError) throw error;
       throw new ClientError('Farm request interrupted, timed out or unavailable');
     } finally {
-      if (response?.body && !response.body.locked) await response.body.cancel().catch(() => {});
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+      reader?.releaseLock();
+      if (response?.body && !response.body.locked) void response.body.cancel().catch(() => {});
     }
   }
   const command = async (sessionId, method, suffix, body, options) => commandValue(

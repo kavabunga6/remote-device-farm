@@ -5,6 +5,8 @@ import { repositoryRoot as root, readRepositoryFiles, parseRepositoryFileArgs } 
 const rejected = /(?:\b(?:delve|leverage|foster|seamless|effortless|embark|streamline|elevate|it is worth noting)\b|важно отметить|стоит отметить|в рамках этой работы|по вашему запросу|как вы просили|как мы договорились|с вашего разрешения|из нашего диалога|обсуждали с вами|пользователь подтвердил|отложен[а-я]* владельцем|All six stages|outside this task)/iu;
 
 export function isInternalArtifact(file) {
+  // The root deployment guide is scanned as public Markdown, including all of its links.
+  if (file === 'AGENTS.md') return false;
   return /(?:^|\/)(?:TODO[^/]*\.md|AGENTS\.md|CLAUDE\.md)$/i.test(file)
     || /(?:^|\/)(?:\.claude|\.codex|\.agents|private-reports|publication-review-private)\//i.test(file)
     || /^docs\/(?:release-readiness[^/]*\.md|maintenance-audit\.md|guides\/(?:pipeline-latency|network-isolation-test)\.md|security\/(?:deployment|install-restore)-[^/]+\.json)$/i.test(file)
@@ -13,11 +15,11 @@ export function isInternalArtifact(file) {
 
 const options = parseRepositoryFileArgs();
 if (options.selfTest) {
-  for (const file of ['TODO.MD', 'TODO-CHECKS.md', 'docs/TODO.md', 'AGENTS.md', '.claude/settings.json', 'docs/security/deployment-20990101.json', 'deploy/emulator/input-latency-20990101.json']) assert.equal(isInternalArtifact(file), true, file);
-  for (const file of ['docs/verification.md', 'docs/security/dependency-licenses.json', 'agent/src/agent-control.test.mjs']) assert.equal(isInternalArtifact(file), false, file);
+  for (const file of ['TODO.MD', 'TODO-CHECKS.md', 'docs/TODO.md', 'docs/AGENTS.md', '.claude/settings.json', 'docs/security/deployment-20990101.json', 'deploy/emulator/input-latency-20990101.json']) assert.equal(isInternalArtifact(file), true, file);
+  for (const file of ['AGENTS.md', 'docs/verification.md', 'docs/security/dependency-licenses.json', 'agent/src/agent-control.test.mjs']) assert.equal(isInternalArtifact(file), false, file);
   for (const text of ['Как вы просили, исправлено.', 'С вашего разрешения изменена конфигурация.', 'The workaround is outside this task.']) assert.equal(rejected.test(text), true, text);
   for (const text of ['Пользователь подтверждает удаление сессии.', 'The service checks session ownership.', 'Keep conversation records outside version control.']) assert.equal(rejected.test(text), false, text);
-  console.log('16 public-content guard cases passed');
+  console.log('17 public-content guard cases passed');
 } else {
   const scope = options.includeUntracked ? `PARTIAL SCOPE (all tracked working-tree files; untracked prefixes: ${options.includeUntracked.join(',')}): ` : options.staged ? 'Staged: ' : '';
   if (options.includeUntracked) console.warn(scope + 'not a full repository check');

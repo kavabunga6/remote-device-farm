@@ -179,6 +179,7 @@ jobs:
       - name: Install WebDriver gateway test dependencies
         run: |
           npm ci --prefix server
+          npm ci --prefix agent --ignore-scripts
           npm ci --prefix integrations/mcp --ignore-scripts
       - name: Verify stock Python through the farm WebDriver gateway
         working-directory: server
@@ -232,9 +233,11 @@ jobs:
       - name: Audit server dependencies
         if: matrix.component == 'server'
         run: npm audit --audit-level=moderate
-      - name: Install MCP contract test dependency
+      - name: Install agent and MCP dependencies for server integration tests
         if: matrix.component == 'server'
-        run: npm ci --prefix ../integrations/mcp --ignore-scripts
+        run: |
+          npm ci --prefix ../agent --ignore-scripts
+          npm ci --prefix ../integrations/mcp --ignore-scripts
       - name: Verify browser client examples
         if: matrix.component == 'server'
         run: |

@@ -94,7 +94,7 @@ async function login(page: Page) {
   await page.getByRole('textbox', { name: 'Username', exact: true }).fill(credentials.username);
   await page.getByLabel('Password', { exact: true }).fill(credentials.password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'New session', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Android', exact: true })).toBeVisible();
 }
 
 test('browser login, selected launch resources, environment proxy and asynchronous release use real routes', async ({
@@ -102,7 +102,7 @@ test('browser login, selected launch resources, environment proxy and asynchrono
   contracts,
 }) => {
   await login(page);
-  await page.getByRole('button', { name: 'New session', exact: true }).click();
+  await page.getByRole('button', { name: 'Android', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'New session', exact: true });
   await expect(dialog).toBeVisible();
   await dialog.getByRole('tab', { name: 'Launch options', exact: true }).click();
@@ -214,7 +214,7 @@ test('role creation and assignment change both browser navigation and bearer per
   await page.getByLabel('Password', { exact: true }).fill('Synthetic-test-password-43');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'New session', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Android', exact: true })).toHaveCount(0);
   expect((await page.request.get('/api/admin/users')).status()).toBe(403);
   expect(
     (
