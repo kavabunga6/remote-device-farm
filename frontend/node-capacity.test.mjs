@@ -9,6 +9,36 @@ async function loadModule(path) {
 }
 const { previewNodeCapacity, profilesExceedingSlot, heartbeatAge } = await loadModule('./src/node-capacity.ts');
 const { desiredNodePolicy } = await loadModule('../server/src/node-policy.ts');
+const { nodeSlots, nodePoolStats } = await loadModule('./src/node-statistics.ts');
+
+test('pool counts actual rentable slots, not iOS versions or unrelated Android limits', () => {
+  const platforms = ['android', 'web', 'ios'];
+  const now = Date.now();
+  const fresh = new Date(now).toISOString();
+  const provider = kind => ({ kind, status: 'ready' });
+  const device = (kind, platform, id, state, extra = {}) => ({ kind, platform, id, state, capabilities: ['webdriver'], ...extra });
+  const base = { status: 'online', lastSeenAt: fresh, maxSessions: 32, activeSessions: 0, devices: [] };
+  const ios = { ...base, providers: [provider('ios-simulator')], devices:
+    ['installed', 'downloadable', 'downloadable'].map((runtimeStatus, i) => device('ios-simulator', 'ios', String(i), 'free', { runtimeStatus })) };
+  assert.deepEqual(nodeSlots(ios, platforms, now), { free: 1, total: 1 });
+  assert.deepEqual(nodeSlots({ ...ios, iosActiveSessions: 1 }, platforms, now), { free: 0, total: 1 });
+  const fixed = { ...ios, devices: [device('ios-simulator', 'ios', 'A', 'busy'), device('ios-simulator', 'ios', 'B', 'free')] };
+  assert.deepEqual(nodeSlots(fixed, platforms, now), { free: 1, total: 2 });
+  const android = { ...base, maxSessions: 2, activeSessions: 1, providers: [provider('emulator'), provider('usb-android')],
+    gpuPresent: true, gpuCapabilities: ['cuda','gpu'], devices: [device('usb-android','android','phone','free')] };
+  const browser = { ...base, providers: [provider('browser')], devices: [
+    ...['free','busy','cleaning','quarantined','unverified'].map(state => device('browser','web',state,state)),
+    device('browser','web','no-driver','free', { capabilities: [] })] };
+  const offline = { ...android, lastSeenAt: new Date(now - 46_000).toISOString(), gpuPresent: false, gpuCapabilities: [] };
+  assert.deepEqual(nodePoolStats([android, browser, ios, offline], platforms, now), {
+    online: 3, offline: 1, disabled: 0, free: 4, total: 7, gpuDetected: 1, gpuReady: 1, gpuUnknown: 2 });
+  assert.deepEqual(nodeSlots({ ...browser, disabled: true }, platforms, now), { free: 0, total: 0 });
+  assert.deepEqual(nodeSlots(browser, ['android','ios'], now), { free: 0, total: 0 });
+  assert.deepEqual(nodeSlots({ ...ios, providers: [{kind:'ios-simulator',status:'unavailable'}] }, platforms, now), { free: 0, total: 0 });
+  assert.equal(nodePoolStats([android], ['ios','web'], now).gpuReady, 0);
+  assert.equal(nodePoolStats([{ ...android, gpuCapabilities: [] }], platforms, now).gpuDetected, 1);
+  assert.equal(nodePoolStats([{ ...android, gpuCapabilities: [] }], platforms, now).gpuReady, 0);
+});
 const host = { cpuCores: 28, memoryMb: 32768, policySupported: true, status: 'online', disabled: false, reportedSlots: 1, slotCap: null, slotMode: 'dynamic', slotCpu: 4, slotMemoryMb: 4096, manualSlots: 1, activeSessions: 2 };
 
 test('preview matches server policy across reservation, capacity and cap boundaries', () => {

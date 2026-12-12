@@ -5,6 +5,8 @@ import { useEffect, useState } from 'react';
 import type { Host } from './api';
 import { heartbeatAge } from './node-capacity';
 import { hostSupportsGpu } from './launch-readiness';
+import { DEVICE_PLATFORMS, type DevicePlatform } from './generated/device-contract';
+import { nodeGpuReady } from './node-statistics';
 import './NodeHealth.css';
 
 export function NodeFreshness({ lastSeenAt }: { lastSeenAt?: string | null }) {
@@ -34,12 +36,12 @@ export function IosNodeStorage({ host }: { host: Host }) {
   </section>;
 }
 
-export function useNodeGpuState(host: Host) {
+export function useNodeGpuState(host: Host, platforms: readonly DevicePlatform[] = DEVICE_PLATFORMS) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 10_000); return () => window.clearInterval(timer); }, []);
   const stale = heartbeatAge(host.lastSeenAt, now).stale;
   const modes = (['cuda', 'gpu'] as const).filter(kind => hostSupportsGpu(host, kind));
-  const ready = host.status === 'online' && !host.disabled && !stale && modes.length > 0;
+  const ready = nodeGpuReady(host, platforms, now);
   const knownSupport = host.gpuCapabilities != null || host.nvidiaGpuAvailable != null || host.driGpuAvailable != null;
   const status = host.disabled ? t('ui.4ab1c66357c0') : host.status !== 'online' ? t('ui.6a25a71df7a0')
     : stale ? t('ui.81155bf59706') : ready ? t('copy.NodeHealth.904028bb', { p0: modes.join(' / ').toUpperCase() })
@@ -50,8 +52,8 @@ export function useNodeGpuState(host: Host) {
   return { ready, status, samples, modes, telemetryFresh };
 }
 
-export function NodeGpuSummary({ host }: { host: Host }) {
-  const { ready, status, samples } = useNodeGpuState(host);
+export function NodeGpuSummary({ host, enabledPlatforms }: { host: Host; enabledPlatforms: DevicePlatform[] }) {
+  const { ready, status, samples } = useNodeGpuState(host, enabledPlatforms);
   const number = (value: number | undefined) => value == null ? '—' : value.toLocaleString(getLocale(), { maximumFractionDigits: 1 });
   const memory = (used: number | undefined, total: number | undefined) => used == null && total == null ? t('ui.76848548e29c') : t('ui.0577496921ac', { p0: number(used), p1: number(total) });
   const displaySamples = samples.length ? samples : [{ index: 0 }];
@@ -65,7 +67,7 @@ export function NodeGpuSummary({ host }: { host: Host }) {
   </section>;
 }
 
-export function NodeDiagnostics({ host }: { host: Host }) {
+export function NodeDiagnostics({ host, enabledPlatforms }: { host: Host; enabledPlatforms: DevicePlatform[] }) {
   const available = host.availableMemoryMb;
   const usedMemory = host.memoryMb > 0 && available != null && available <= host.memoryMb ? host.memoryMb - available : undefined;
   const usedDisk = host.diskTotalGb != null && host.diskFreeGb != null && host.diskFreeGb <= host.diskTotalGb ? host.diskTotalGb - host.diskFreeGb : undefined;
@@ -101,7 +103,7 @@ export function NodeDiagnostics({ host }: { host: Host }) {
             </div>)}
           </dl>}
         </section>}
-        {!iosOnly && <NodeGpuSummary host={host} />}
+        {!iosOnly && <NodeGpuSummary host={host} enabledPlatforms={enabledPlatforms} />}
         <p className="node-diagnostics-note">{t('ui.cedb2bd92e75')}</p>
         <a className="text-button" href={'#/admin/journal?host=' + encodeURIComponent(host.id) + '&tab=logs'}>{t('ui.5a8c27196f52')}</a>
       </div>

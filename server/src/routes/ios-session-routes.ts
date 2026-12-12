@@ -41,10 +41,16 @@ export function registerIosSessionRoutes(app: Express, context: ServerContext): 
       throw new ApiError(400, 'invalid_input', uiMessage('error.invalid'));
     const { deadlineAt, timeoutMs } = sessionCommandDeadline(session, params.action === 'connect' ? 240_000 : 15_000);
     context.activity.touch(session.id);
-    const result = await runLeaseCommand(context, req, res, session, permissions, deadlineAt, signal =>
-      hub.command(session.hostId, session.id, 'ios-control', params, timeoutMs, undefined, signal, deadlineAt));
+    const result = await runLeaseCommand(context, req, res, session, permissions, deadlineAt,
+      signal => hub.command(session.hostId, session.id, 'ios-control', params, timeoutMs, undefined, signal, deadlineAt),
+      { finishIosConnect: params.action === 'connect' });
     await ownedSession(session.id, await revalidateRequestAuth(context, req, res, permissions), true);
     if (result.available !== true) throw new ApiError(409, 'device_busy', uiMessage('api.device_capability_unavailable'));
-    res.set('Cache-Control', 'no-store').json({ available: true });
+    res.set('Cache-Control', 'no-store').json({
+      available: true,
+      ...(params.action === 'connect' && result.preciseSwipe === true && { preciseSwipe: true }),
+      ...(['connect', 'rotate'].includes(params.action) && result.liveTouch === true && { liveTouch: true }),
+      ...(params.action === 'rotate' && typeof result.landscape === 'boolean' && { landscape: result.landscape }),
+    });
   }));
 }

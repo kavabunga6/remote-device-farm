@@ -14,7 +14,7 @@ import { ProfilePicker } from './ProfilePicker';
 import { useAccess } from './permissions';
 import { lastLaunch, rememberLaunch } from './launch-preferences';
 
-import { effectiveLaunchProfile, hasLaunchDraftChanges, launchResourceError, parseLaunchDraft, type LaunchDraft } from './launch-options';
+import { effectiveLaunchProfile, hasLaunchDraftChanges, launchResourceIssue, parseLaunchDraft, type LaunchDraft } from './launch-options';
 import './CreateSessionModal.css';
 
 type GpuMode = 'software' | 'nvidia';
@@ -137,13 +137,29 @@ export function CreateSessionModal({ hosts, profiles: allProfiles, allowedProfil
     ? t('launch.diskSizeInvalid', { min: storageNumber.format(diskMin), max: storageNumber.format(diskMax) }) : '';
   const cardError = showStorage && sdcardGb !== 0 && (!Number.isInteger(sdcardGb * 1024) || sdcardGb < 0.125 || sdcardGb > sdcardMax)
     ? t('launch.sdCardSizeInvalid', { min: storageNumber.format(0.125), max: storageNumber.format(sdcardMax) }) : '';
-  const launchError = diskError || cardError || draftError || launchResourceError(selectedProfile, extraOptions, canConfigureContainer) ||
+  const resourceIssue = launchResourceIssue(selectedProfile, extraOptions, canConfigureContainer);
+  const invalidField = canEditLaunch && selectedProfile && (
+    diskError ? 'diskGb' : cardError ? 'sdCardMb' : draftError ? parsedDraft.field : resourceIssue?.field
+  );
+  const launchError = diskError || cardError || draftError || resourceIssue?.error ||
     (extraOptions.privileged && !canConfigureContainer ? t('ui.ab4d9e952621') : '');
   const launchOptions: SessionLaunchOptions = { ...extraOptions, ...(canEditLaunch && ownChoice ? { diskGb, sdCardMb: sdcardGb * 1024 } : {}) };
   const launchSettingsChanged = canEditLaunch && (hasLaunchDraftChanges(selectedProfile, draft) || diskGb !== diskDefault || sdcardGb !== sdcardDefault);
   const selectTab = (tab: 'device' | 'settings', animate = false) => {
     setAnimateTab(animate);
     setActiveTab(tab);
+  };
+  const focusInvalidField = () => {
+    if (!invalidField) return;
+    selectTab('settings');
+    requestAnimationFrame(() => {
+      const field = dialogRef.current?.querySelector<HTMLElement>(`[name="${invalidField}"]`);
+      if (!field) return;
+      const section = field.closest('details');
+      if (section) section.open = true;
+      field.focus({ preventScroll: true });
+      field.scrollIntoView({ block: 'center' });
+    });
   };
   const showLaunchReadiness = () => {
     revealReadiness.current = true;
@@ -221,6 +237,7 @@ export function CreateSessionModal({ hosts, profiles: allProfiles, allowedProfil
           <aside className="create-launch-panel" aria-label={t('ui.4e701eb36c6c')}>
             <div className="create-selected-profile">
               {environment && <>
+                <div className="create-profile-meta">{profileFacts(environment).map(([label, value]) => <span key={label} title={label}><bdi dir={label === t('ui.c062341615dc') ? 'ltr' : 'auto'}>{value}</bdi></span>)}</div>
                 <dl className="create-summary-resources">
                   <div><dt><Icon name="phone" size={18}/>{t('ui.6ee4b2429634')}</dt><dd>{[isUnset(environment.cores) ? '' : t('copy.CreateSessionModal.c301bee9', { p0: environment.cores }), isUnset(environment.memory) ? '' : environment.memory].filter(Boolean).map((value, index) => <span key={index}>{index > 0 && ' · '}<bdi>{value}</bdi></span>)}{isUnset(environment.cores) && isUnset(environment.memory) && t('ui.95807be9fda9')}</dd></div>
                   <div><dt><Icon name="server" size={18}/>{t('ui.b0cedecc718e')}</dt><dd><bdi dir="ltr"><TranslatedText message="copy.CreateSessionModal.c640bd31" values={{ p0: effectiveProfile?.cpu ?? '—', p1: <bdi>{memoryLabel(effectiveProfile?.memoryMb)}</bdi> }} /></bdi></dd></div>
@@ -243,10 +260,10 @@ export function CreateSessionModal({ hosts, profiles: allProfiles, allowedProfil
               <p className="create-field-hint" id="create-resources-hint">{t('ui.518763865297')}</p>
               <div className="create-resource-fields">
                 <h5>{t('ui.6ee4b2429634')}</h5><h5>{t('ui.b0cedecc718e')}</h5>
-                <label className="create-field"><span>{t('ui.6987f2403413')}</span><input type="number" aria-label={t('ui.849635da03ef')} aria-describedby="create-resources-hint" min={1} max={Math.min(16, effectiveProfile?.cpu ?? 16)} value={draft.guestCores === null ? '' : draft.guestCores ?? selectedProfile?.guestCores ?? ''} placeholder={t('ui.8dca2f783130')} disabled={busy || !selectedProfile} onChange={event => setLaunchField('guestCores', event.target.value || null)}/></label>
-                <label className="create-field"><span>{t('ui.db9a4c7d4c19')}</span><input type="number" aria-label={t('ui.8ae6d0b53b58')} min={1} max={canConfigureContainer ? 16 : selectedProfile?.cpu ?? 16} value={draft.cpu ?? selectedProfile?.cpu ?? ''} disabled={busy || !selectedProfile} onChange={event => setLaunchField('cpu', event.target.value)}/></label>
-                <label className="create-field"><span>{t('ui.e5011b9e7ecd')}</span><input type="number" aria-label={t('ui.43ec81e4a9a8')} aria-describedby="create-resources-hint" min={1024} max={Math.min(64512, (effectiveProfile?.memoryMb ?? 65536) - 1024)} step={1} value={draft.guestMemoryMb === null ? '' : draft.guestMemoryMb ?? selectedProfile?.guestMemoryMb ?? ''} placeholder={t('ui.8dca2f783130')} disabled={busy || !selectedProfile} onChange={event => setLaunchField('guestMemoryMb', event.target.value || null)}/></label>
-                <label className="create-field"><span>{t('ui.e5011b9e7ecd')}</span><input type="number" aria-label={t('ui.01e4c4609286')} min={1024} max={canConfigureContainer ? 65536 : selectedProfile?.memoryMb ?? 65536} step={1} value={draft.memoryMb ?? selectedProfile?.memoryMb ?? ''} disabled={busy || !selectedProfile} onChange={event => setLaunchField('memoryMb', event.target.value)}/></label>
+                <label className="create-field"><span>{t('ui.6987f2403413')}</span><input type="number" name="guestCores" aria-label={t('ui.849635da03ef')} aria-invalid={invalidField === 'guestCores'} aria-describedby={invalidField === 'guestCores' ? 'create-launch-error' : 'create-resources-hint'} min={1} max={Math.min(16, effectiveProfile?.cpu ?? 16)} value={draft.guestCores === null ? '' : draft.guestCores ?? selectedProfile?.guestCores ?? ''} placeholder={t('ui.8dca2f783130')} disabled={busy || !selectedProfile} onChange={event => setLaunchField('guestCores', event.target.value || null)}/></label>
+                <label className="create-field"><span>{t('ui.db9a4c7d4c19')}</span><input type="number" name="cpu" aria-label={t('ui.8ae6d0b53b58')} aria-invalid={invalidField === 'cpu'} aria-describedby={invalidField === 'cpu' ? 'create-launch-error' : undefined} min={1} max={canConfigureContainer ? 16 : selectedProfile?.cpu ?? 16} value={draft.cpu ?? selectedProfile?.cpu ?? ''} disabled={busy || !selectedProfile} onChange={event => setLaunchField('cpu', event.target.value)}/></label>
+                <label className="create-field"><span>{t('ui.e5011b9e7ecd')}</span><input type="number" name="guestMemoryMb" aria-label={t('ui.43ec81e4a9a8')} aria-invalid={invalidField === 'guestMemoryMb'} aria-describedby={invalidField === 'guestMemoryMb' ? 'create-launch-error' : 'create-resources-hint'} min={1024} max={Math.min(64512, (effectiveProfile?.memoryMb ?? 65536) - 1024)} step={1} value={draft.guestMemoryMb === null ? '' : draft.guestMemoryMb ?? selectedProfile?.guestMemoryMb ?? ''} placeholder={t('ui.8dca2f783130')} disabled={busy || !selectedProfile} onChange={event => setLaunchField('guestMemoryMb', event.target.value || null)}/></label>
+                <label className="create-field"><span>{t('ui.e5011b9e7ecd')}</span><input type="number" name="memoryMb" aria-label={t('ui.01e4c4609286')} aria-invalid={invalidField === 'memoryMb'} aria-describedby={invalidField === 'memoryMb' ? 'create-launch-error' : undefined} min={1024} max={canConfigureContainer ? 65536 : selectedProfile?.memoryMb ?? 65536} step={1} value={draft.memoryMb ?? selectedProfile?.memoryMb ?? ''} disabled={busy || !selectedProfile} onChange={event => setLaunchField('memoryMb', event.target.value)}/></label>
               </div>
               {slotLimitHost && <p className="create-field-hint" id="create-slot-limit">
                 <TranslatedText message="launch.slotLimit" values={{
@@ -260,18 +277,18 @@ export function CreateSessionModal({ hosts, profiles: allProfiles, allowedProfil
             {canEditLaunch && showStorage && <details className="create-setting-group create-storage-section create-disclosure"><summary><span id="create-storage-title">{t('ui.f8f37144a47b')}</span><Icon name="arrowDown" size={16}/></summary><div className="create-settings-section"><div className="create-storage-fields">
               <label className="create-field">
                 <span>{t('ui.d4e8e3a8c9c0')}</span>
-                <input type="number" aria-label={t('ui.d4e8e3a8c9c0')} aria-invalid={Boolean(diskError)} aria-describedby="create-disk-size-hint"
+                <input type="number" name="diskGb" aria-label={t('ui.d4e8e3a8c9c0')} aria-invalid={Boolean(diskError)} aria-describedby="create-disk-size-hint"
                   min={diskMin} max={diskMax} value={diskGb} disabled={busy || diskMax <= diskDefault}
-                  onChange={event => setStorageChoice({ profileId, diskGb: Number(event.target.value), sdcardGb })}/>
+                  onChange={event => { setStorageChoice({ profileId, diskGb: Number(event.target.value), sdcardGb }); setError(''); }}/>
                 <small id="create-disk-size-hint" className={diskError ? 'create-error' : 'create-field-hint'}>
                   {diskError || <TranslatedText message="copy.CreateSessionModal.2ab9468e" values={{ p0: diskMax }} />}
                 </small>
               </label>
               {sdcardMax > 0 && <label className="create-field">
                 <span>{t('ui.bc1e3fa107d5')}</span>
-                <input type="number" aria-label={t('ui.bc1e3fa107d5')} aria-invalid={Boolean(cardError)} aria-describedby="create-card-size-hint"
+                <input type="number" name="sdCardMb" aria-label={t('ui.bc1e3fa107d5')} aria-invalid={Boolean(cardError)} aria-describedby="create-card-size-hint"
                   min={0} max={sdcardMax} step="any" value={sdcardGb} disabled={busy}
-                  onChange={event => setStorageChoice({ profileId, diskGb, sdcardGb: Number(event.target.value) })}/>
+                  onChange={event => { setStorageChoice({ profileId, diskGb, sdcardGb: Number(event.target.value) }); setError(''); }}/>
                 <small id="create-card-size-hint" className={cardError ? 'create-error' : 'create-field-hint'}>
                   {cardError || <TranslatedText message="copy.CreateSessionModal.57a5b291" values={{ p0: sdcardMax }} />}
                 </small>
@@ -289,12 +306,12 @@ export function CreateSessionModal({ hosts, profiles: allProfiles, allowedProfil
               {keyError && <div className="inline-warning" role="alert">{localizeText(keyError)}<button type="button" className="text-button" onClick={() => setKeyLoadAttempt(value => value + 1)}>{t('ui.5189135a6110')}</button></div>}
               </div>
             </details>
-            {selectedProfile && environment && <details className="create-container-details create-disclosure"><summary>{t('ui.d726d18c5ba9')}<Icon name="arrowDown" size={16}/></summary><div className="create-profile-meta">{profileFacts(environment).map(([label, value]) => <span key={label} title={label}><bdi dir={label === t('ui.c062341615dc') ? 'ltr' : 'auto'}>{value}</bdi></span>)}</div><dl className="create-image-facts"><div><dt>{t('ui.157705d4fc52')}</dt><dd><code dir="ltr">{selectedProfile.image || t('ui.0d836c1579f1')}</code></dd></div><div><dt>{t('ui.948a734972a9')}</dt><dd><code dir="ltr">{selectedProfile.emulatorParams?.trim() || t('ui.465370e8594b')}</code></dd></div></dl></details>}
+            {selectedProfile && environment && <details className="create-container-details create-disclosure"><summary>{t('ui.d726d18c5ba9')}<Icon name="arrowDown" size={16}/></summary><dl className="create-image-facts"><div><dt>{t('ui.157705d4fc52')}</dt><dd><code dir="ltr">{selectedProfile.image || t('ui.0d836c1579f1')}</code></dd></div><div><dt>{t('ui.948a734972a9')}</dt><dd><code dir="ltr">{selectedProfile.emulatorParams?.trim() || t('ui.465370e8594b')}</code></dd></div></dl></details>}
             {canEditLaunch && <details className="create-advanced-settings create-disclosure">
               <summary>{t('ui.0b6042b8b114')}<Icon name="arrowDown" size={16}/></summary>
               <div className="create-advanced-body">
                 <div className="create-settings-section">
-                  <label htmlFor="launch-params" className="create-params-field create-field"><span>{t('ui.6945fd170daa')}</span><textarea id="launch-params" dir="ltr" aria-label={t('ui.6945fd170daa')} rows={3} maxLength={500} value={draft.emulatorParams ?? selectedProfile?.emulatorParams ?? ''} placeholder={t('ui.1504db0723a1')} disabled={busy || !selectedProfile} onChange={event => setLaunchField('emulatorParams', event.target.value)} aria-invalid={Boolean(argumentError)} aria-describedby={argumentError ? 'launch-params-hint launch-params-error' : 'launch-params-hint'}/><small id="launch-params-hint" className="create-field-hint">{t('ui.3f5799d1dc38')}</small>
+                  <label htmlFor="launch-params" className="create-params-field create-field"><span>{t('ui.6945fd170daa')}</span><textarea id="launch-params" name="emulatorParams" dir="ltr" aria-label={t('ui.6945fd170daa')} rows={3} maxLength={500} value={draft.emulatorParams ?? selectedProfile?.emulatorParams ?? ''} placeholder={t('ui.1504db0723a1')} disabled={busy || !selectedProfile} onChange={event => setLaunchField('emulatorParams', event.target.value)} aria-invalid={Boolean(argumentError)} aria-describedby={argumentError ? 'launch-params-hint launch-params-error' : 'launch-params-hint'}/><small id="launch-params-hint" className="create-field-hint">{t('ui.3f5799d1dc38')}</small>
                     {argumentError && <small id="launch-params-error" className="create-field-hint create-argument-error">{argumentError}</small>}
                   </label>
                   <details className="create-argument-help"><summary>{t('ui.f0bc889de07c')}<Icon name="arrowDown" size={16}/></summary><ul>
@@ -320,7 +337,11 @@ export function CreateSessionModal({ hosts, profiles: allProfiles, allowedProfil
         </div>
         <div className="create-session-footer">
           <div className="create-launch-status" data-state={error || launchError ? 'error' : keyLoading ? 'loading' : readiness.state} aria-live="polite">
-            {error || launchError ? <span className="create-error" role="alert">{error || launchError}</span>
+            {invalidField ? <div className="create-launch-blocker">
+                <span className="create-error" role="alert" id="create-launch-error">{launchError}</span>
+                <button type="button" className="text-button" onClick={focusInvalidField}>{t('ui.b21e29568c60')}<Icon name="arrowRight" size={16}/></button>
+              </div>
+              : error || launchError ? <span className="create-error" role="alert">{launchError || error}</span>
               : blockingIssue && activeTab === 'settings' ? <div className="create-launch-blocker">
                 <span className="create-error">{blockingIssue.message}</span>
                 <button type="button" className="text-button" onClick={showLaunchReadiness}>{t('ui.9613e0f712c0')}</button>

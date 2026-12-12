@@ -9,7 +9,7 @@ const transferId = /^[a-f0-9-]{36}$/;
 export async function iosAppCommand(entry, action, params, signal, runtime) {
   entry.installedApps ??= new Map();
   if (action === 'ios-app-list') return { bundleIds: [...entry.installedApps.keys()] };
-  if (entry.driverClient !== 'device' || !entry.backendSession || entry.driverFailed || entry.driverEnded)
+  if (entry.driverClient !== 'device' || (!entry.nativeManual && (!entry.backendSession || entry.driverFailed)) || entry.driverEnded)
     throw new Error('Manual device control required');
   if (action === 'ios-app-launch') {
     const app = entry.installedApps.get(params.bundleId);

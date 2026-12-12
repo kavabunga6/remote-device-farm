@@ -38,9 +38,12 @@ for (const { theme, language, direction, horizontal } of [
     const tools = viewport.locator('[data-window=tools]');
     const strip = tools.getByRole('tablist');
     const first = strip.locator('#tool-tab-console');
-    const last = strip.locator('#tool-tab-performance');
+    const last = strip.locator('#tool-tab-artifacts');
     const cameraOffset = () => viewport.evaluate(element => ({ left: element.scrollLeft, top: element.scrollTop }));
     await expect(first).toHaveAttribute('aria-selected', 'true');
+    await expect(first).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(first).toHaveCSS('border-inline-start-style', 'none');
+    await expect(first).toHaveCSS('border-bottom-style', 'solid');
     await page.evaluate(() => document.fonts.ready);
     await expect(strip).toHaveCSS('direction', direction);
     await expect(strip).toHaveCSS('scrollbar-width', 'thin');
@@ -65,9 +68,28 @@ for (const { theme, language, direction, horizontal } of [
     const { x, y, width, height } = (await last.boundingBox())!;
     await page.mouse.click(x + width / 2, y + height / 2);
     await expect(last).toHaveAttribute('aria-selected', 'true');
-    await expect(tools.locator('#tool-panel-performance')).toBeVisible();
+    await expect(tools.locator('#tool-panel-artifacts')).toBeVisible();
     await toolbar.screenshot({ path: testInfo.outputPath(`tool-tabs-${theme}.png`) });
 
+    // A real click on just the visible edge of a tab should reveal its full label.
+    await strip.evaluate((element, delta) => element.scrollBy({ left: delta, behavior: 'instant' }),
+      (direction === 'ltr' ? -1 : 1) * width / 2);
+    expect(await clippedWidth(last)).toBeGreaterThan(10);
+    const partial = (await last.boundingBox())!;
+    await page.mouse.click(partial.x + partial.width * (direction === 'ltr' ? .25 : .75), partial.y + partial.height / 2);
+    await expect.poll(() => clippedWidth(last)).toBeLessThanOrEqual(1);
+
+    const handle = tools.locator('[data-window-resize=tools][data-direction=e]');
+    const beforeResize = (await strip.boundingBox())!.width;
+    const edge = (await handle.boundingBox())!;
+    await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(edge.x - 64, edge.y + edge.height / 2, { steps: 4 });
+    await page.mouse.up();
+    expect((await strip.boundingBox())!.width).toBeLessThan(beforeResize - 30);
+    await expect.poll(() => clippedWidth(last)).toBeLessThanOrEqual(1);
+    expect(await cameraOffset()).toEqual(cameraStart);
+    await last.focus();
     await page.keyboard.press('Home');
     await expect(first).toBeFocused();
     await expect.poll(() => clippedWidth(first)).toBeLessThanOrEqual(1);

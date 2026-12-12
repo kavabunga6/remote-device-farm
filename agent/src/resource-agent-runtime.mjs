@@ -43,7 +43,7 @@ export function createResourceAgentRuntime({ provider, config, protocol, logger 
     pendingBytes += bytes;
     const job = { sessionId, action, connection: isCurrent, abort: new AbortController() };
     jobs.add(job);
-    const independent = protocol.independent(action);
+    const independent = protocol.independent(action, message.params);
     const result = (independent ? Promise.resolve() : tails.get(sessionId) ?? Promise.resolve()).then(async () => {
       if (closing || draining || !isCurrent()) throw failure('browser_stale_connection');
       if (expired()) throw failure('browser_command_deadline');

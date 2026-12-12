@@ -154,6 +154,43 @@ test('space lost during a download keeps the installed runtime and leaves the sl
   assert.equal(store.isClean(key('managed')), true);
 });
 
+test('lightweight overrides are journalled before boot, verified and isolated by lease', async t => {
+  const events = [];
+  let applied = false;
+  const { provider, store } = await fixture(t, { managed: true, runtime: {
+    async runtimeCatalogue() { return [{ id: 'ios-runtime:27.2', version: '27.2', status: 'installed' }]; },
+    async downloadRuntime() { assert.fail('Runtime is already installed'); },
+    async createSimulator() { return B; },
+    async lightweight(action, udid) {
+      assert.equal(udid, B);
+      assert.equal(store.canaryOf(key('managed')).lightweight, true);
+      events.push(action);
+      if (action === 'verify' && !applied) throw new Error('Overrides ignored');
+    },
+    async boot() { events.push('boot'); },
+    async startAppium() {
+      assert.equal(store.canaryOf(key('managed')).appiumMayExist, true);
+      return { pid: 1234 };
+    },
+    async deleteSimulator(marker) { events.push(marker.lightweight ? 'remove profile' : 'delete'); },
+  } });
+  await provider.inventory();
+  const options = { deviceSerial: 'ios-runtime:27.2', iosLightweight: true };
+  await assert.rejects(provider.start('malformed', { ...options, iosLightweight: ['custom'] }));
+  await assert.rejects(provider.start('ignored', options), { code: 'ios_boot_failed' });
+  assert.deepEqual(events.splice(0), ['prepare', 'boot', 'verify', 'remove profile']);
+  assert.ok(store.isClean(key('managed')));
+  applied = true;
+  await provider.start('lite', options);
+  await assert.rejects(provider.start('lite', { ...options, iosLightweight: false }), /profile mismatch/);
+  await provider.stop('lite');
+  await provider.start('next', { deviceSerial: options.deviceSerial });
+  await provider.stop('next');
+  assert.deepEqual(events, ['prepare', 'boot', 'verify', 'remove profile', 'boot', 'delete']);
+  const pinned = await fixture(t);
+  await assert.rejects(pinned.provider.start('pinned', { deviceSerial: A, iosLightweight: true }), /lightweight/);
+});
+
 test('a configured reserve stops an on-demand download before mutation and a retry can use the same slot', async t => {
   const runtimeId = 'ios-runtime:27.2';
   let free = 26, installed = false, downloads = 0, removed = 0;
@@ -373,6 +410,7 @@ test('POST session is pinned to Safari, XCUITest and its assigned simulator at t
     { alwaysMatch: { platformName: 'Android' } }, { alwaysMatch: { browserName: 'Chrome' } },
     { alwaysMatch: { 'appium:automationName': 'UiAutomator2' } }, { alwaysMatch: { 'appium:app': '/tmp/payload.app' } },
     { alwaysMatch: { 'appium:options': { udid: FOREIGN } } }, { alwaysMatch: { 'appium:wdaLocalPort': 1111 } },
+    { alwaysMatch: { 'appium:wdaBindingIP': '0.0.0.0' } }, { alwaysMatch: { 'appium:prebuiltWDAPath': '/tmp/client.app' } },
     { alwaysMatch: { 'appium:derivedDataPath': '/tmp/client' } }, { alwaysMatch: {}, firstMatch: [] },
     { alwaysMatch: { browserName: 'Safari' }, firstMatch: [{ browserName: 'Safari' }] }, { udid: A },
   ]) await assert.rejects(invoke({ capabilities }), /capabilit/i);
@@ -383,7 +421,7 @@ test('POST session is pinned to Safari, XCUITest and its assigned simulator at t
   assert.equal(command.port, 4723);
   assert.deepEqual(command.body.capabilities, { alwaysMatch: {
     platformName: 'iOS', browserName: 'Safari', 'appium:automationName': 'XCUITest', 'appium:udid': A,
-    'appium:safariInitialUrl': 'about:blank', 'appium:wdaLocalPort': 8100, 'appium:mjpegServerPort': 9100, 'appium:derivedDataPath': `/private/test/${A}/DerivedData`,
+    'appium:safariInitialUrl': 'about:blank', 'appium:wdaBindingIP': '127.0.0.1', 'appium:wdaLocalPort': 8100, 'appium:mjpegServerPort': 9100, 'appium:derivedDataPath': `/private/test/${A}/DerivedData`,
   }, firstMatch: [{}] });
   await assert.rejects(invoke({ capabilities: {} }), /one WebDriver session/);
   await provider.stop('lease');
@@ -536,7 +574,8 @@ test('abort before start has no side effects; abort during boot cleans before re
   controller.abort(new Error('cancelled'));
   gate.resolve();
   await rejected;
-  assert.equal(calls.some(c => c[0] === 'startAppium'), false);
+  assert.equal(calls.filter(c => c[0] === 'startAppium').length, 1);
+  assert.equal(calls.filter(c => c[0] === 'stopAppium').length, 1);
   assert.equal(provider.sessions.size, 0);
   assert.equal((await provider.inventory())[0].state, 'free');
 });
@@ -897,7 +936,7 @@ test('default runtime uses execFile simctl and isolated loopback Appium spawn; v
         if (args[0] === 'xcodebuild' && args[1] === '-version') stdout = 'Xcode 16.4\nBuild version 16F6\n';
         if (args.includes('--show-sdk-version')) stdout = '18.5\n';
         if (file === '/opt/appium') stdout = args[0] === '--version' ? '4.1.0\n' : '{"xcuitest":{"version":"13.9.1"}}';
-        if (args[3] === 'screenshot' || args[0] === 'screenshot') {
+        if (args[3] === 'screenshot' || (args[0] === '--companion' && args[2] === 'screenshot')) {
           void writeFile(args.at(-1), 'frame').then(() => done(null, '', ''), done);
           return;
         }
@@ -1041,11 +1080,11 @@ test('default runtime uses execFile simctl and isolated loopback Appium spawn; v
         await runtime.screenshot(duo, signal);
         const idbRuntime = isolated.createIosSimulatorRuntime({ appiumPath: '/opt/appium', appiumHome: '/private/drivers',
           workDir: '/private/work', idbPath: '/opt/idb/idb', workerRequest: async () => ({}) });
-        await idbRuntime.screenshot(duo, signal);
+        await idbRuntime.screenshot(duo, signal, async () => '/private/lease.sock');
         assert.deepEqual(calls.slice(position).filter(call => call[0] === 'execFile').map(call => call[2].slice(0, -1)), [
           ['simctl', 'io', A, 'screenshot', '--type=png'],
           ['simctl', 'io', A, 'screenshot', '--type=png', '--display=1'],
-          ['screenshot', '--udid', A],
+          ['--companion', '/private/lease.sock', 'screenshot'],
         ]);
       } finally { realTemp = false; }
     });
@@ -1153,3 +1192,37 @@ test('default runtime uses execFile simctl and isolated loopback Appium spawn; v
         .every(c => c[2][2] === A), true, 'every destructive simctl action uses only the assigned allowlisted UUID');
     });
   });
+
+test('a busy Mac checks its live UDID and disk every tick without repeatedly scanning the whole catalogue', async t => {
+  const deviceSerial = 'ios-runtime:27.2';
+  let scans = 0, disks = 0;
+  const { provider, calls, states } = await fixture(t, { managed: true, runtime: {
+    async runtimeCatalogue() {
+      scans++;
+      return [{ id: deviceSerial, version: '27.2', status: 'installed' }];
+    },
+    async refreshStorage() { disks++; },
+    async createSimulator() { return B; },
+    async deleteSimulator() {},
+    async downloadRuntime() { assert.fail('installed'); },
+    async startAppium() { return { pid: 1234, dir: '/private/test/appium', async removeWorkDir() {} }; },
+  } });
+  calls.length = 0;
+  assert.deepEqual(await provider.reconcile(), []);
+  assert.equal(calls.length, 0);
+  await provider.inventory();
+  await provider.start('live', { deviceSerial });
+  assert.equal(scans, 2);
+  assert.deepEqual(await provider.reconcile(), []);
+  assert.equal((await provider.inventory())[0].state, 'busy');
+  assert.equal(scans, 2);
+  assert.equal(disks, 2);
+  provider.catalogueRefreshAt = 0;
+  await provider.inventory();
+  assert.equal(scans, 3);
+  states.set(B, 'Shutdown');
+  assert.deepEqual(await provider.reconcile(), ['live']);
+  await provider.stop('live');
+  await provider.inventory();
+  assert.equal(scans, 4);
+});

@@ -1,3 +1,4 @@
+import { selectDeviceView } from './device-workspace';
 import { expect, test, type Page } from '@playwright/test';
 
 const sessionId = 'cbd55091-aaaa-bbbb-cccc-000000000001';
@@ -158,8 +159,8 @@ test('a portrait phone profile keeps one left column while the frame rotates', a
   await rotate.click();
   await expect.poll(() => rotations).toEqual(['landscape']);
   await checkFrame(1280, 720);
-  await page.getByRole('button', { name: 'Свернуть боковое меню' }).click();
-  await page.getByRole('group', { name: 'Компоновка сессии' }).getByRole('button', { name: 'Экран', exact: true }).click();
+  await expect(page.locator('.sidebar')).toBeHidden();
+  await selectDeviceView(page, 'screen');
   await checkFrame(1920, 1080);
   const buttons = await controls.getByRole('button').evaluateAll(nodes => nodes.map(node => {
     const button = node.getBoundingClientRect(), icon = node.querySelector('svg')!.getBoundingClientRect();
@@ -168,7 +169,7 @@ test('a portrait phone profile keeps one left column while the frame rotates', a
   for (const [index, [x, y, width, height, iconWidth, iconHeight]] of buttons.entries()) {
     expect(x).toBe(buttons[0]![0]);
     if (index) expect(y).toBeGreaterThan(buttons[index - 1]![1]);
-    expect([width, height, iconWidth, iconHeight]).toEqual([46, 46, 23, 23]);
+    expect([width, height, iconWidth, iconHeight]).toEqual([42, 42, 19, 19]);
   }
   await page.screenshot({ path: info.outputPath('landscape-phone.png') });
   await page.setViewportSize({ width: 780, height: 420 });
@@ -220,6 +221,24 @@ for (const theme of ['light', 'dark']) for (const language of ['ru', 'ar']) test
   await expect(badge).toHaveText(language === 'ar' ? 'WebRTC للمحاكي' : 'WebRTC эмулятора'); await expect(badge).toHaveAttribute('data-state', 'live');
   expect(await badge.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
   await page.screenshot({ path: info.outputPath(`native-source-${theme}-${language}.png`) });
+});
+
+test('Desk keeps the ADB menu fully visible beside native WebRTC and FPS', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mediaFixture(page);
+  await openMedia(page);
+  await sendImage(page, 'image/png', 1080, 2400);
+  await sendMedia(page, { type: 'video-config', codec: 'vp8', width: 1080, height: 2400 });
+  await sendMedia(page, { type: 'video-frame', codec: 'vp8', keyframe: true, timestamp: 0, data: 'AA==' });
+  const badge = page.locator('[data-media="video"]');
+  await expect(badge).toHaveText('WebRTC эмулятора');
+  await page.locator('.workspace-enter-desk').click();
+  await expect(badge).toHaveText('WebRTC');
+  const items = page.locator('.device-status-items');
+  await expect(items.locator('.adb-title-badge')).toBeVisible();
+  expect(await items.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+  await page.locator('.desk-command-exit').click();
+  await expect(badge).toHaveText('WebRTC эмулятора');
 });
 
 test('audio distinguishes silence from a signal and the transmission toggle is independent of Android volume', async ({ page }) => {
@@ -396,14 +415,14 @@ test('TV frames ignore a portrait console width and fit the card to the wide scr
     localStorage.setItem('rdf-console-width', '1500');
   });
   await mediaFixture(page, { audioEnabled: false, deviceType: 'tv', profileResolution: '1920x1080' }); await openMedia(page);
-  await page.getByRole('button', { name: 'Свернуть боковое меню' }).click();
+  await expect(page.locator('.sidebar')).toBeHidden();
   await sendImage(page, 'image/png', 1920, 1080);
   await expect(page.locator('.workspace-grid')).toHaveAttribute('data-landscape', 'true');
   await expect(page.locator('.viewer-panel')).toHaveAttribute('data-controls-edge', 'top');
   const measure = () => page.locator('.workspace-grid').evaluate(element => {
     const rect = element.getBoundingClientRect(), viewer = element.querySelector('.viewer-panel')!.getBoundingClientRect(), frame = element.querySelector('.device-screen')!.getBoundingClientRect(), tools = element.querySelector('.terminal-panel')!.getBoundingClientRect();
     const toolbar = element.querySelector('.device-controls')!.getBoundingClientRect();
-    return { viewerShare: viewer.width / rect.width, padding: viewer.height - toolbar.height - frame.height, ratio: frame.width / frame.height, tools: tools.width, frameWidth: frame.width };
+    return { viewerShare: viewer.width / rect.width, padding: viewer.height - 2 - element.querySelector('.device-status')!.getBoundingClientRect().height - toolbar.height - frame.height, ratio: frame.width / frame.height, tools: tools.width, frameWidth: frame.width };
   });
   await expect.poll(async () => (await measure()).viewerShare).toBeGreaterThan(.6);
   await expect.poll(async () => (await measure()).padding).toBeLessThanOrEqual(28);
@@ -465,7 +484,7 @@ for (const theme of ['light', 'dark'] as const) {
       const frame = element.querySelector('.device-screen')!.getBoundingClientRect();
       const stage = element.querySelector('.viewer-stage')!.getBoundingClientRect();
       const rail = element.querySelector('.device-controls')!.getBoundingClientRect();
-      return { width: frame.width, ratio: frame.width / frame.height, padding: viewer.height - rail.height - frame.height,
+      return { width: frame.width, ratio: frame.width / frame.height, padding: viewer.height - 2 - element.querySelector('.device-status')!.getBoundingClientRect().height - rail.height - frame.height,
         left: Math.abs(rail.left - stage.left), top: Math.abs(rail.bottom - stage.top),
         bottom: viewer.bottom, overflow: document.documentElement.scrollWidth - innerWidth };
     });
@@ -483,7 +502,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.screenshot({ path: `../.tmp-ui/tv-layout/${theme}-${viewport.width}.png`, fullPage: true, animations: 'disabled' });
     }
     // Screen-only mode must continue fitting after a height change; it cannot retain the split width.
-    await page.getByRole('button', { name: 'Экран', exact: true }).click();
+    await selectDeviceView(page, 'screen');
     await expect.poll(async () => (await geometry()).width).toBeGreaterThan(1500);
     await page.setViewportSize({ width: 1366, height: 768 });
     await expect.poll(async () => (await geometry()).bottom).toBeLessThanOrEqual(768);

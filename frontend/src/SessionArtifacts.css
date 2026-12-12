@@ -1,5 +1,6 @@
 .session-artifacts-disclosure { margin-block: 1rem; min-width: 0; }
 .session-artifacts { padding: 1rem; margin-block: 1rem; border: 1px solid var(--ui-border); border-radius: 12px; background: var(--ui-surface); min-width: 0; }
+.tool-content > .session-artifacts, .browser-tool-panel > .session-artifacts { margin: 0; border: 0; border-radius: 0; }
 .session-artifacts-heading, .session-artifacts-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
 .session-artifacts-heading h2 { margin-inline-end: auto; }
 .session-artifacts label { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }

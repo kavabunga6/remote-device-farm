@@ -1,3 +1,4 @@
+import { selectDeviceView } from './device-workspace';
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 
@@ -148,7 +149,7 @@ test('floating device text preserves its draft and sends once through the connec
   expect(fixture.httpInputs).toEqual([]);
   await button.click();
   await expect(field).toHaveValue('');
-  await page.locator('.workspace-mode-buttons').getByRole('button', { name: 'Инструменты', exact: true }).click();
+  await selectDeviceView(page, 'tools');
   await expect(dialog).toBeHidden();
   await expect(page.locator('.device-text-popover:popover-open')).toHaveCount(0);
 });
@@ -238,7 +239,7 @@ test('WebRTC selection receives genuine H264 video frames and sends protected co
   await expect(page.locator('[data-media="video"]')).toHaveText('WebRTC', { timeout: 20_000 });
   await expect.poll(() => page.locator('.device-screen canvas').evaluate((canvas: HTMLCanvasElement) => { const pixel = canvas.getContext('2d')!.getImageData(100, 100, 1, 1).data; return Math.max(...[34, 204, 102].map((value, index) => Math.abs(pixel[index] - value))); })).toBeLessThan(6);
   await expect(page.getByRole('button', { name: 'Домой', exact: true })).toBeEnabled();
-  await page.locator('.session-transport-menu > summary').click();
+  await page.locator('.session-media-badge[data-media=video]').click();
   await page.getByRole('button', { name: 'Домой', exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as any).__transport.inputs.length)).toBe(1);
   const input = await page.evaluate(() => (window as any).__transport.inputs[0]);

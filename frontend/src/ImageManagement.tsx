@@ -4,10 +4,11 @@ import { t, getLocale, localizeText } from './i18n';
 import { Icon } from './icons';
 import { ActivityIndicator } from './ActivityIndicator';
 import { EmulatorCatalogDialog } from './EmulatorCatalogDialog';
-import { ImageInventorySummary } from './ImageInventorySummary';
+import { ImageInventoryTable } from './ImageInventoryTable';
+import { ImageInventorySummary, imageUsage, type ImageUsage } from './ImageInventorySummary';
 import { HeadingSlot } from './HeadingSlot';
 import { useDisclosureDismiss } from './useDisclosureDismiss';
-import { ManagedImageDetails, ManagedImageUsage, imageDisplay, imageKey, imageReason } from './ManagedImageDetails';
+import { imageDisplay, imageKey, imageReason } from './ManagedImageDetails';
 import { useAccess } from './permissions';
 import { useAdminDialog } from './useAdminDialog';
 import { useNotifications } from './notifications';
@@ -19,11 +20,6 @@ const bytes = (value: number) => new Intl.NumberFormat(getLocale(), { style: 'un
 const date = (value?: string | null) => value ? new Intl.DateTimeFormat(getLocale(), { dateStyle: 'short', timeStyle: 'short' }).format(new Date(value)) : '—';
 const reason = imageReason;
 const policySignature = (value: CleanupPolicy | null) => JSON.stringify(value, ['registryEnabled', 'registryKeep', 'registryDays', 'cacheEnabled', 'cacheDays', 'cacheMaxGb', 'intervalHours']);
-function ImageDate({ value }: { value?: string | null }) {
-  if (!value) return <>—</>;
-  const parsed = new Date(value);
-  return <time dateTime={value} title={date(value)}>{new Intl.DateTimeFormat(getLocale(), { dateStyle: 'short' }).format(parsed)}<small>{new Intl.DateTimeFormat(getLocale(), { timeStyle: 'short' }).format(parsed)}</small></time>;
-}
 export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged: () => void }) {
   const can = useAccess(), { notify, notifyError } = useNotifications();
   const cleanupMenu = useDisclosureDismiss(), repositoryMenu = useDisclosureDismiss();
@@ -32,7 +28,7 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
   const [registry, setRegistry] = useState<{ supported: boolean; repository: string | null; items: ManagedImage[]; maintenance: boolean } | null>(null);
   const [cache, setCache] = useState<ManagedImage[]>([]), [policy, setPolicy] = useState<CleanupPolicy | null>(null), [jobs, setJobs] = useState<CleanupJob[]>([]);
   const [hostId, setHostId] = useState(hosts[0]?.id ?? ''), [query, setQuery] = useState(''), [selected, setSelected] = useState<string[]>([]);
-  const [usage, setUsage] = useState<'all' | 'unused' | 'protected'>('all');
+  const [usage, setUsage] = useState<ImageUsage>('all');
   const [androidVersion, setAndroidVersion] = useState('all');
   const [savedPolicy, setSavedPolicy] = useState<CleanupPolicy | null>(null);
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState('');
@@ -104,8 +100,18 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
   }, [items]);
   const inventory = items.map(item => ({ item, display: imageDisplay(item) }));
   const versions = [...new Map(inventory.filter(({ display }) => display.versionKey).map(({ display }) => [display.versionKey!, display.android!])).entries()].sort(([a], [b]) => Number(b) - Number(a));
-  const visible = inventory.filter(({ item, display }) => [display.name, display.metadata, item.package, ...item.tags, ...(item.digests ?? []), item.digest ?? item.id].join(' ').toLocaleLowerCase(getLocale()).includes(query.trim().toLocaleLowerCase(getLocale())))
-    .filter(({ item, display }) => (androidVersion === 'all' || display.versionKey === androidVersion) && (usage === 'all' || (usage === 'protected' ? Boolean(item.blockers.length) : !item.uses.length && !item.blockers.length))).map(({ item }) => item);
+  const versionAvailable = androidVersion === 'all' || versions.some(([value]) => value === androidVersion);
+  useEffect(() => {
+    if (!loading && !versionAvailable) setAndroidVersion('all');
+  }, [loading, versionAvailable]);
+  const search = query.trim().toLocaleLowerCase(getLocale());
+  const visible = inventory.filter(({ item, display }) => {
+    if (versionAvailable && androidVersion !== 'all' && display.versionKey !== androidVersion) return false;
+    if (usage !== 'all' && imageUsage(item) !== usage) return false;
+    if (!search) return true;
+    return [display.name, display.metadata, item.package, ...item.tags, ...(item.digests ?? []), imageKey(item)]
+      .join(' ').toLocaleLowerCase(getLocale()).includes(search);
+  }).map(({ item }) => item);
   const selectedItems = items.filter(item => selected.includes(imageKey(item)));
   const selectedBytes = selectedItems.reduce((total, item) => total + item.sizeBytes, 0);
   const visibleIds = new Set(visible.map(imageKey));
@@ -115,7 +121,10 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
   const key = imageKey;
   const deletionAllowed = tab === 'registry' ? can('images.delete') : can('images.cleanup');
   const selectionLimit = tab === 'registry' ? 500 : 100;
-  const selection = visible.filter(item => !item.blockers.length).slice(0, selectionLimit).map(key);
+  const unusedIds = visible.filter(item => imageUsage(item) === 'unused').slice(0, selectionLimit).map(key);
+  const previewDeletion = (ids: string[]) => void preview({
+    scope: tab, action: 'delete', ...(tab === 'registry' ? { digests: ids } : { hostId, ids }),
+  });
   const profiles = plans?.flatMap(plan => plan.items.flatMap(item => item.uses?.filter(use => use.kind === 'profile') ?? [])) ?? [];
   const hasWork = plans?.some(plan => !plan.blocked && (plan.action === 'gc' || plan.items.length));
   const dirty = Boolean(policy && savedPolicy && policySignature(policy) !== policySignature(savedPolicy));
@@ -168,29 +177,47 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
             {tab === 'cache' && <label className="image-node-field"><span className="sr-only">{t('images.node')}</span><select value={hostId} disabled={busy || loading} onChange={event => setHostId(event.target.value)}>{hosts.map(host => <option key={host.id} value={host.id}>{host.name}{host.status === 'offline' ? ' · ' + t('images.offline') : ''}</option>)}</select></label>}
             <label className="image-search-field"><span className="sr-only">{t('images.search')}</span><div className="image-search-control"><Icon name="search" size={17} /><input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder={t('images.searchHint')} /></div></label>
             <label className="image-usage-field"><span className="sr-only">{t('images.state')}</span><select value={usage} onChange={event => setUsage(event.target.value as typeof usage)}>
-              <option value="all">{t('images.filter.all')}</option><option value="unused">{t('images.filter.unused')}</option><option value="protected">{t('images.filter.protected')}</option>
+              <option value="all">{t('images.filter.all')}</option><option value="used">{t('images.inUse')}</option>
+              <option value="unused">{t('images.filter.unused')}</option><option value="protected">{t('images.filter.protected')}</option>
             </select></label>
             <label className="image-version-field"><span className="sr-only">{t('images.androidFilter')}</span><select value={androidVersion} onChange={event => setAndroidVersion(event.target.value)}>
               <option value="all">{t('images.filter.allVersions')}</option>{versions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select></label>
           </div>
           <div className="image-inventory-list">
-            {deletionAllowed && selected.length > 0 && <div className="image-selection has-selection">
+            {visible.length ? <ImageInventoryTable items={visible} registry={tab === 'registry'}
+              canDelete={deletionAllowed} disabled={busy || active} limit={selectionLimit}
+              selected={selected} setSelected={setSelected} onCopy={copy} onDelete={previewDeletion}
+              formatBytes={bytes} formatDate={date} />
+              : empty(filtered ? t('images.noMatches') : t('images.empty'), filtered ? t('images.noMatchesHint') : t(tab === 'cache' ? 'images.emptyCacheHint' : 'images.emptyRegistryHint'))}
+            {deletionAllowed && selected.length > 0 && <div className="image-selection">
+              <div className="image-selection-meta">
+                <span className="image-selected-size" role="status">{t('images.selectedLayers', { p0: bytes(selectedBytes) })}</span>
+                {hiddenSelection > 0 && <button type="button" className="image-hidden-selection" onClick={resetFilters}
+                  aria-label={t('images.showHiddenSelection', { p0: hiddenSelection })}>{t('images.hiddenSelection', { p0: hiddenSelection })}</button>}
+              </div>
               <div className="image-selection-actions">
-                <div className="image-selection-meta"><span className="image-selected-size" role="status">{t('images.selectedLayers', { p0: bytes(selectedBytes) })}</span>{hiddenSelection > 0 && <button type="button" className="image-hidden-selection" onClick={resetFilters} aria-label={t('images.showHiddenSelection', { p0: hiddenSelection })}>{t('images.hiddenSelection', { p0: hiddenSelection })}</button>}</div><button type="button" className="icon-button" title={t('images.clearSelection')} aria-label={t('images.clearSelection')} disabled={busy || active} onClick={() => setSelected([])}><Icon name="close" size={16} /></button>
-              <button className="button danger-outline" type="button" disabled={busy || active} onClick={() => void preview({ scope: tab, action: 'delete', ...(tab === 'registry' ? { digests: selected } : { hostId, ids: selected }) })}><Icon name="trash" size={16} />{t('images.deleteSelected', { p0: selected.length })}</button></div>
+                <button type="button" className="icon-button" title={t('images.clearSelection')} aria-label={t('images.clearSelection')}
+                  disabled={busy || active} onClick={() => setSelected([])}><Icon name="close" size={16} /></button>
+                <button className="button danger-outline" type="button" disabled={busy || active} onClick={() => previewDeletion(selected)}>
+                  <Icon name="trash" size={16} />{t('images.deleteSelected', { p0: selected.length })}
+                </button>
+              </div>
             </div>}
-            {visible.length ? <div className="image-table-wrap"><table className="image-table image-inventory-table"><colgroup>
-              {deletionAllowed && <col className="image-select-column" />}<col className="image-name-column" /><col className="image-size-column" /><col className="image-date-column" /><col className="image-usage-column" />{deletionAllowed && <col className="image-action-column" />}
-            </colgroup><thead><tr>{deletionAllowed && <th scope="col"><label className="image-select-all" title={t('images.selectionLimit', { p0: selectionLimit })}><input type="checkbox" disabled={!selection.length || busy || active} checked={Boolean(selection.length && selection.every(id => selected.includes(id)))} ref={input => { if (input) input.indeterminate = selection.some(id => selected.includes(id)) && !selection.every(id => selected.includes(id)); }} onChange={event => setSelected(old => event.target.checked ? [...new Set([...old, ...selection])].slice(0, selectionLimit) : old.filter(id => !selection.includes(id)))} /><span className="sr-only">{t('images.selectAvailable', { p0: selectionLimit })}</span></label></th>}<th>{t('images.image')}</th><th>{t('images.size')}</th><th>{tab === 'registry' ? t('images.created') : t('images.used')}</th><th>{t('images.references')}</th>{deletionAllowed && <th><span className="sr-only">{t('images.delete')}</span></th>}</tr></thead><tbody>{visible.map(item => <tr key={key(item)} className={selected.includes(key(item)) ? 'is-selected' : undefined}>
-              {deletionAllowed && <td className="image-select-cell"><input type="checkbox" aria-label={t('images.selectImage', { p0: item.package ?? key(item) })} disabled={busy || active || Boolean(item.blockers.length) || selected.length >= selectionLimit && !selected.includes(key(item))} checked={selected.includes(key(item))} onChange={event => setSelected(old => event.target.checked ? [...old, key(item)] : old.filter(id => id !== key(item)))} /></td>}
-              <td><ManagedImageDetails item={item} onCopy={value => void copy(value)} /></td>
-              <td className="image-numeric">{bytes(item.sizeBytes)}</td>
-              <td className="image-date">{tab === 'cache' && !item.lastUsedAt ? <><span>{t('images.lastUseUnknown')}</span><small>{t('images.discovered', { p0: date(item.firstSeenAt) })}</small></> : <ImageDate value={tab === 'registry' ? item.createdAt : item.lastUsedAt} />}</td>
-              <td><ManagedImageUsage item={item} /></td>
-              {deletionAllowed && <td className="image-action-cell"><button className="icon-button danger-icon" type="button" title={item.blockers.length ? item.blockers.map(reason).join(', ') : t('images.delete')} aria-label={t('images.deleteImage', { p0: item.package ?? key(item) })} disabled={busy || active || Boolean(item.blockers.length)} onClick={() => void preview({ scope: tab, action: 'delete', ...(tab === 'registry' ? { digests: [key(item)] } : { hostId, ids: [key(item)] }) })}><Icon name={item.blockers.length ? 'shield' : 'trash'} size={17} /></button></td>}
-            </tr>)}</tbody></table></div> : empty(filtered ? t('images.noMatches') : t('images.empty'), filtered ? t('images.noMatchesHint') : t(tab === 'cache' ? 'images.emptyCacheHint' : 'images.emptyRegistryHint'))}
-            <div className="image-inventory-footer"><span>{t('images.shown', { p0: visible.length, p1: items.length })}</span>{savedPolicy && <button type="button" className="image-policy-link" onClick={() => changeTab('policy')}><Icon name={automaticCleanup ? 'check' : 'pause'} size={14} />{t(automaticCleanup ? 'images.automaticEvery' : 'images.automaticOff', { p0: savedPolicy.intervalHours })}<Icon name="chevronDown" size={13} /></button>}</div>
+            <div className="image-inventory-footer">
+              <span role="status">{t('images.shown', { p0: visible.length, p1: items.length })}</span>
+              {filtered && visible.length > 0 && <button type="button" className="image-footer-action" onClick={resetFilters}>{t('images.resetFilters')}</button>}
+              {deletionAllowed && !selected.length && unusedIds.length > 0 &&
+                <button type="button" className="image-footer-action image-select-unused" disabled={busy || active}
+                  title={t('images.selectionLimit', { p0: selectionLimit })} onClick={() => setSelected(unusedIds)}>
+                  {t('images.selectUnused', { count: unusedIds.length })}
+                </button>}
+              {savedPolicy && <button type="button" className="image-footer-action image-policy-link" onClick={() => changeTab('policy')}>
+                <Icon name={automaticCleanup ? 'check' : 'pause'} size={14} />
+                {t(automaticCleanup ? 'images.automaticEvery' : 'images.automaticOff', { p0: savedPolicy.intervalHours })}
+                <Icon name="chevronDown" size={13} />
+              </button>}
+            </div>
           </div>
           <p className="image-note image-size-note"><Icon name="info" size={14} />{t('images.sizeNote')}</p>
         </>}

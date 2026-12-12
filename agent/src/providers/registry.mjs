@@ -79,6 +79,7 @@ export class ProviderRegistry {
     const entry = provider?.sessions.get(sessionId);
     if (!entry) return;
     entry.cleanupPending = true;
+    if (provider.kind === 'emulator' && error.code === 'container_removal_pending') return;
     entry.cleanupFailures = (entry.cleanupFailures ?? 0) + 1;
     provider.onCleanupFailure?.(sessionId, entry, error);
   }

@@ -1,13 +1,7 @@
 .stream-fps {
-  position: absolute;
-  z-index: 1;
-  inset-block-start: .5rem;
-  inset-inline-end: .5rem;
-  padding: .25rem .5rem;
-  border-radius: .375rem;
-  background: var(--ui-surface);
-  color: var(--ui-text);
-  font-size: .75rem;
+  margin-inline-start: auto;
+  min-width: max(87px, 5.4375rem);
   font-variant-numeric: tabular-nums;
-  pointer-events: none;
+  white-space: nowrap;
 }
+.stream-fps svg { color: var(--accent); }

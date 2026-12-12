@@ -141,3 +141,6 @@
   .modal.node-dialog .node-dialog-actions { display: grid; grid-template-columns: auto minmax(0, 1fr); width: 100%; }
   .modal.node-dialog .node-dialog-actions .button { min-width: 0; padding: 10px 12px; white-space: normal; }
 }
+.node-usb-device { display: grid; gap: .375rem; min-width: 0; overflow-wrap: anywhere; }
+.node-usb-device small { color: var(--ui-muted); }
+.node-usb-device .button { margin-top: .25rem; }

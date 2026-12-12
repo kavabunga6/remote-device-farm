@@ -1,3 +1,4 @@
+import { decodeIosReply, IOS_BINARY } from '../../agent/src/ios-video-relay.mjs';
 import { diagnostic } from './diagnostics.js';
 import { AgentStreams } from './agent-streams.js';
 import { AgentMedia } from './agent-media.js';
@@ -101,8 +102,18 @@ export class AgentHub {
     let link: AgentLink | undefined;
     const helloTimer = setTimeout(() => { if (!link) ws.close(1008, 'hello required'); }, 10_000);
     this.agentSockets.set(ws, helloTimer);
-    ws.on('message', raw => {
+    ws.on('message', (raw, binary) => {
       if (this.stopped) return;
+      if (binary && Buffer.isBuffer(raw)) {
+        const reply = decodeIosReply(raw);
+        if (reply) {
+          // A packet cannot complete another connection's RPC or any ordinary
+          // command. Late packets for cancelled viewers are safe to discard.
+          if (!link || this.agents.get(expectedHostId) !== link) return;
+          this.trackAgentTask(this.pending.completeMedia(ws, expectedHostId, reply));
+          return;
+        }
+      }
       if (typeof raw === 'string' || Buffer.isBuffer(raw)) {
         let message: Record<string, unknown>;
         try { message = JSON.parse(raw.toString()) as Record<string, unknown>; }
@@ -552,7 +563,8 @@ export class AgentHub {
       if (!Number.isSafeInteger(deadlineAt) || deadlineAt <= now) throw new ApiError(409, 'session_inactive', uiMessage('ui.9fa6e8e66b25'));
       timeoutMs = deadlineAt - now;
     }
-    return this.pending.request({ ws: agent.ws, hostId, sessionId, action }, timeoutMs, (id, fail) => {
+    const binaryMedia = action === 'ios-media-read' && params.transport === IOS_BINARY;
+    return this.pending.request({ ws: agent.ws, hostId, sessionId, action, binaryMedia }, timeoutMs, (id, fail) => {
       const payload = JSON.stringify({ type: 'command', id, sessionId, action, params,
         ...(deadlineAt === undefined ? {} : { deadlineAt }), ...(input ? { input } : {}) });
       if (action.startsWith('devtools-') && agent.ws.bufferedAmount + Buffer.byteLength(payload) > 18 * 1024 * 1024) {
@@ -811,7 +823,7 @@ export class AgentHub {
       return deleted.rows[0]?.host_id || false;
     });
     if (!released) return;
-    await sessionLog(this.pool, String(released), sessionId, 'session.released', uiMessage('ui.26c3d9e2e40d'));
+    await sessionLog(this.pool, String(released), sessionId, 'session.released', uiMessage('ui.81c7e64d3d07'));
     this.locallyStartedSessions.delete(sessionId);
     this.closeSessionChannels(sessionId);
   }

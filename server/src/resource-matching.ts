@@ -3,6 +3,7 @@ import type { ResourceSelector } from './resource-selector.js';
 // Structural boundary: matching does not depend on how the catalogue is queried.
 export type MatchResource = {
   id: string; kind: string; hostId: string; platform?: string; deviceId?: string;
+  supportsLightweight?: boolean;
   profileId?: string; state: string; capabilities?: readonly string[];
   browserName?: string | null; browserVersion?: string | null; browserProfile?: string | null;
   osVersion?: string | null; model?: string | null; deviceType?: string | null;
@@ -13,6 +14,7 @@ const exactFields = ['platform', 'hostId', 'deviceId', 'profileId', 'browserName
 
 export function matchesResource(selector: ResourceSelector, resource: MatchResource): boolean {
   if (selector.kind !== resource.kind) return false;
+  if (selector.iosLightweight && !resource.supportsLightweight) return false;
   for (const field of exactFields) {
     if (selector[field] !== undefined && selector[field] !== resource[field]) return false;
   }

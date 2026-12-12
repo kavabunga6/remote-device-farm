@@ -255,6 +255,9 @@ test('emulator: stop is verified; failed cleanup blocks the slot and alerts admi
   await assert.rejects(emu.stop('s-00000001'), /still exists/);
   assert.equal(emu.sessions.size, 1); // slot stays occupied
   const registry = new ProviderRegistry([emu]);
+  for (let i = 0; i < 4; i++) registry.cleanupFailed('s-00000001', Object.assign(new Error('removing'), { code: 'container_removal_pending' }));
+  assert.equal(alerts.length, 0);
+  assert.throws(() => registry.require('s-00000001'), /not running/);
   for (let i = 0; i < 3; i++) registry.cleanupFailed('s-00000001', new Error('x'));
   assert.equal(alerts.length, 1);
   assert.throws(() => registry.require('s-00000001'), /not running/); // cleanupPending sessions take no commands

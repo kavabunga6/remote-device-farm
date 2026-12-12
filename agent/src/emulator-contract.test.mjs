@@ -29,6 +29,9 @@ test('a contract image gets only RDF_* variables, no farm flags and no entrypoin
   assert.equal(body.Entrypoint, undefined);
   assert.equal(body.Cmd, undefined);
   assert.deepEqual(body.HostConfig.Devices, [{ PathOnHost: '/dev/kvm', PathInContainer: '/dev/kvm', CgroupPermissions: 'rwm' }]);
+  assert.deepEqual(body.HostConfig.Mounts, [{ Type: 'volume', Target: '/android-home', VolumeOptions: { Labels: {
+    'remote-device-farm.avd': 'true', 'remote-device-farm.agent': 'h', 'remote-device-farm.session': 's',
+  } } }]);
   assert.equal(body.HostConfig.Memory, 6144 * 1024 * 1024);
 });
 

@@ -167,11 +167,48 @@ test('retained artifacts remain reachable from ended rental history', async ({ p
   expect(h.artifacts.reads).toBeGreaterThan(0);
 });
 
-test('Android session uses the same lazy artifact panel without browser recording controls', async ({ page }) => {
-  const h = await artifacts(page, { kind: 'usb-android', permissions: ['sessions.view', 'sessions.files'] });
-  h.session.platform = 'android';
+for (const [kind, tabId, theme, width] of [
+  ['emulator', 'artifacts', 'light', 1440], ['ios-simulator', 'ios-artifacts', 'dark', 1100],
+] as const) test(`${kind} session files detach, minimize and return to the tools`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
+  const h = await artifacts(page, { kind, theme });
+  Object.assign(h.session, { platform: kind === 'emulator' ? 'android' : 'ios', capabilities: ['screenshot', 'device-info'] });
   await page.goto(`/#/session/${id}`);
-  await page.locator('.session-artifacts-disclosure > summary').click();
+  const tab = page.locator('#tool-tab-' + tabId);
+  await tab.click();
+  await expect(page.getByRole('tabpanel', { name: 'Session artifacts' })).toContainText('device.log');
+  const readout = page.locator('.device-status .stream-fps');
+  await expect(readout).toBeVisible();
+  const badge = (await readout.boundingBox())!, screen = (await page.locator('.device-screen').boundingBox())!;
+  expect(badge.x + badge.width <= screen.x || screen.x + screen.width <= badge.x ||
+    badge.y + badge.height <= screen.y || screen.y + screen.height <= badge.y).toBe(true);
+  await page.locator('[data-workspace-choice=desk]').click();
+  await tab.press('Alt+Enter');
+  const widget = page.locator(`[data-window="widget:${tabId}"]`);
+  await expect(widget).toContainText('device.log');
+  await widget.locator('[data-window-minimize]').click();
+  await expect(widget).toBeHidden();
+  await page.locator(`[data-desk-restore="widget:${tabId}"]`).click();
+  await widget.locator('.desk-widget-dock').click();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tabpanel', { name: 'Session artifacts' })).toContainText('device.log');
+});
+
+test('Android session files become available after startup and load on demand', async ({ page }) => {
+  const h = await artifacts(page, { kind: 'usb-android', status: 'starting', permissions: ['sessions.view', 'sessions.files'] });
+  Object.assign(h.session, { platform: 'android', capabilities: ['device-info', 'screenshot'] });
+  await page.goto(`/#/session/${id}`);
+  const progress = page.locator('.session-startup-progress');
+  const files = page.getByRole('tab', { name: 'Session artifacts', exact: true });
+  await expect(page.locator('.session-artifacts-disclosure')).toHaveCount(0);
+  await expect(progress).toBeVisible();
+  await expect(files).toHaveCount(0);
+  expect(h.artifacts.reads).toBe(0);
+  h.session.state = 'running';
+  await expect(progress).toHaveCount(0);
+  await expect(files).toBeVisible();
+  expect(h.artifacts.reads).toBe(0);
+  await files.click();
   const panel = page.getByRole('region', { name: 'Session artifacts', exact: true });
   await expect(panel).toContainText('device.log');
   await expect(panel.getByRole('button', { name: /recording/ })).toHaveCount(0);

@@ -45,7 +45,7 @@ async function fixture(page: Page, options: {
 
 async function confirmStop(page: Page, force = false) {
   if (force) {
-    await page.locator('.session-more-actions > summary').click();
+    await page.locator('.session-options').click();
     await page.getByRole('button', { name: 'Освободить слот принудительно', exact: true }).click();
   } else await page.getByRole('button', { name: 'Завершить сессию', exact: true }).click();
   const dialog = page.getByRole('alertdialog', { name: force ? 'Принудительно остановить?' : 'Завершить сессию?' });

@@ -5,7 +5,8 @@ import { DeskWindowMinimize } from './DeskMinimizedWindows';
 import { getDirection, t } from './i18n';
 import { Icon } from './icons';
 import type { DeskLayoutTemplate } from './deskLayoutTemplate';
-import { constrainWidgetBounds, type useFloatingSessionWorkspace, type WidgetBounds } from './useFloatingSessionWorkspace';
+import type { useFloatingSessionWorkspace } from './useFloatingSessionWorkspace';
+import { constrainWidgetBounds, type WidgetBounds } from './deskWindowGeometry';
 
 type Placements<T extends string> = Partial<Record<T, WidgetBounds>>;
 

@@ -1,6 +1,6 @@
 import { statfs } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import path from 'node:path';
+import path from 'node:path/posix';
 
 const GiB = 1024 ** 3;
 export const DEFAULT_IOS_DISK_RESERVE_GIB = 10;

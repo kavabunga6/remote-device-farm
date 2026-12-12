@@ -197,7 +197,7 @@ test('rent modal looks up the rendered selection without parsing identifiers or 
 
 test('provider names follow resource kind and inventory sanitization is USB-only', async () => {
   const { outputFiles } = await build({
-    entryPoints: ['NodeProviderStatus', 'DeviceInventory'].map(name => fileURLToPath(new URL(`./src/${name}.tsx`, import.meta.url))),
+    entryPoints: ['NodeProviderStatus', 'UsbCleanup'].map(name => fileURLToPath(new URL(`./src/${name}.tsx`, import.meta.url))),
     outdir: 'test-components', bundle: true, write: false, platform: 'node', format: 'cjs', packages: 'external', loader: { '.css': 'empty' },
     define: { 'import.meta.url': JSON.stringify(new URL('./src/i18n.ts', import.meta.url).href) },
     plugins: [{ name: 'inventory-api', setup(build) {
@@ -225,11 +225,12 @@ test('provider names follow resource kind and inventory sanitization is USB-only
   const states = ['free', 'busy', 'cleaning', 'unverified', 'quarantined'];
   const devices = kinds.flatMap(kind => states.map(state => dev(kind + '-' + state, state, kind)));
   const node = host('node', {}, devices);
-  const rows = walk(components.DeviceInventory({ hosts: [node], onRefresh() {} })).filter(node => node.type === 'tr' && node.props['data-state']);
-  for (const [index, row] of rows.entries()) {
-    const device = devices[index], buttons = walk(row).filter(node => node.type === 'button');
-    assert.equal(buttons.length, device.kind === 'usb-android' && ['cleaning', 'unverified', 'quarantined'].includes(device.state) ? 1 : 0, device.id);
-    if (buttons.length) { buttons[0].props.onClick(); await new Promise(resolve => setImmediate(resolve)); }
+  const cleanup = walk(components.UsbCleanup({ host: node, onRefresh() {} }));
+  const buttons = cleanup.filter(item => item.type === 'button');
+  assert.equal(buttons.length, 3);
+  for (const button of buttons) {
+    await button.props.onClick();
+    await new Promise(resolve => setImmediate(resolve));
   }
   assert.deepEqual(calls, ['cleaning', 'unverified', 'quarantined'].map(state => ['node', 'usb-android', 'usb-android-' + state]));
 });

@@ -1,3 +1,4 @@
+import { openDeviceActions } from './device-workspace';
 import { expect, test, type Page } from '@playwright/test';
 import path from 'node:path';
 
@@ -39,7 +40,7 @@ for (const { width, height, theme, scale, language, labels } of [
     await page.setViewportSize({ width, height });
     await openSession(page, theme, scale, language);
     const tabs = page.getByRole('tablist').getByRole('tab');
-    await expect(tabs).toHaveCount(8);
+    await expect(tabs).toHaveCount(9);
     for (const tab of await tabs.all()) {
       const tabId = await tab.getAttribute('id');
       const panelId = await tab.getAttribute('aria-controls');
@@ -48,9 +49,9 @@ for (const { width, height, theme, scale, language, labels } of [
       await expect(page.locator('#' + panelId)).toHaveAttribute('aria-labelledby', tabId!);
     }
     await expect(page.locator('.tool-tabs [tabindex="0"]')).toHaveCount(1);
-    await expect(page.locator('.tool-tabs [tabindex="-1"]')).toHaveCount(7);
+    await expect(page.locator('.tool-tabs [tabindex="-1"]')).toHaveCount(8);
     await page.locator('#tool-tab-console').focus();
-    for (const [key, id] of [['ArrowRight', 'logs'], ['End', 'performance'], ['ArrowRight', 'console'], ['ArrowLeft', 'performance'], ['Home', 'console']] as const) {
+    for (const [key, id] of [['ArrowRight', 'logs'], ['End', 'artifacts'], ['ArrowRight', 'console'], ['ArrowLeft', 'artifacts'], ['Home', 'console']] as const) {
       await page.keyboard.press(key);
       await expect(page.locator('#tool-tab-' + id)).toBeFocused();
       await expect(page.locator('#tool-tab-' + id)).toHaveAttribute('aria-selected', 'true');
@@ -69,6 +70,7 @@ for (const { width, height, theme, scale, language, labels } of [
   test(`share returns focus on Escape and Close while outside pointer keeps its target in ${theme}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await openSession(page, theme, scale, language);
+    await openDeviceActions(page);
     const trigger = page.getByRole('button', { name: labels.share });
     const dialog = page.getByRole('dialog');
     await trigger.click();
@@ -92,12 +94,12 @@ for (const { width, height, theme, scale, language, labels } of [
       trigger.addEventListener('focus', () => { trigger.dataset.outsideFocuses = String(Number(trigger.dataset.outsideFocuses) + 1); });
     });
     if (process.env.UI_CAPTURE_DIR) await page.screenshot({ path: path.join(process.env.UI_CAPTURE_DIR, 'share-fixed-' + theme + '.png') });
-    const outside = page.locator('[data-workspace-choice=tools]');
+    const outside = page.locator('#tool-tab-logs');
     await outside.click();
     await expect(dialog).toHaveCount(0);
     await expect(outside).toBeFocused();
-    await expect(page.locator('.session-layout')).toHaveAttribute('data-workspace-mode', 'tools');
-    await expect(trigger).toHaveAttribute('data-outside-focuses', '0');
+    await expect(page.locator('.share-button')).toHaveAttribute('data-outside-focuses', '0');
+    await expect(outside).toHaveAttribute('aria-selected', 'true');
   });
 }
 
@@ -105,12 +107,14 @@ test('tab navigation skips tools without a capability or permission', async ({ p
   await page.setViewportSize({ width: 1366, height: 768 });
   await openSession(page, 'light', 1, 'ru', true);
   const tabs = page.getByRole('tablist').getByRole('tab');
-  await expect(tabs).toHaveCount(2);
+  await expect(tabs).toHaveCount(3);
   await expect(page.locator('#tool-tab-info')).toHaveAttribute('aria-selected', 'true');
   await page.locator('#tool-tab-info').focus();
   await page.keyboard.press('ArrowRight');
   await expect(page.locator('#tool-tab-env')).toBeFocused();
   await expect(page.locator('#tool-tab-env')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#tool-tab-artifacts')).toBeFocused();
   await page.keyboard.press('ArrowRight');
   await expect(page.locator('#tool-tab-info')).toBeFocused();
   await expect(page.locator('#tool-tab-info')).toHaveAttribute('aria-selected', 'true');

@@ -18,7 +18,8 @@ export class LeaseCommandCancelled extends ApiError {
  */
 export async function runLeaseCommand<T>(context: ServerContext, req: Request, res: Response,
   session: Session, permissions: readonly string[], deadlineAt: number,
-  run: (signal: AbortSignal) => Promise<T>, parent?: AbortSignal): Promise<T> {
+  run: (signal: AbortSignal) => Promise<T>,
+  { parent, finishIosConnect = false }: { parent?: AbortSignal; finishIosConnect?: boolean } = {}): Promise<T> {
   const controller = new AbortController();
   let dispatched = false, disposed = false, checking = false;
   let cleanup: Promise<void> | undefined;
@@ -67,11 +68,20 @@ export async function runLeaseCommand<T>(context: ServerContext, req: Request, r
   const revoked = () => cancel(403);
   const unregister = registerAccessResource(context.current(res).user.id, revoked);
   const cancelParent = () => cancel();
-  const disconnected = () => { if (!res.writableFinished) cancel(); };
+  const disconnected = () => {
+    // The device owns an admitted native controller attachment. Opening another tab
+    // must not kill its lease while WebDriverAgent starts. Revocation and expiry still cancel it.
+    if (finishIosConnect && session.deviceKind === 'ios-simulator' && dispatched) return;
+    if (!res.writableFinished) cancel();
+  };
   parent?.addEventListener('abort', cancelParent, { once: true });
   if (parent?.aborted) cancelParent();
   // A cancelled read-only status poll must not destroy an otherwise healthy manual session.
-  if (req.method !== 'GET') res.once?.('close', disconnected);
+  if (req.method !== 'GET') {
+    res.once?.('close', disconnected);
+    // The client may have left while the route was checking the session.
+    if (res.destroyed) disconnected();
+  }
   const deadline = setTimeout(cancel, Math.max(1, deadlineAt - Date.now())); deadline.unref();
   const poll = setInterval(() => {
     if (checking || disposed || controller.signal.aborted) return;

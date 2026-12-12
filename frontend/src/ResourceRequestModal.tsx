@@ -18,6 +18,7 @@ export function ResourceRequestModal({ onClose, onOpen, browserOnly = false, ios
   const [kind, setKind] = useState<ResourceKind | ''>('');
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [targetChoice, setTarget] = useState('');
+  const [lightweight, setLightweight] = useState(false);
   const [released, setReleased] = useState(false);
   const [releaseError, setReleaseError] = useState(false);
   const [releasing, setReleasing] = useState(false);
@@ -36,13 +37,19 @@ export function ResourceRequestModal({ onClose, onOpen, browserOnly = false, ios
   const selected = matching.find(resource => resource.id === target);
   const hasSelection = currentKind !== 'browser' || Boolean(effectiveFilters.browserName);
   const diskBlocked = target ? selected?.diskSpaceBlocked : matching.length > 0 && matching.every(resource => resource.diskSpaceBlocked === true);
-  const canSubmit = allowed('sessions.create') && hasSelection && matching.length > 0 && (!target || selected) && !diskBlocked;
-  const requirements = (nextKind: ResourceKind, nextFilters: Record<string, string>, nextTarget = '') =>
-    (resources.find(resource => resource.id === nextTarget)?.selector ?? { kind: nextKind, ...Object.fromEntries(Object.entries(nextFilters).filter(([, value]) => value)) }) as ResourceSelector;
+  const supportsLightweight = target ? selected?.supportsLightweight === true :
+    matching.some(resource => resource.supportsLightweight === true && !resource.diskSpaceBlocked);
+  const wantsLightweight = currentKind === 'ios-simulator' && lightweight;
+  const canSubmit = (!wantsLightweight || supportsLightweight) && allowed('sessions.create') && hasSelection && matching.length > 0 && (!target || selected) && !diskBlocked;
+  const requirements = (nextKind: ResourceKind, nextFilters: Record<string, string>, nextTarget = '', useLightweight = lightweight): ResourceSelector => {
+    const selector = (resources.find(resource => resource.id === nextTarget)?.selector ?? { kind: nextKind, ...Object.fromEntries(Object.entries(nextFilters).filter(([, value]) => value)) }) as ResourceSelector;
+    return selector.kind === 'ios-simulator' && useLightweight ? { ...selector, iosLightweight: true } : selector;
+  };
   const change = (nextKind: ResourceKind, nextFilters: Record<string, string>, nextTarget = '') => {
     const next = nextKind === 'browser' ? concreteBrowserFilters(resources, nextFilters) : nextFilters;
+    if (nextKind !== currentKind) setLightweight(false);
     setKind(nextKind); setFilters(next); setTarget(nextTarget);
-    flow.selectionChanged(requirements(nextKind, next, nextTarget));
+    flow.selectionChanged(requirements(nextKind, next, nextTarget, nextKind === currentKind && lightweight));
   };
   const fields = singleSimulator ? [] : currentKind === 'emulator' ? ['profileId', 'hostId'] : currentKind === 'browser' ? ['browserName', 'browserVersion', 'browserProfile', 'hostId'] : ['model', 'osVersion', 'deviceType', 'hostId'];
   const fieldLabels: Record<string, string> = { profileId: t('ui.359497aff53e'), browserName: t('browser.engine'), browserVersion: t('browser.version'), browserProfile: t('ui.359497aff53e'), model: t('ui.f3bdf7cce355'), osVersion: t('browser.version'), deviceType: t('ui.47ea712ddb7d'), hostId: t('ui.e77a383ee52d') };
@@ -70,6 +77,17 @@ export function ResourceRequestModal({ onClose, onOpen, browserOnly = false, ios
             resource.name, resource.kind === 'ios-simulator' && resource.osVersion,
             runtimeStatusLabel(resource.runtimeStatus), resource.diskSpaceBlocked ? t('ios.storage.low') : DEVICE_STATE_LABEL[resource.state] || t('ui.6d8e839d9f67'),
           ].filter(Boolean).join(' · ')}</option>)}</select></label>
+          {currentKind === 'ios-simulator' && <div className="device-request-field-wide simulator-profile">
+            <label>
+              <input type="checkbox" checked={lightweight} disabled={!supportsLightweight && !lightweight}
+                aria-describedby="ios-profile-hint" onChange={event => {
+                  setLightweight(event.target.checked);
+                  flow.selectionChanged(requirements(currentKind, effectiveFilters, target, event.target.checked));
+                }} />
+              <span>{t('ios.lightweight.title')}</span>
+            </label>
+            <p id="ios-profile-hint">{t(supportsLightweight ? 'ios.lightweight.hint' : 'ios.lightweight.unavailable')}</p>
+          </div>}
         </fieldset>}
         {!flow.request && diskBlocked && <p className="banner-error" role="status">{t('ios.storage.blocked')}</p>}
         {flow.request && <div role="status"><strong>{pending ? t('resources.waiting', { position: flow.request.position ?? '—' }) : flow.request.state === 'assigned' && !released ? t('resources.assigned') : t('resources.finished')}</strong><p>{t('resources.closeNotice')}</p></div>}

@@ -2368,12 +2368,24 @@ paths:
     parameters: [{ $ref: '#/components/parameters/SessionId' }]
     get:
       tags: [ Sessions ]
-      summary: Watch the current simulator screen as a live fragmented MP4
+      summary: Watch the current simulator screen
+      parameters:
+        - in: query
+          name: format
+          schema: { type: string, enum: [h264] }
+          description: Request native H.264 frames for interactive viewing. Omit for fragmented MP4.
       x-permission: sessions.view
       responses:
         '200':
           description: Live H.264 with AAC when an isolated audio output is configured.
-          content: { video/mp4: { schema: { type: string, format: binary } } }
+          content:
+            video/mp4: { schema: { type: string, format: binary } }
+            application/vnd.rdf.h264:
+              schema:
+                type: string
+                format: binary
+                description: Each Annex B access unit is preceded by a big-endian uint32 payload length (high bit indicates a keyframe) and a big-endian float64 timestamp in microseconds.
+        '406': { description: The agent cannot supply native H.264 frames }
         '409': { description: Live capture unavailable }
   /api/sessions/{id}/ios/apps:
     parameters: [{ $ref: '#/components/parameters/SessionId' }]
@@ -2448,6 +2460,33 @@ paths:
                   properties:
                     action: { type: string, enum: [swipe] }
                     direction: { type: string, enum: [up, down, left, right] }
+                    landscape: { type: boolean, description: Whether the displayed frame is landscape. Defaults to false. }
+                - type: object
+                  additionalProperties: false
+                  required: [action, direction, startX, startY, endX, endY, durationMs]
+                  properties:
+                    action: { type: string, enum: [swipe] }
+                    direction: { type: string, enum: [up, down, left, right] }
+                    landscape: { type: boolean }
+                    startX: { type: number, minimum: 0, maximum: 1 }
+                    startY: { type: number, minimum: 0, maximum: 1 }
+                    endX: { type: number, minimum: 0, maximum: 1 }
+                    endY: { type: number, minimum: 0, maximum: 1 }
+                    durationMs: { type: integer, minimum: 50, maximum: 1500 }
+                - type: object
+                  additionalProperties: false
+                  required: [action, phase, gestureId, x, y]
+                  properties:
+                    action: { type: string, enum: [touch] }
+                    phase: { type: string, enum: [down, move, up] }
+                    landscape: { type: boolean, description: Orientation of the displayed frame at pointer-down. Defaults to false. }
+                    gestureId: { type: string, format: uuid }
+                    x: { type: number, minimum: 0, maximum: 1 }
+                    y: { type: number, minimum: 0, maximum: 1 }
+                  oneOf:
+                    - properties: { phase: { enum: [down] } }
+                    - properties: { phase: { enum: [move, up] } }
+                      not: { required: [landscape] }
                 - type: object
                   additionalProperties: false
                   required: [action, text]
@@ -2457,6 +2496,17 @@ paths:
       responses:
         '200':
           description: The native controller is connected and the command completed
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [available]
+                properties:
+                  available: { type: boolean }
+                  preciseSwipe: { type: boolean }
+                  liveTouch: { type: boolean, description: Continuous pointer input is available in this lease. }
+                  landscape: { type: boolean, description: Foreground window orientation confirmed after a rotation. }
         '409':
           description: The simulator or native controller is unavailable
   /api/sessions/{id}/ios/logs:
@@ -6083,6 +6133,10 @@ components:
         browserName: { type: string, enum: [chrome, chromium, firefox, edge, MicrosoftEdge, Safari, safari] }
         browserVersion: { type: string, minLength: 1, maxLength: 100 }
         browserProfile: { type: string, minLength: 1, maxLength: 100 }
+        iosLightweight:
+          type: boolean
+          default: false
+          description: Only accepted for ios-simulator. When true, use a temporary simulator with reduced background services on a compatible agent. Omission and false are equivalent.
         osVersion: { type: string, minLength: 1, maxLength: 100 }
         model: { type: string, minLength: 1, maxLength: 100 }
         deviceType: { type: string, enum: [mobile, tv, wear, automotive, desktop] }
@@ -6102,6 +6156,9 @@ components:
         browserVersion: { type: string }
         browserProfile: { type: string }
         osVersion: { type: string }
+        supportsLightweight:
+          type: boolean
+          description: True when this managed iOS runtime accepts iosLightweight. This does not enable the profile by default.
         runtimeStatus:
           type: string
           enum: [installed, downloadable, downloading]

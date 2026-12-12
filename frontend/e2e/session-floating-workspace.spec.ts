@@ -1,3 +1,4 @@
+import { selectDeviceView } from './device-workspace';
 import { readFileSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
@@ -135,9 +136,8 @@ test('Desk device and tools move and resize independently with persistent geomet
   const tools = view.window('tools');
   const initialDevice = await bounds(device);
   const initialTools = await bounds(tools);
-  const initialMargins = await margins(view.canvas);
-  expect(Math.min(...initialMargins)).toBeGreaterThan(0);
-  expect(Math.max(...initialMargins) - Math.min(...initialMargins)).toBeLessThanOrEqual(1);
+  // Both top margins leave the command bar clear, the other gutters stay uniform.
+  expect(await margins(view.canvas)).toEqual([12, 64, 12, 12, 64, 12, 12]);
 
   await view.move('device').focus();
   await expect.poll(async () => (await stackPosition(device)) - (await stackPosition(tools))).toBeGreaterThan(0);
@@ -191,7 +191,7 @@ test('Desk device and tools move and resize independently with persistent geomet
 
   await page.keyboard.press('Escape');
   await expect(view.layout).toHaveAttribute('data-workspace-mode', 'split');
-  await view.button('Экран').click();
+  await selectDeviceView(page, 'screen');
   await expect(view.layout).toHaveAttribute('data-workspace-mode', 'screen');
   await expect(view.media).toHaveAttribute('data-test-retained-canvas', 'true');
   await view.button('Стол').click();
@@ -454,7 +454,7 @@ test('a retired floating preference starts Side by Side and its geometry is rest
   await expect(view.layout).toHaveAttribute('data-workspace-mode', 'split');
   await view.button('Стол').click();
   await expect.poll(async () => (await bounds(device)).x).toBe(12);
-  await expect.poll(async () => (await bounds(tools)).y).toBe(12);
+  await expect.poll(async () => (await bounds(tools)).y).toBe(64);
 });
 
 test('separate tabs keep both window edits and respect a reset in another tab', async ({ page, context }) => {
@@ -487,7 +487,7 @@ test('separate tabs keep both window edits and respect a reset in another tab', 
   await expect.poll(() => bounds(second.window('tools'))).toEqual(tools);
   await first.button('Сбросить раскладку').click();
   await expect.poll(async () => (await bounds(second.window('device'))).x).toBe(12);
-  await expect.poll(async () => (await bounds(second.window('tools'))).y).toBe(12);
+  await expect.poll(async () => (await bounds(second.window('tools'))).y).toBe(64);
 
   const generation = await otherPage.evaluate(({ prefix, resetKey }) => {
     localStorage.setItem(prefix + '1-2-3-4:device', '{}');
@@ -581,7 +581,8 @@ test('Desk fills the viewport and keeps the live canvas and layout after returni
   await exitDesk.click();
   await expect(enterDesk).toBeFocused();
   await expect(view.layout).toHaveAttribute('data-workspace-mode', 'split');
-  await expect(page.locator('.sidebar')).toBeVisible();
+  await expect(page.locator('.sidebar')).toBeHidden();
+  await expect(page.locator('.session-heading .back-link')).toBeVisible();
   await expect(view.layout.locator('.session-heading')).toBeVisible();
 
   await enterDesk.press('Enter');
@@ -599,10 +600,17 @@ test('Desk fills the viewport and keeps the live canvas and layout after returni
 
 test('Desk can be closed from its command bar without any tool tabs', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
+  await page.route('**/api/me', async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.user.permissions = ['sessions.view'];
+    await route.fulfill({ response, json: body });
+  });
   await page.route(`**/api/sessions/${sessionId}`, async route => {
     const response = await route.fetch();
     const body = await response.json();
     body.session.capabilities = ['video'];
+    body.session.ownerId = 'another-owner';
     await route.fulfill({ response, json: body });
   });
   const view = await openSession(page);
@@ -666,10 +674,12 @@ test('Desk can be saved as the startup view, left temporarily, and cleared', asy
   await expect(sideBySideDefault).toHaveAttribute('aria-pressed', 'false');
 
   await view.button('Рядом').click();
+  await page.locator('.workspace-quick-views').click();
   await sideBySideDefault.click();
   await expect.poll(savedView).toBe('split');
   await expect(sideBySideDefault).toHaveAttribute('aria-pressed', 'true');
   await expect(sideBySideDefault).toHaveAttribute('title', 'Сбросить вид по умолчанию');
+  await page.locator('.workspace-quick-views').click();
   await sideBySideDefault.click();
   await expect(sideBySideDefault).toHaveAttribute('aria-pressed', 'false');
   await expect(view.layout).toHaveAttribute('data-workspace-mode', 'split');
@@ -688,8 +698,9 @@ test('Desk tabs detach by drag, retain tool state and return when dropped on the
   await page.exposeFunction('recordDeskDragImage', (image: Record<string, unknown>) => { nativeDragImages.push(image); });
   await page.addInitScript(() => {
     localStorage.setItem('rdf-session-floating-v3:u1:profile%3Aa11-gpu:initial:base', JSON.stringify({ front: 'tools', windows: {
-      device: { left: 800, top: 12, width: 395, height: 800 },
-      tools: { left: 1220, top: 12, width: 688, height: 800 },
+      // Both move grips must start below the fixed Desk commands.
+      device: { left: 800, top: 64, width: 395, height: 800 },
+      tools: { left: 1220, top: 64, width: 688, height: 800 },
     } }));
     const setDragImage = DataTransfer.prototype.setDragImage;
     DataTransfer.prototype.setDragImage = function (element, x, y) {

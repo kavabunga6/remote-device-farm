@@ -27,7 +27,7 @@ export async function waitForAndroidBoot(adb, serial, { signal, timeoutMs = 10 *
         probe.throwIfAborted();
         await onProbe?.(result.exitCode === 0 ? 'sys.boot_completed=' + String(result.stdout).trim() : 'ADB: ' + String(result.stderr || result.stdout));
         ready = result.exitCode === 0 && String(result.stdout).trim() === '1';
-      } catch (error) { await onProbe?.(agentMessage('agent.bootProbe', { p0: error.message })); combined.throwIfAborted(); }
+      } catch (error) { combined.throwIfAborted(); await onProbe?.(agentMessage('agent.bootProbe', { p0: error.message })); combined.throwIfAborted(); }
       if (ready) { await assertRunning(probeSignal()); return; }
       await delay(pollMs, undefined, { signal: combined });
     }

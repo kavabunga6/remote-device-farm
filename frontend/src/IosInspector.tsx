@@ -1,3 +1,4 @@
+import { DeviceToolBar, DeviceToolSearch } from './DeviceToolBar';
 import { useState } from 'react';
 import { apiRequest } from './api';
 import { t } from './i18n';
@@ -34,24 +35,27 @@ export function IosInspector({ sessionId, connected }: { sessionId: string; conn
     return <div className="ios-locator"><code dir="ltr">{code}</code>
       <button className="button outline" aria-label={t('browser.copy') + ' · ' + strategy} onClick={() => void copy(code)}><Icon name="copy" size={16}/></button></div>;
   }
-  return <section className="browser-tools-content ios-diagnostic" aria-busy={task.busy}>
-    <div className="ios-diagnostic-actions">
-      <input type="search" aria-label={t('ui.295dffaa0ab3')} placeholder={t('ui.295dffaa0ab3')} value={query} onChange={e => filter(e.target.value)}/>
-      <button className="button outline" disabled={!connected || task.busy} onClick={refresh}>{t('ios.inspectRefresh')}</button>
-    </div>
-    {!connected && <p>{t('ios.inspectConnect')}</p>}
+  return <section className="browser-tools-content ios-diagnostic ios-inspector" aria-busy={task.busy}>
+    <DeviceToolBar className="ios-diagnostic-actions">
+      <DeviceToolSearch>
+        <input type="search" aria-label={t('ios.findElement')} placeholder={t('ios.findElement')} value={query} onChange={e => filter(e.target.value)}/>
+      </DeviceToolSearch>
+      <button type="button" className="button outline" disabled={!connected || task.busy} onClick={refresh}>
+        <Icon name="refresh" size={16}/>{t('ui.603e460bf59c')}
+      </button>
+    </DeviceToolBar>
     {task.failed && <p role="alert">{t('api.provider_unavailable')}</p>}
     {rows && (rows.length ? <ul className="ios-tree" aria-label={t('ios.inspector')}>{rows.map(node =>
-      <li key={node.index} style={{paddingInlineStart: Math.min(node.depth, 12) * 10}}>
+      <li key={node.index} style={{paddingInlineStart: Math.min(node.depth, 8) * 20}}>
         {node.children && !needle && <button className="ios-branch" type="button" aria-label={node.name || node.type} aria-expanded={!collapsed.has(node.index)}
-          onClick={() => setCollapsed(previous => { const next = new Set(previous); if (!next.delete(node.index)) next.add(node.index); return next; })}>{collapsed.has(node.index) ? '▸' : '▾'}</button>}
+          onClick={() => setCollapsed(previous => { const next = new Set(previous); if (!next.delete(node.index)) next.add(node.index); return next; })}><Icon name="chevronDown" size={14}/></button>}
         <button type="button" className="ios-node" aria-pressed={selected === node.index} onClick={() => { select(node.index); setFeedback(''); }}>
           <code>{node.type.slice(15)}</code> {node.name || node.label}
         </button>
       </li>)}</ul> : <p>{t('ui.2ce1f37d53a8')}</p>)}
     {element && <div className="ios-node-detail">
-      <strong>{element.label || element.name || element.type}</strong>
-      <code dir="ltr">{element.type}{element.rect && ' · (' + element.rect + ')'}</code>
+      <div className="ios-node-heading"><strong>{element.label || element.name || element.type}</strong>
+      <code dir="ltr">{element.type}{element.rect && ' · (' + element.rect + ')'}</code></div>
       {element.uniqueName && locator('accessibility id', element.name)}
       {locator('xpath', element.xpath)}
     </div>}

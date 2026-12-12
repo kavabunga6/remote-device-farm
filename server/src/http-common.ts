@@ -72,6 +72,11 @@ export function sessionCommandDeadline(session: Session, maxMs: number): { timeo
   return { timeoutMs: deadlineAt - now, deadlineAt };
 }
 
+// PostgreSQL returns Date objects. String(date) would truncate the lease deadline to whole seconds.
+function sessionTimestamp(value: unknown): string {
+  return (value instanceof Date ? value : new Date(String(value))).toISOString();
+}
+
 export function sessionJson(row: Record<string, unknown>): Session {
   return {
     id: String(row.id), ownerId: String(row.owner_user_id), hostId: String(row.host_id),
@@ -84,9 +89,9 @@ export function sessionJson(row: Record<string, unknown>): Session {
     launchImage: row.launch_image == null ? null : String(row.launch_image),
     launchOptions: mergeLaunchStorage(row.launch_options ?? {}, { diskGb: row.launch_disk_gb == null ? undefined : Number(row.launch_disk_gb), sdcardGb: row.launch_sdcard_gb == null ? undefined : Number(row.launch_sdcard_gb) }),
     launchMemoryMb: row.launch_memory_mb == null ? null : Number(row.launch_memory_mb),
-    createdAt: new Date(String(row.created_at)).toISOString(),
-    startedAt: row.started_at ? new Date(String(row.started_at)).toISOString() : null,
-    endedAt: row.ended_at ? new Date(String(row.ended_at)).toISOString() : null,
+    createdAt: sessionTimestamp(row.created_at),
+    startedAt: row.started_at ? sessionTimestamp(row.started_at) : null,
+    endedAt: row.ended_at ? sessionTimestamp(row.ended_at) : null,
     ...(row.profile_device_type ? { deviceType: String(row.profile_device_type) } : {}),
     profileName: row.profile_name ? String(row.profile_name) : undefined,
     hostName: row.host_name ? String(row.host_name) : undefined,
@@ -98,9 +103,9 @@ export function sessionJson(row: Record<string, unknown>): Session {
     deviceId: row.device_id == null ? null : String(row.device_id),
     ...normalizeDeviceMetadata(row.device_metadata),
     capabilities: sessionCapabilities(row.device_kind ?? 'emulator', row.capabilities),
-    lastActivityAt: new Date(String(row.last_activity_at ?? row.created_at)).toISOString(),
+    lastActivityAt: sessionTimestamp(row.last_activity_at ?? row.created_at),
     leaseTtlSeconds: row.lease_ttl_seconds == null ? null : Number(row.lease_ttl_seconds),
-    leaseExpiresAt: row.lease_expires_at == null ? null : new Date(String(row.lease_expires_at)).toISOString(),
+    leaseExpiresAt: row.lease_expires_at == null ? null : sessionTimestamp(row.lease_expires_at),
   };
 }
 

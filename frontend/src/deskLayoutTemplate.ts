@@ -1,4 +1,4 @@
-import type { FloatingWindowName, WidgetBounds } from './useFloatingSessionWorkspace';
+import type { FloatingWindowName, WidgetBounds } from './deskWindowGeometry';
 
 export type DeskLayoutTemplate = {
   windows: Record<FloatingWindowName, WidgetBounds>;

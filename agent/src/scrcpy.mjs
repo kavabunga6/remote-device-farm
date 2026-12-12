@@ -446,7 +446,7 @@ export class StreamManager {
     this.emulatorAudio = new Map();
   }
 
-  async start(sessionId, serial) {
+  async start(sessionId, serial, { captureDisplay = false } = {}) {
     const existing = this.streams.get(sessionId);
     if (existing?.starting) return existing.ready;
     if (existing) {
@@ -461,7 +461,7 @@ export class StreamManager {
     const startup = { serial, starting: true, closed: false,
       close: async () => { startup.closed = true; if (startup.candidate?.mode === 'emulator-rtc') await startup.candidate.close(); await startup.ready?.catch(() => {}); } };
     this.streams.set(sessionId, startup);
-    startup.ready = this.createNativeStream && /^rdf-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:5555$/.test(serial)
+    startup.ready = !captureDisplay && this.createNativeStream && /^rdf-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:5555$/.test(serial)
       ? this.tryNative(sessionId, serial, startup) : this.tryScrcpy(sessionId, serial, null, startup);
     return startup.ready;
   }
@@ -473,10 +473,7 @@ export class StreamManager {
       onFailure: error => {
         if (this.streams.get(sessionId) !== native) return;
         console.warn(diagnostic('native.rtc.fallback', { p0: sessionId, p1: error.message }));
-        const owner = { serial, starting: true, closed: false, close: async () => { owner.closed = true; await owner.ready?.catch(() => {}); } };
-        this.streams.set(sessionId, owner);
-        owner.ready = native.close().then(() => this.tryScrcpy(sessionId, serial, null, owner));
-        void owner.ready.catch(() => {});
+        void this.switchNativeToDisplay(sessionId, serial, native).catch(() => {});
       }
     });
     startup.candidate = native;
@@ -494,6 +491,27 @@ export class StreamManager {
       if (startup.closed || this.streams.get(sessionId) !== startup) throw error;
       console.warn(diagnostic('native.rtc.fallback', { p0: sessionId, p1: error.message }));
       return this.tryScrcpy(sessionId, serial, null, startup);
+    }
+  }
+
+  switchNativeToDisplay(sessionId, serial, native) {
+    const owner = { serial, starting: true, closed: false, close: async () => {
+      owner.closed = true;
+      await owner.ready.catch(() => {});
+    } };
+    this.streams.set(sessionId, owner);
+    owner.ready = native.close().then(() => this.tryScrcpy(sessionId, serial, null, owner));
+    return owner.ready;
+  }
+
+  async captureRotatedDisplay(sessionId, serial) {
+    const current = this.streams.get(sessionId);
+    if (!current || current.serial !== serial) return;
+    if (current.starting) await current.ready;
+    const native = current.starting ? current.candidate : current;
+    // A disconnected viewer must not restart capture while its rotation finishes.
+    if (native?.mode === 'emulator-rtc' && this.streams.get(sessionId) === native) {
+      await this.switchNativeToDisplay(sessionId, serial, native);
     }
   }
 

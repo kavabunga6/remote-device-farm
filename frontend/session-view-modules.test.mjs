@@ -223,7 +223,7 @@ test('ADB hook stays mounted while preparing and exposes only the cross-panel me
       calls.push(args);
       return { setAdbMenuOpen: value => open.push(value), adbMenuRef: { current: { scrollIntoView: options => scroll.push(options) } } };
     } },
-    './browser-files': {}, './i18n': {}, './icons': {}, './permissions': {}, './TranslatedText': {},
+    './browser-files': {}, './SessionMenu': {}, './i18n': {}, './icons': {}, './permissions': {}, './TranslatedText': {},
   });
   const ref = { current: null };
   const user = { id: 'owner' };
@@ -236,9 +236,20 @@ test('ADB hook stays mounted while preparing and exposes only the cross-panel me
   assert.deepEqual(scroll, [{ block: 'start', behavior: 'instant' }]);
 });
 
-test('SessionView owns workspace/console refs but delegates ADB and panel implementations', async () => {
+test('platform adapters use one workspace, tab strip and widget lifecycle', async () => {
   const source = await readFile(new URL('./src/SessionView.tsx', import.meta.url), 'utf8');
-  const actions = await readFile(new URL('./src/useSessionDeviceActions.ts', import.meta.url), 'utf8');
+  const readSource = name => readFile(new URL('./src/' + name, import.meta.url), 'utf8');
+  const [ios, browser, shell, tabs, androidTools, actions] = await Promise.all([
+    'IosSessionView.tsx', 'BrowserSessionView.tsx', 'ResourceWorkspace.tsx', 'WorkspaceToolTabs.tsx',
+    'AndroidSessionTools.tsx', 'useSessionDeviceActions.ts',
+  ].map(readSource));
+  for (const adapter of [source, ios, browser]) {
+    assert.match(adapter, /<ResourceWorkspace\b/);
+    assert.doesNotMatch(adapter, /<DeskToolWidget\b|<DeskWindowOverview\b|role="tablist"/);
+  }
+  assert.match(shell, /<WorkspaceToolTabs\b/);
+  assert.match(shell, /<SessionHeading\b/);
+  assert.match(tabs, /<DeskToolWidget\b/);
   assert.match(actions, /from '\.\/launch-preferences'/);
   assert.doesNotMatch(source, /from '\.\/CreateSessionModal'|from '\.\/useSessionAdb'/);
   assert.doesNotMatch(source, /from '\.\/(?:tools\/)?(?:LogcatPanel|DeviceInfoPanel|EnvPanel|NetworkPanel|PerformancePanel|WebViewsPanel|AppsPanel)'/);
@@ -246,9 +257,7 @@ test('SessionView owns workspace/console refs but delegates ADB and panel implem
   assert.match(source, /useSessionInput\(/);
   assert.match(source, /useSessionUploads\(/);
   assert.doesNotMatch(source, /pointerStartRef|dragDepthRef|api\.uploadFile/);
-  assert.match(source, /<SessionConsolePanel console=\{sessionConsole\}/);
-  assert.match(source, /<DeskToolWidget key=\{id\}/);
-  assert.match(source, /<SessionToolPanel id=\{id\} active=\{toolActive\(id\)\}>\{body\}<\/SessionToolPanel>/);
+  assert.match(androidTools, /<SessionConsolePanel console=\{sessionConsole\}/);
   assert.match(source, /invalidateTouchPreference\(\);\s+touchIndicator\.setEnabled\(enabled\);/);
   assert.match(source, /onShowTouchesChange=\{onShowTouchesChange\}/);
 });

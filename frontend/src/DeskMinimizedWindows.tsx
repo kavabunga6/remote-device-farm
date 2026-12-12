@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Icon, type IconName } from './icons';
 import { t } from './i18n';
-import type { WorkspaceWindowName } from './useFloatingSessionWorkspace';
+import type { WorkspaceWindowName } from './deskWindowGeometry';
 import './DeskMinimizedWindows.css';
 
 const MAX_SAVED_LENGTH = 8192;

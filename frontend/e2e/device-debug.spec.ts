@@ -1,3 +1,4 @@
+import { selectDeviceView } from './device-workspace';
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 const id = 'cbd55091-aaaa-bbbb-cccc-000000000001';
@@ -27,7 +28,7 @@ test('traffic capture exposes idle, disconnected, limit and PCAP recovery states
     await route.fulfill({ json: states[stage] });
   });
   await page.goto('/#/session/' + id);
-  await page.getByRole('group', { name: 'Session layout' }).getByRole('button', { name: 'Tools', exact: true }).click();
+  await selectDeviceView(page, 'tools');
   await page.locator('#tool-tab-traffic').click();
   const panel = page.locator('#tool-panel-traffic');
   const refresh = panel.getByRole('button', { name: 'Refresh', exact: true });
@@ -111,7 +112,8 @@ for (const variant of [
   });
   await page.goto('/#/session/' + id);
   const layout = page.getByRole('group', { name: /Компоновка сессии|Session layout/ });
-  await layout.getByRole('button', { name: variant.layout === 'tools' ? /^(Инструменты|Tools)$/ : /^(Рядом|Side by side)$/ }).click();
+  if (variant.layout === 'tools') await selectDeviceView(page, 'tools');
+  else await layout.locator('[data-workspace-choice=split]').click();
   await page.locator('#tool-tab-webviews').click();
   const web = page.locator('#tool-panel-webviews');
   await web.getByRole('button', { name: /Прочитать HTML|Read HTML/ }).click();
@@ -157,8 +159,10 @@ for (const variant of [
       return { viewer: rect('.viewer-panel').width, device: rect('.device-screen').width,
         rail: rect('.device-controls').width, tools: rect('.terminal-panel').width, workspace: rect('.workspace-grid').width };
     });
-    expect(geometry.viewer - geometry.device).toBeLessThanOrEqual(Math.max(geometry.rail + 26, 320 - geometry.device) + 1);
-    expect(geometry.tools).toBeGreaterThanOrEqual(geometry.workspace / 2 - 1);
+    // A user-selected 460px split must survive switching from WebView to Traffic.
+    expect(geometry.tools).toBeCloseTo(460, 0);
+    expect(geometry.viewer).toBeGreaterThanOrEqual(geometry.rail + geometry.device);
+    expect(geometry.viewer + geometry.tools).toBeLessThanOrEqual(geometry.workspace);
   }
   const host = traffic.locator('.traffic-tree > .traffic-tree-node').first();
   const hostSummary = host.locator(':scope > summary');
@@ -284,7 +288,7 @@ for (const variant of [
     await expect(traffic.getByRole('dialog', { name: /^(Экспорт|Export)$/ })).not.toBeVisible();
     if (variant.layout === 'split') {
       await traffic.getByRole('button', { name: /Развернуть|Expand/ }).click();
-      await expect(layout.getByRole('button', { name: /^(Инструменты|Tools)$/ })).toHaveAttribute('aria-pressed', 'true');
+      await expect(layout.locator('[data-workspace-choice=tools]')).toHaveAttribute('aria-pressed', 'true');
       await expect(list).toBeVisible();
       // Enlarged text may still require compact request details at the full workspace width.
       if (await traffic.locator('.traffic-workspace').getAttribute('data-wide') === 'true') await expect(details).toBeVisible();

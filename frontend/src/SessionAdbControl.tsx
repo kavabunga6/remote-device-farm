@@ -5,6 +5,7 @@ import { getLocale, localizeText, t } from './i18n';
 import { Icon } from './icons';
 import { can } from './permissions';
 import { TranslatedText } from './TranslatedText';
+import { anchorSessionPanel } from './SessionMenu';
 import { useSessionAdb } from './useSessionAdb';
 
 export type SessionAdbControlHandle = { open: () => void; close: () => void };
@@ -47,7 +48,7 @@ export function SessionAdbControl({ sessionId, session, user, isPreparing, ref }
     >
       <Icon name="key" size={15} />{t('ui.72d0059de792')}<Icon name="chevronDown" size={15} />
     </button>
-    {adbMenuOpen && <div className="adb-popover" id="adb-access-menu" role="group" aria-label={t('ui.32fa37aeb6da')}>
+    {adbMenuOpen && <div className="adb-popover" ref={anchorSessionPanel} popover="manual" id="adb-access-menu" role="group" aria-label={t('ui.32fa37aeb6da')}>
       <div className="adb-popover-head"><div><strong>{t('ui.e48efbe38059')}</strong><p>{t('ui.20bc8956a42f')}</p></div><button type="button" className="adb-popover-close" aria-label={t('ui.e83df3ba80b6')} onClick={closeAdbMenu}><Icon name="close" size={16} /></button></div>
       {adbPortAccess && <button type="button" className="adb-copy-command" onClick={() => void copyAdbCommand()} aria-label={t('copy.SessionView.b2e214ec', { p0: adbPortAccess.host, p1: adbPortAccess.port })}><code>{t('ui.51a9e8b802ee')}{adbPortAccess.host}:{adbPortAccess.port}</code><Icon name={adbCopied ? 'check' : 'copy'} size={16} /><span>{adbCopied ? t('ui.d2d08c715ee6') : t('ui.1ecddf40bfeb')}</span></button>}
       {newAdbKey ? <div className="adb-key-created" role="status">

@@ -8,18 +8,18 @@ import type { Session } from '../src/http-common.js';
 import type { ServerContext } from '../src/server-context.js';
 
 const flush = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
-function fixture(t: TestContext, method = 'POST') {
+function fixture(t: TestContext, method = 'POST', iosConnect = false) {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: 1_700_000_000_000 });
   const permissions = ['sessions.control', 'sessions.files', 'sessions.console'];
   const user = { id: 'command-owner', role: 'user', permissions: [...permissions] };
   const auth = { user, via: 'token' };
   const session = { id: 'session', ownerId: user.id, hostId: 'host', profileId: 'device-browser',
-    deviceKind: 'browser', deviceId: 'chrome-1', containerId: 'original', state: 'running', capabilities: ['webdriver', 'video'],
+    deviceKind: iosConnect ? 'ios-simulator' : 'browser', deviceId: 'chrome-1', containerId: 'original', state: 'running', capabilities: ['webdriver', 'video'],
     leaseExpiresAt: new Date(Date.now() + 60_000).toISOString() } as Session;
   let active = { ...session }, authenticated = true, dbWrites = 0;
   const stops: unknown[][] = [];
   const req = { method, path: '/api/sessions/session/webdriver/session/driver/url' } as Request;
-  const response = Object.assign(new EventEmitter(), { writableFinished: false });
+  const response = Object.assign(new EventEmitter(), { writableFinished: false, destroyed: false });
   const parent = new AbortController();
   let workerSignal: AbortSignal | undefined, finish!: (value: string) => void;
   const context = { current: () => auth,
@@ -41,9 +41,35 @@ function fixture(t: TestContext, method = 'POST') {
     revoke: () => { authenticated = false; }, replace: () => { active = { ...active, containerId: 'replacement' }; },
     finish: () => finish('private-worker-result'),
     run: () => runBrowserCommand(context, req, response as unknown as Response, session, permissions, Date.now() + 30_000,
-      signal => { workerSignal = signal; return new Promise<string>(resolve => { finish = resolve; }); }, parent.signal),
+      signal => { workerSignal = signal; return new Promise<string>(resolve => { finish = resolve; }); },
+      { parent: parent.signal, finishIosConnect: iosConnect }),
   };
 }
+
+test('a viewer gone before native attachment never dispatches or destroys the lease', async t => {
+  const f = fixture(t, 'POST', true);
+  f.response.destroyed = true;
+  await assert.rejects(f.run(), { status: 409 });
+  assert.equal(f.signal, undefined);
+  assert.equal(f.dbWrites, 0);
+  assert.equal(f.response.listenerCount('close'), 0);
+  assert.equal(getEventListeners(f.parent.signal, 'abort').length, 0);
+});
+
+test('closing the iOS viewer during native attachment preserves the lease and continues checking access', async t => {
+  const f = fixture(t, 'POST', true);
+  const pending = f.run();
+  await flush();
+  f.response.emit('close');
+  assert.equal(f.signal!.aborted, false);
+  assert.equal(f.dbWrites, 0);
+  const rejected = assert.rejects(pending, { status: 403 });
+  revokeAccessConnections([f.user.id]);
+  await rejected;
+  assert.equal(f.signal!.aborted, true);
+  assert.equal(f.stops.length, 1);
+  f.finish();
+});
 
 test('access invalidation aborts a pending RPC and durably quarantines the exact worker', async t => {
   const f = fixture(t), pending = f.run(); await flush();

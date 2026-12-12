@@ -38,7 +38,7 @@ test('Safari allocation, agent lifecycle, exclusive manual control and verified 
   let downloads = 0;
   let releaseDownload!: () => void;
   const downloadGate = new Promise<void>(resolve => { releaseDownload = resolve; });
-  const iosVersion = '18.0', resourceId = 'ios-runtime:' + iosVersion;
+  const iosVersion = '27.2', resourceId = 'ios-runtime:' + iosVersion;
   const versions = { macOS: '15.5', xcode: '16.4', node: '24.22.3', appium: '4.1.0', xcuitest: '13.9.1' };
   const hostId = f.context.config.bootstrapAgentId;
   const installed = { id: 'com.apple.CoreSimulator.SimRuntime.iOS-17-5', version: '17.5', build: '21F79', available: true };
@@ -55,17 +55,26 @@ test('Safari allocation, agent lifecycle, exclusive manual control and verified 
   const crashSummary = { incident, bundleId: 'org.example.QA', when: new Date().toISOString(), thread: 0, exception: 'EXC_CRASH' };
   const xml = '<XCUIElementTypeApplication><XCUIElementTypeButton name="done"/></XCUIElementTypeApplication>';
   let captures = 0;
+  const accessUnit = Buffer.alloc(300_000, 0xad);
+  const profileActions: string[] = [];
   const runtime = {
-    startMedia(_slot: unknown, signal: AbortSignal) {
+    async lightweight(action: string, device: string) {
+      assert.equal(device, udid);
+      profileActions.push(action);
+    },
+    startMedia(_slot: unknown, signal: AbortSignal, _socket: unknown, deliver: (packet: Buffer, key: boolean) => void) {
       captures++;
-      const stream = new PassThrough();
+      const stream = new PassThrough({ objectMode: true });
       const closed = new Promise<void>(resolve => stream.once('close', resolve));
-      stream.write(mediaBox('ftyp', 'isom')); stream.write(mediaBox('moov', 'fixture'));
-      const timer = setInterval(() => stream.write(Buffer.concat([mediaBox('moof', 'fragment'), mediaBox('mdat', 'frame')])), 40);
+      const init = Buffer.concat([mediaBox('ftyp', 'isom'), mediaBox('moov', 'fixture')]);
+      const timer = setInterval(() => {
+        stream.write({ init, fragment: mediaBox('moof', 'fragment'), box: mediaBox('mdat', 'frame') });
+        deliver(accessUnit, true);
+      }, 40);
       const stop = () => { clearInterval(timer); stream.destroy(); };
       signal.addEventListener('abort', stop, {once:true});
       void closed.then(() => signal.removeEventListener('abort', stop));
-      return { stream, closed, stop };
+      return { fragments: stream, closed, stop, nativeFrames: true };
     },
     async installApp(_slot: unknown, zip: string) {
       assert.equal((await readFile(zip)).toString(), 'app upload fixture');
@@ -163,6 +172,8 @@ test('Safari allocation, agent lifecycle, exclusive manual control and verified 
     const hostInfo = async (auth = f.admin) => (await (await f.request('GET', '/api/hosts', undefined, auth)).json() as any).hosts.find((host: { id: string }) => host.id === hostId);
     assert.equal((await runtimeOption())?.runtimeStatus, 'downloadable');
     assert.equal((await runtimeOption())?.runtimeInstallGiB, 16);
+    assert.equal((await runtimeOption())?.supportsLightweight, true);
+    assert.equal((await runtimeOption())?.selector.iosLightweight, undefined);
     assert.equal((await runtimeOption())?.diskSpaceBlocked, true);
     assert.equal((await runtimeOption())?.state, 'unverified');
     assert.equal((await catalogue()).find(row => row.deviceId === 'ios-runtime:17.5')?.state, 'free');
@@ -247,17 +258,19 @@ test('Safari allocation, agent lifecycle, exclusive manual control and verified 
       });
       assert.match(stdout, /Safari form test passed/);
     }
-    const requested = await f.request('POST', '/api/resource-requests', { selector: { kind: 'ios-simulator', deviceId: resourceId, hostId: f.context.config.bootstrapAgentId } });
+    assert.deepEqual(profileActions, []);
+    const requested = await f.request('POST', '/api/resource-requests', { selector: { kind: 'ios-simulator', iosLightweight: true, deviceId: resourceId, hostId: f.context.config.bootstrapAgentId } });
     assert.equal(requested.status, 201, await requested.clone().text());
     const nativeId = (await requested.json() as any).request.id;
     await f.wait(async () => (await f.pool.query("SELECT id FROM sessions WHERE id=$1 AND state='running'", [nativeId])).rowCount === 1);
+    assert.deepEqual(profileActions, ['prepare', 'verify']);
     const invalid = await f.request('POST', '/api/sessions/' + nativeId + '/ios/control', { action: 'home', bundleId: 'other' });
     assert.equal(invalid.status, 400);
     for (const action of ['connect', 'home', 'settings']) {
       const result = await f.request('POST', '/api/sessions/' + nativeId + '/ios/control', { action });
       assert.equal(result.status, 200, await result.text());
     }
-    assert.deepEqual(inputs.slice(-3), ['native', 'mobile: pressButton', 'mobile: launchApp']);
+    assert.deepEqual(inputs.slice(-4), ['native', 'mobile: deviceScreenInfo', 'mobile: pressButton', 'mobile: launchApp']);
     const base = '/api/sessions/' + nativeId;
     const upload = await fetch(f.url + base + '/ios/apps', { method: 'POST', headers: {
       origin: f.url, cookie: f.cookie, 'content-type': 'application/zip' }, body: Buffer.from('app upload fixture') });
@@ -283,6 +296,21 @@ test('Safari allocation, agent lifecycle, exclusive manual control and verified 
     const viewer = video.body!.getReader();
     const first = await viewer.read();
     assert.ok(Buffer.from(first.value!).includes(Buffer.from('ftyp')));
+    const nativeUrl = f.url + base + '/ios/media?format=h264';
+    assert.equal((await fetch(nativeUrl)).status, 401);
+    const native = await fetch(nativeUrl, { headers: { cookie: f.cookie }, signal: AbortSignal.timeout(6000) });
+    assert.equal(native.headers.get('content-type'), 'application/vnd.rdf.h264');
+    const liveReader = native.body!.getReader();
+    const packets: Buffer[] = [];
+    let total = 0;
+    while (total < accessUnit.length) {
+      const chunk = await liveReader.read();
+      assert.equal(chunk.done, false);
+      packets.push(Buffer.from(chunk.value!));
+      total += chunk.value!.length;
+    }
+    await liveReader.cancel();
+    assert.deepEqual(Buffer.concat(packets).subarray(0, accessUnit.length), accessUnit);
     const recording = await f.request('POST', base + '/artifacts/video/start', {});
     assert.equal(recording.status, 202, await recording.clone().text());
     const artifactId = (await recording.json() as {artifactId: string}).artifactId;
@@ -294,6 +322,8 @@ test('Safari allocation, agent lifecycle, exclusive manual control and verified 
     assert.ok(Buffer.from(await download.arrayBuffer()).includes(Buffer.from('mdatframe')));
     assert.equal(captures, 1, 'recording and live view share the same simulator capture');
     await viewer.cancel();
+    await f.wait(async () => provider.sessions.get(nativeId)?.mediaReaders?.size === 0);
+    await f.wait(async () => provider.sessions.get(nativeId)?.media === null);
     const hijack = await f.request('POST', '/api/sessions/' + nativeId + '/webdriver/session', { capabilities: { alwaysMatch: { browserName: 'Safari' } } });
     assert.ok(hijack.status >= 400);
     const solo = await f.request('POST', base + '/artifacts/video/start', {});

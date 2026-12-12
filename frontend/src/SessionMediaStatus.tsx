@@ -1,5 +1,5 @@
 import { t } from './i18n';
-import { useEffect, useRef } from 'react';
+import { SessionMenu } from './SessionMenu';
 import { Icon } from './icons';
 import { ActivityIndicator } from './ActivityIndicator';
 import type { ConnectionMode, SessionAudioState, StreamMetrics, StreamStatus, StreamTransport } from './useSessionStream';
@@ -17,6 +17,8 @@ type AudioProps = {
   onToggleAudio?: () => void;
 };
 type Props = AudioProps & {
+  compact?: boolean;
+  showAudio: boolean;
   status: StreamStatus;
   format: 'image' | 'video';
   transport?: StreamTransport;
@@ -51,34 +53,38 @@ export function SessionAudioControl({ rail = false, mode, audioTransport, audioE
   const detail = [audioDetails[state], fallback ? t('ui.2b65c50dff39') : '', audioNotice].filter(Boolean).join(' ');
   const off = state === 'disabled' || state === 'unavailable';
   const icon = rail ? off ? 'headphonesOff' : 'headphones' : off ? 'volumeOff' : 'volume';
-  const contents = <>{state === 'connecting' || audioPending ? <ActivityIndicator /> : <Icon name={icon} size={rail ? 20 : 15} />}{!rail && <span>{label}</span>}</>;
+  const contents = <>{state === 'connecting' || audioPending ? <ActivityIndicator /> : <Icon name={icon} size={rail ? 20 : 15} />}<span className={rail ? 'sr-only' : undefined}>{label}</span></>;
   const props = {
     className: rail ? 'device-control device-audio' : 'session-badge session-media-badge session-media-audio',
-    'data-media': rail ? undefined : 'audio', 'data-state': state, title: rail && action ? `${actionLabel}\n${detail}` : detail,
+    'data-media': 'audio', 'data-state': state, title: rail && action ? `${actionLabel}\n${detail}` : detail,
   };
   return action ? <button type="button" {...props} data-audio-control="" aria-label={actionLabel}
     aria-description={label} aria-pressed={unlock ? undefined : audioEnabled} onClick={action} disabled={audioBusy}>{contents}</button>
     : <span {...props} role="status" aria-label={rail ? label : undefined}>{contents}</span>;
 }
 
+function videoStatus(status: StreamStatus, transport: NonNullable<StreamTransport>, compact: boolean) {
+  switch (status) {
+    case 'connecting': return { label: t('ui.2b0e3fa2e835'), detail: t('ui.3020ac4bc180') };
+    case 'unsupported': return { label: t('ui.3a6ec360f375'), detail: t('ui.a435e4c18cb1') };
+    case 'disconnected': return { label: t('ui.1cdbd38b277f'), detail: t('ui.ec863f600ac1') };
+  }
+  switch (transport) {
+    case 'native': return { label: compact ? t('ui.cffd062854c1') : t('sessionVideo.native'), detail: t('sessionVideo.nativeDetail') };
+    case 'webrtc': return { label: t('ui.cffd062854c1'), detail: t('ui.6078d009cc30') };
+    case 'scrcpy': return { label: transport, detail: t('ui.d2ba013e5891') };
+    case 'mjpeg': return { label: transport.toUpperCase(), detail: t('ui.5dc4e9d9a2ae') };
+    case 'images': return { label: t('ui.57ea1e1aa7d9'), detail: t('ui.766ed39cb87f') };
+  }
+}
+
 /** The header reports transport and playback, and offers playback controls in tools-only mode. */
-export function SessionMediaStatus({ status, format, transport, streamError, mode = 'websocket', onModeChange, onReconnect, metrics, ...audio }: Props) {
-  const transportMenu = useRef<HTMLDetailsElement>(null);
-  useEffect(() => {
-    const outside = (event: PointerEvent) => { if (transportMenu.current && !transportMenu.current.contains(event.target as Node)) transportMenu.current.open = false; };
-    document.addEventListener('pointerdown', outside);
-    return () => document.removeEventListener('pointerdown', outside);
-  }, []);
-  const actualTransport = transport ?? (status === 'live' ? format === 'video' ? 'scrcpy' : 'images' : null);
-  const videoLabel = status === 'live' ? actualTransport === 'native' ? t('sessionVideo.native') : actualTransport === 'webrtc' ? 'WebRTC' : actualTransport === 'scrcpy' ? 'scrcpy' : actualTransport === 'mjpeg' ? 'MJPEG' : t('ui.57ea1e1aa7d9')
-    : status === 'connecting' ? t('ui.2b0e3fa2e835') : status === 'unsupported' ? t('ui.3a6ec360f375') : t('ui.1cdbd38b277f');
-  const videoDetail = status === 'live' ? metrics?.fps === 0 ? t('sessionVideo.noFrames') : actualTransport === 'native' ? t('sessionVideo.nativeDetail') : actualTransport === 'webrtc' ? t('ui.6078d009cc30') : actualTransport === 'scrcpy' ? t('ui.d2ba013e5891') : actualTransport === 'mjpeg' ? t('ui.5dc4e9d9a2ae') : t('ui.766ed39cb87f')
-    : streamError || (status === 'connecting' ? t('ui.3020ac4bc180') : status === 'unsupported' ? t('ui.a435e4c18cb1') : t('ui.ec863f600ac1'));
+export function SessionMediaStatus({ compact, showAudio, status, format, transport, streamError, mode = 'websocket', onModeChange, onReconnect, metrics, ...audio }: Props) {
+  const { label: videoLabel, detail } = videoStatus(status, transport ?? (format === 'video' ? 'scrcpy' : 'images'), Boolean(compact));
+  const videoDetail = status !== 'live' ? streamError || detail : metrics?.fps === 0 ? t('sessionVideo.noFrames') : detail;
   return <div className="session-media-status" role="group" aria-label={t('ui.8c04e6b7ad8e')}>
-    {onModeChange ? <details className="session-transport-menu" ref={transportMenu} onKeyDown={event => {
-      if (event.key === 'Escape' && transportMenu.current) { transportMenu.current.open = false; transportMenu.current.querySelector('summary')?.focus(); }
-    }}>
-      <summary className="session-badge session-media-badge" data-media="video" data-state={status} title={t('copy.SessionMediaStatus.26e06348', { p0: videoDetail })} aria-label={t('ui.a9ce28442aea')}>{status === 'connecting' ? <ActivityIndicator /> : <Icon name="chevronDown" size={15}/>}<span>{videoLabel}</span></summary>
+    {onModeChange ? <SessionMenu className="session-badge session-media-badge" label={t('ui.a9ce28442aea')} text={videoLabel}
+      media={{ status, title: t('copy.SessionMediaStatus.26e06348', { p0: videoDetail }) }} closeOnSelect={false}>
       <div className="session-transport-popover">
         <label htmlFor="session-transport">{t('ui.bfa2b3807818')}</label>
         <select id="session-transport" value={mode} onChange={event => onModeChange(event.target.value as ConnectionMode)}><option value="websocket">{t('ui.2adc1280d346')}</option><option value="webrtc">{t('ui.cffd062854c1')}</option></select>
@@ -91,7 +97,7 @@ export function SessionMediaStatus({ status, format, transport, streamError, mod
         <small>{t('ui.f6621fd37f49')}</small>
         {onReconnect && <button type="button" className="button subtle stream-reconnect" onClick={onReconnect}><Icon name="refresh" size={16}/>{t('ui.2de34a1774f6')}</button>}
       </div>
-    </details> : <span className="session-badge session-media-badge" data-media="video" data-state={status} title={videoDetail} role="status">{status === 'connecting' ? <ActivityIndicator /> : <Icon name={status === 'live' ? 'play' : 'alert'} size={15}/>}<span>{videoLabel}</span></span>}
-    <SessionAudioControl {...audio} mode={mode} />
+    </SessionMenu> : <span className="session-badge session-media-badge" data-media="video" data-state={status} title={videoDetail} role="status">{status === 'connecting' ? <ActivityIndicator /> : <Icon name={status === 'live' ? 'play' : 'alert'} size={15}/>}<span>{videoLabel}</span></span>}
+    {showAudio && <SessionAudioControl {...audio} mode={mode} />}
   </div>;
 }

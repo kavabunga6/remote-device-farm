@@ -13,7 +13,7 @@ import type { ServerContext } from './server-context.js';
 import { assertProfileAllowed, sessionLimitFor } from './session-policy.js';
 import { matchesResource } from './resource-matching.js';
 import type { ResourceSelector } from './resource-selector.js';
-import { DEFAULT_IOS_DISK_RESERVE_GIB, iosDiskSpaceBlocked } from './ios-node.js';
+import { DEFAULT_IOS_DISK_RESERVE_GIB, iosDiskSpaceBlocked, supportsLightweightIos } from './ios-node.js';
 
 export const DEVICE_KINDS = PHYSICAL_DEVICE_KINDS;
 export type DeviceKind = PhysicalDeviceKind;
@@ -102,6 +102,7 @@ export async function createDeviceSession(
     const available = normalizeCapabilities((row.provider_capabilities as Record<string, string[]> | null)?.[kind]);
     const capabilities = normalizeCapabilities(device.capabilities).filter(capability => available.includes(capability));
     if (input.selector && !matchesResource(input.selector, { ...normalizeDeviceMetadata({ ...device, kind, platform: devicePlatform(kind) }),
+      supportsLightweight: supportsLightweightIos(row, device),
       id: deviceId, deviceId, kind, hostId, platform: devicePlatform(kind) ?? undefined,
       model: typeof device.model === 'string' ? device.model : undefined, state: String(device.state), capabilities }))
       throw new ApiError(409, 'device_unavailable', uiMessage('error.invalid'));
@@ -123,6 +124,7 @@ export async function createDeviceSession(
     return true;
   });
   if (created) launchSession(context, id, hostId, { kind, deviceSerial: deviceId,
+    ...(kind === 'ios-simulator' && input.selector?.iosLightweight && { iosLightweight: true }),
     ...(iosDiskReserveGiB !== undefined && { iosDiskReserveGiB }) });
   return id;
 }

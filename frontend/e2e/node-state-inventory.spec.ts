@@ -79,8 +79,8 @@ for (const [scenario, theme, width, scale] of [['light', 'light', 1280, 1], ['da
       if (state.state === 'online') await expect(disk.locator('small')).toHaveText('256 ГБ свободно');
       else await expect(disk.locator('small')).not.toContainText('ГБ');
       await expect(disk.locator('b')).toHaveCount(state.state === 'online' ? 1 : 0);
-      await expect(card.locator('.host-capacity strong')).toHaveText(state.state === 'online' ? '2' : state.label);
-      if (state.state === 'online') await expect(card.locator('.host-capacity')).toContainText('свободно из 3 слотов');
+      await expect(card.locator('.host-capacity strong')).toHaveText(state.state === 'online' ? '2 / 3' : state.label);
+      if (state.state === 'online') await expect(card.locator('.host-capacity')).toContainText('Свободно / всего');
       await expect(card.locator('.host-slot')).toHaveCount(state.state === 'online' ? 3 : 0);
       await expect(card.locator('.host-slot[data-busy]')).toHaveCount(state.state === 'online' ? 1 : 0);
       await expect(card.locator('.host-gpu-status')).toHaveText(state.state === 'online' ? 'Режимы запуска: cuda' : state.state === 'disabled' ? 'Узел отключён' : 'Узел не в сети');
@@ -128,33 +128,8 @@ for (const [scenario, theme, width, scale] of [['light', 'light', 1280, 1], ['da
         card.resources[left!]!.rows.forEach((top, row) => expect(Math.abs(top - card.resources[right!]!.rows[row]!), 'Paired resource labels, values and help share rows').toBeLessThanOrEqual(1));
       }
     }
-    const inventory = page.getByRole('region', { name: 'Физические устройства', exact: true });
-    await expect(inventory).toBeVisible();
-    await expect(inventory.getByRole('columnheader', { name: 'Подключено к узлу', exact: true })).toBeVisible();
-    await expect(inventory.locator('tbody tr')).toHaveCount(1);
-    const phone = inventory.locator('tbody tr').first();
-    for (const value of ['Pixel 9', 'USB-TEST-123456', 'Android по USB', 'Лаборатория USB', 'Свободно']) await expect(phone).toContainText(value);
-    if (theme === 'dark') {
-      const contrast = await phone.locator('.device-state-free').evaluate(element => {
-        const rgb = (color: string) => color.match(/[\d.]+/g)!.map(Number);
-        const luminance = (channels: number[]) => channels.slice(0, 3).map(value => {
-          const linear = value / 255;
-          return linear <= 0.04045 ? linear / 12.92 : ((linear + 0.055) / 1.055) ** 2.4;
-        }).reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index]!, 0);
-        const foreground = luminance(rgb(getComputedStyle(element).color));
-        for (let node: Element | null = element; node; node = node.parentElement) {
-          const channels = rgb(getComputedStyle(node).backgroundColor);
-          if ((channels[3] ?? 1) < 1) continue;
-          const background = luminance(channels);
-          return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
-        }
-        throw new Error('Opaque inventory background was not found');
-      });
-      expect(contrast).toBeGreaterThanOrEqual(4.5);
-    }
-    await expect(inventory).not.toContainText('slots');
-    await expect(inventory).not.toContainText('internal-counter');
-    await expect(inventory).not.toContainText('Служебный счётчик');
+    await expect(page.getByRole('columnheader', { name: 'Подключено к узлу' })).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Физические устройства' })).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
     await page.mouse.move(width - 1, 0);
     if (scenario === 'narrow') {
@@ -216,8 +191,8 @@ test('missing node metrics are unknown rather than zero resources', async ({ pag
   for (const resource of ['cpu', 'memory', 'disk']) {
     await expect(card.locator(`[data-resource="${resource}"]`)).not.toContainText(/\b0\b/);
   }
-  await expect(card.locator('.host-capacity strong')).toHaveText('2');
-  await expect(card.locator('.host-capacity')).toContainText('свободно из 3 слотов');
+  await expect(card.locator('.host-capacity strong')).toHaveText('2 / 3');
+  await expect(card.locator('.host-capacity')).toContainText('Свободно / всего');
   const dialog = await openDiagnostics(page, card);
   await expect(dialog.locator('.node-gpu-status')).toHaveText('Нет данных');
   await expect(dialog.locator('.node-gpu-stats')).toContainText('Нет данных');

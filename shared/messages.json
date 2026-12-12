@@ -1,7 +1,18 @@
 {
+  "ios.installTitle": {"ru":"Установка приложения","en":"Install app"},
+  "ios.launchTitle": {"ru":"Запуск приложения","en":"Launch app"},
+  "ios.launchHint": {"ru":"Выберите установленное приложение по Bundle ID","en":"Select an installed app by bundle ID"},
+  "ios.chooseArchive": {"ru":"Выбрать архив","en":"Choose archive"},
+  "session.endShort": {"ru":"Завершить","en":"End"},
+  "session.viewOptions": {"ru":"Варианты отображения","en":"View options"},
+  "session.moreTabs": {"ru":"Ещё","en":"More"},
+  "ios.findElement": {"ru":"Найти элемент","en":"Find element"},
   "launch.deviceTypes": {"ru": "Типы устройств", "en": "Device types"},
   "launch.platformDisabled": {"ru": "Этот тип устройств отключён в настройках сервера.", "en": "This device type is disabled in server settings."},
   "launch.noAgent": {"ru": "Нет подключённого агента для этого типа устройств.", "en": "No connected agent supports this device type."},
+  "ios.start.reservation": {"ru":"Выделение симулятора","en":"Simulator allocation"},
+  "ios.start.boot": {"ru":"Загрузка iOS","en":"iOS startup"},
+  "ios.start.firstFrame": {"ru":"Первый кадр","en":"First video frame"},
   "ios.inspector": {"ru":"Дерево доступности","en":"Accessibility tree"},
   "ios.crashes": {"ru":"Отчёты о падениях","en":"Crash reports"},
   "ios.inspectRefresh": {"ru":"Снять дерево","en":"Capture tree"},
@@ -30,6 +41,9 @@
   "resources.empty": { "ru": "В каталоге пока нет подходящих ресурсов.", "en": "No matching resources are advertised in the catalogue yet." },
   "resources.target": { "ru": "Конкретный экземпляр (необязательно)", "en": "Specific instance (optional)" },
   "ios.runtime.title": { "ru": "Рантайм iOS", "en": "iOS runtime" },
+  "ios.lightweight.title": { "ru": "Облегчённый симулятор", "en": "Lightweight simulator" },
+  "ios.lightweight.hint": { "ru": "Для снижения нагрузки отключаются виджеты, Live Activities, Siri, индексация и другие фоновые службы. Для проверки этих функций оставьте галочку снятой.", "en": "Reduces load by turning off widgets, Live Activities, Siri, indexing and other background services. Leave unchecked to test these features." },
+  "ios.lightweight.unavailable": { "ru": "Для этого режима нужен обновлённый агент и временный симулятор с iOS 26 или новее.", "en": "Requires an updated agent and a temporary simulator running iOS 26 or later." },
   "ios.runtime.installed": { "ru": "Установлен", "en": "Installed" },
   "ios.runtime.downloadable": { "ru": "Скачается при запуске", "en": "Downloads at launch" },
   "ios.runtime.downloading": { "ru": "Загружается", "en": "Downloading" },
@@ -1907,10 +1921,6 @@
   "ui.aecfbbbf7591": {
     "ru": "В работе: {p0}",
     "en": "Active: {p0}"
-  },
-  "ui.ee848a47148e": {
-    "ru": "Запустите устройство, чтобы начать работу.",
-    "en": "Launch a device to get started."
   },
   "ui.90a3f69cae60": {
     "ru": "Завершить ",
@@ -11600,6 +11610,10 @@
     "ru": "Очистить подключённые узлы",
     "en": "Clean connected nodes"
   },
+  "images.selectUnused": {
+    "ru": "Выбрать неиспользуемые ({count})",
+    "en": "Select unused images ({count})"
+  },
   "images.selectAvailable": {
     "ru": "Выбрать доступные для удаления",
     "en": "Select deletable images"
@@ -14496,6 +14510,7 @@
     "ru": "CUDA",
     "en": "CUDA"
   },
+  "technical.fps": { "ru": "FPS", "en": "FPS" },
   "technical.webSocketScrcpy": {
     "ru": "WebSocket · scrcpy",
     "en": "WebSocket · scrcpy"
@@ -15411,5 +15426,21 @@
   "queue.partialJoined": {
     "ru": "Подтверждено заявок в очереди: {queued} из {total}. Проверьте остальные заявки в списке очереди.",
     "en": "Confirmed queued requests: {queued} of {total}. Check the queue for the remaining requests."
+  },
+  "nodes.pool.states": {
+    "ru": "Не в сети: {offline} · Отключено: {disabled} · Всего: {total}",
+    "en": "Offline: {offline} · Disabled: {disabled} · Total: {total}"
+  },
+  "nodes.pool.freeOfTotal": {
+    "ru": "Свободно / всего",
+    "en": "Free / total"
+  },
+  "nodes.pool.gpuNodes": {
+    "ru": "Узлы с GPU",
+    "en": "Nodes with a GPU"
+  },
+  "nodes.pool.gpuReady": {
+    "ru": "Готовы к запуску с GPU: {count}",
+    "en": "Ready for GPU sessions: {count}"
   }
 }

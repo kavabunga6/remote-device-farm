@@ -39,6 +39,12 @@ test('stop racing Docker create removes the new container before releasing its s
   const control = controlFixture({
     ensureImage: async () => {}, listManaged: async () => managed,
     createEmulator: async ({ sessionId }) => { entered.resolve(); await release.promise; managed = [{ Id: 'new-id', State: 'running', Labels: { 'remote-device-farm.session': sessionId } }]; return { containerId: 'new-id', name: 'rdf-' + sessionId }; },
+    inspect: async id => {
+      if (!managed.length) throw Object.assign(new Error('No such container'), { statusCode: 404 });
+      return { Id: id, State: { Status: 'running' }, Config: { Labels: {
+        'remote-device-farm.managed': 'true', 'remote-device-farm.agent': config.agentId, 'remote-device-farm.session': 'session-create',
+      } } };
+    },
     removeManaged: async () => { removed++; managed = []; },
   });
   const start = control.handle({ op: 'start', sessionId: 'session-create', profile, adbPublicKey: 'QUJDRA==' });

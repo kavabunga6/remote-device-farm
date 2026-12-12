@@ -14,6 +14,34 @@ test('RPC timeout, send failure and response settle once and release their timer
   await assert.rejects(requests.request(meta(), 5, () => {}), /timed out/);
   assert.equal([...requests].length, 0);
 });
+
+test('only the negotiated video RPC on its own socket and host accepts a binary reply', async () => {
+  const requests = new AgentRequests();
+  const video = { ...meta('ios-media-read'), binaryMedia: true };
+  const data = Buffer.from('video');
+  let id = '';
+  for (const other of [{ ...video, action: 'ios-control' }, { ...video, binaryMedia: false }]) {
+    const rpc = requests.request(other, 1000, value => { id = value; });
+    await requests.completeMedia(video.ws, video.hostId, { id, data });
+    assert.ok(requests.get(id));
+    await requests.complete(id, entry => entry.resolve({ ok: true }));
+    assert.deepEqual(await rpc, { ok: true });
+  }
+  const rpc = requests.request(video, 1000, value => { id = value; });
+  await requests.completeMedia(meta().ws, video.hostId, { id, data });
+  await requests.completeMedia(video.ws, 'another-host', { id, data });
+  assert.ok(requests.get(id));
+  await requests.completeMedia(video.ws, video.hostId, { id, data });
+  assert.equal((await rpc).data, data);
+  assert.equal(requests.get(id), undefined);
+
+  const controller = new AbortController();
+  const cancelled = requests.request(video, 1000, value => { id = value; }, controller.signal);
+  controller.abort();
+  await requests.completeMedia(video.ws, video.hostId, { id, data });
+  await assert.rejects(cancelled, { name: 'AbortError' });
+  assert.equal([...requests].length, 0);
+});
 test('disconnect preserves starts for recovery and disposal rejects all outstanding requests', async () => {
   const requests = new AgentRequests();
   const start = requests.request(meta('start'), 1000, () => {});

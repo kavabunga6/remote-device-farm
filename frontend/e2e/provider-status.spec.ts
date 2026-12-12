@@ -57,23 +57,6 @@ for (const theme of ['light', 'dark'] as const) test(`emulator outage removes ru
   await expect(page.locator('.host-slot')).toHaveCount(2);
 });
 
-for (const theme of ['light', 'dark'] as const) test(`stale USB inventory is unavailable without erasing busy or quarantined devices: ${theme}`, async ({ page }) => {
-  let fresh = false; await page.emulateMedia({ colorScheme: theme });
-  await page.route('**/api/me/notifications', r => r.fulfill({ json: { notifications: [] } }));
-  await page.route('**/api/hosts', async route => {
-    const host = (await (await route.fetch()).json()).hosts[0];
-    await route.fulfill({ json: { hosts: [{ ...host, status: 'online', disabled: false, lastSeenAt: new Date(Date.now() - (fresh ? 0 : 960_000)).toISOString(),
-      devices: ['free', 'busy', 'quarantined'].map(state => ({ kind: 'usb-android', id: 'phone-' + state, state, model: state, reason: null })) }] } });
-  });
-  await page.goto('/#/admin/nodes');
-  const inventory = page.locator('.device-inventory');
-  await expect(inventory.locator('.device-state-offline')).toHaveCount(1);
-  await expect(inventory.locator('.device-state-busy')).toHaveCount(1);
-  await expect(inventory.locator('.device-state-quarantined')).toHaveCount(1);
-  fresh = true; await page.reload();
-  await expect(inventory.locator('.device-state-free')).toHaveCount(1);
-});
-
 test('paused nodes permit administrator cleanup while a lost heartbeat disables it', async ({ page }) => {
   let fresh = true;
   await page.route('**/api/me/notifications', r => r.fulfill({ json: { notifications: [] } }));
@@ -83,11 +66,15 @@ test('paused nodes permit administrator cleanup while a lost heartbeat disables 
       devices: [{ kind: 'usb-android', id: 'quarantined-phone', model: 'Phone', state: 'quarantined', reason: null }] }] } });
   });
   await page.goto('/#/admin/nodes');
-  const retry = page.locator('.device-inventory').getByRole('button');
+  await expect(page.getByRole('table')).toHaveCount(0);
+  await page.locator('.node-overview .card-primary-action').click();
+  const cleanup = page.getByRole('dialog').locator('.node-usb-cleanup');
+  await expect(cleanup).toContainText('quarantined-phone');
+  const retry = cleanup.getByRole('button');
   await expect(retry).toBeEnabled();
   fresh = false; await page.reload();
   await expect(retry).toBeDisabled();
-  await expect(page.locator('.device-state-quarantined')).toHaveCount(1);
+  await expect(cleanup).toContainText('quarantined-phone');
 });
 
 for (const status of ['ready', 'unavailable'] as const) test(`browser-only provider is Browser, not USB, when ${status}`, async ({ page }) => {
@@ -101,12 +88,36 @@ for (const status of ['ready', 'unavailable'] as const) test(`browser-only provi
     }] } });
   });
   await page.goto('/#/admin/nodes');
-  await expect(page.locator('.node-pool-summary')).toContainText('0 / 0'); await expect(page.locator('.host-slot')).toHaveCount(0);
-  await expect(page.locator('.device-inventory tbody tr')).toHaveCount(3);
-  await expect(page.locator('.device-inventory button')).toHaveCount(0);
+  const capacity = status === 'ready' ? 1 : 0; // A cleaning instance occupies one slot.
+  await expect(page.locator('.node-pool-summary')).toContainText('0 / ' + capacity);
+  await expect(page.locator('.host-slot')).toHaveCount(capacity);
+  await expect(page.getByRole('table')).toHaveCount(0);
   if (status === 'unavailable') await expect(page.locator('.node-overview .node-provider-row strong')).toHaveText('Browser');
   await page.evaluate(id => { location.hash = '/admin/nodes?host=' + encodeURIComponent(id); }, hostId);
+  await expect(page.getByRole('dialog').locator('.node-usb-cleanup')).toHaveCount(0);
   const provider = page.getByRole('dialog').locator('.node-provider-row');
   await expect(provider).toHaveAttribute('data-state', status); await expect(provider.locator('strong')).toHaveText('Browser');
   await expect(page.getByRole('dialog').locator('.node-provider-status')).not.toContainText('USB');
+});
+
+test('mixed pool counts shared iOS capacity and distinguishes detected GPU hardware from launch readiness', async ({ page }) => {
+  await page.route('**/api/hosts', async route => {
+    const source = (await (await route.fetch()).json()).hosts[0];
+    const fresh = { ...source, lastSeenAt: new Date().toISOString(), status: 'online', disabled: false, slots: 0, usedSlots: 0, metrics: {} };
+    const hosts = [
+      { id: 'linux', providers: [{ kind: 'emulator', status: 'unavailable' }], slots: 2, devices: [],
+        metrics: { gpuPresent: true, gpuModel: 'NVIDIA RTX', gpuCapabilities: [] } },
+      { id: 'web', providers: [{ kind: 'browser', status: 'ready' }], devices:
+        [{ kind: 'browser', id: 'chromium-1', state: 'free', capabilities: ['webdriver'] }] },
+      { id: 'mac', providers: [{ kind: 'ios-simulator', status: 'ready' }], iosActiveSessions: 1, devices:
+        ['installed', 'downloadable'].map((runtimeStatus, i) => ({ kind: 'ios-simulator', id: 'ios-' + i, runtimeStatus, state: 'busy', capabilities: ['webdriver'] })) },
+    ];
+    await route.fulfill({ json: { hosts: hosts.map(host => ({ ...fresh, ...host, name: host.id })) } });
+  });
+  await page.goto('/#/admin/nodes');
+  const cards = page.locator('.node-pool-card');
+  await expect(cards.nth(1).locator('strong')).toHaveText('1 / 2');
+  await expect(cards.nth(2).locator('strong')).toHaveText('1');
+  await expect(cards.nth(2).locator('small')).toHaveText('Готовы к запуску с GPU: 0 · Нет данных (2)');
+  await expect(page.locator('.host-card[aria-label^="mac "] .host-capacity strong')).toHaveText('0 / 1');
 });

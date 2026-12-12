@@ -271,6 +271,7 @@ test('production chunks render and stay lazy in desktop/light and mobile/dark Ch
         for (const name of names) assert.ok(loaded.has(feature(name)), `${name} fetched after navigation`);
       }
       for (const name of ['NetworkPanel', 'WebViewsPanel']) assert.ok(!loaded.has(feature(name)), `${name} not fetched on session entry`);
+      await page.locator('.workspace-quick-views').click();
       await page.getByRole('group', { name: 'Session layout' }).getByRole('button', { name: 'Tools', exact: true }).click();
       for (const [id, name, selector] of [['traffic', 'NetworkPanel', '.traffic-record'], ['webviews', 'WebViewsPanel', '.device-debug-head']]) {
         assert.ok(!loaded.has(feature(name)), `${name} remains lazy until selected`);

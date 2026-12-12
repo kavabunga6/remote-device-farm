@@ -283,6 +283,8 @@ if [[ -n "$runtime_version" ]] && ! runtime_installed; then
   runtime_installed || fail "iOS Runtime $runtime_version was downloaded but is unavailable in CoreSimulator."
 fi
 
+node "$repo/agent/scripts/prepare-ios-simulator.mjs" "$runtime_version"
+
 if [[ -z "$server" ]]; then
   printf 'CoreSimulator is reachable. Pass --server and --token-file to start the service.\n'
   exit 0
@@ -307,7 +309,7 @@ import sys
 file, label, launcher, work, log = sys.argv[1:]
 with open(file, "wb") as target:
     plistlib.dump({"Label": label, "ProgramArguments": [launcher], "WorkingDirectory": work,
-                   "RunAtLoad": True, "KeepAlive": {"SuccessfulExit": False}, "ThrottleInterval": 15,
+                   "ProcessType": "Interactive", "RunAtLoad": True, "KeepAlive": {"SuccessfulExit": False}, "ThrottleInterval": 15,
                    "StandardOutPath": log, "StandardErrorPath": log}, target)
 PY
 /usr/bin/plutil -lint "$stage/agent.plist"

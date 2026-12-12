@@ -9,7 +9,7 @@ type Requirements = { platform?: 'android' | 'web' | 'ios'; hostId?: string; dev
 export type ResourceSelector = Requirements & (
   { kind: 'emulator'; profileId?: string } |
   { kind: 'browser'; browserName?: string; browserVersion?: string; browserProfile?: string } |
-  { kind: 'usb-android' | 'ios-simulator' });
+  { kind: 'usb-android' } | { kind: 'ios-simulator'; iosLightweight?: boolean });
 export interface Resource {
   id: string; kind: ResourceKind; platform: 'android' | 'web' | 'ios'; hostId: string;
   deviceId?: string; profileId?: string; name: string; state: string; capabilities: DeviceCapability[];
@@ -17,6 +17,7 @@ export interface Resource {
   browserVersion?: string; browserProfile?: string; selector: ResourceSelector;
   runtimeStatus?: DeviceDescriptor['runtimeStatus'];
   runtimeInstallGiB?: number;
+  supportsLightweight?: boolean;
   diskSpaceBlocked?: boolean;
 }
 export interface ResourceRequest {
@@ -35,6 +36,7 @@ export function parseSelector(value: unknown): ResourceSelector {
   if (!kinds.includes(data.kind as ResourceKind)) throw new Error(t('resources.failed'));
   const allowed = [...common, ...(data.kind === 'browser' ? ['browserName', 'browserVersion', 'browserProfile'] : data.kind === 'emulator' ? ['profileId'] : [])];
   for (const [key, item] of Object.entries(data)) {
+    if (key === 'iosLightweight' && data.kind === 'ios-simulator' && typeof item === 'boolean') continue;
     if (!allowed.includes(key) || (key === 'capabilities' ? !Array.isArray(item) || item.some(cap => !(DEVICE_CAPABILITIES as readonly unknown[]).includes(cap)) : typeof item !== 'string' || !item)) throw new Error(t('resources.failed'));
   }
   if (data.deviceId && !data.hostId || data.platform && data.platform !== (data.kind === 'browser' ? 'web' : data.kind === 'ios-simulator' ? 'ios' : 'android')) throw new Error(t('resources.failed'));

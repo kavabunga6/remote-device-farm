@@ -1,3 +1,4 @@
+import { IOS_BINARY, IOS_CHUNK_BYTES, IOS_READ_AHEAD } from '../../../agent/src/ios-video-relay.mjs';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import type { Express, Request, Response } from 'express';
@@ -121,34 +122,56 @@ export function registerIosWorkspaceRoutes(app: Express, context: ServerContext)
   app.get('/api/sessions/:id/ios/media', requireAuth, route(async (req, res) => {
     const permissions = ['sessions.view'];
     const session = await owned(req, res, 'video', permissions);
+    if (res.destroyed) return;
     const lifetime = new AbortController();
     const close = () => lifetime.abort();
     res.once('close', close);
     const unregister = registerAccessResource(context.current(res).user.id, () => { close(); res.destroy(); });
-    let reader: unknown;
+    let reader: string | undefined;
     try {
-      const start = await hub.command(session.hostId, session.id, 'ios-media-open', {}, 10000, undefined, lifetime.signal);
+      const nativeFrames = req.query.format === 'h264';
+      // Keep the bounded open acknowledgement even on a viewer disconnect.
+      // Without the reader ID the agent holds the abandoned slot until timeout.
+      const start = await hub.command(session.hostId, session.id, 'ios-media-open', nativeFrames
+        ? { format: 'h264', transport: IOS_BINARY } : {}, 10000);
+      if (typeof start.reader !== 'string' || !/^[0-9a-f-]{36}$/.test(start.reader)) throw unavailable();
       reader = start.reader;
-      if (typeof reader !== 'string' || !/^[0-9a-f-]{36}$/.test(reader)) throw unavailable();
+      if (lifetime.signal.aborted) return;
+      if (nativeFrames && start.format !== 'h264') { res.sendStatus(406); return; }
+      const binary = nativeFrames && start.transport === IOS_BINARY;
+      const readParams = binary ? { reader, transport: IOS_BINARY } : { reader };
+      const readChunk = () => {
+        const reply = hub.command(session.hostId, session.id, 'ios-media-read', readParams, 20000, undefined, lifetime.signal);
+        // A later read can fail while an earlier one is still being written.
+        void reply.catch(() => {});
+        return reply;
+      };
+      // Keep a few reads at the agent so a new frame can travel immediately.
+      // Readers on older agents accept a single outstanding request.
+      const readAhead = binary && start.readAhead === IOS_READ_AHEAD ? IOS_READ_AHEAD
+        : nativeFrames && start.readAhead === 3 ? 3 : 1;
+      const chunks = Array.from({ length: readAhead }, readChunk);
       let recheck = 0;
       while (!lifetime.signal.aborted) {
-        const { data } = await hub.command(session.hostId, session.id, 'ios-media-read', { reader }, 20000, undefined, lifetime.signal);
-        if (typeof data !== 'string' || !data.length || data.length > 1400000) throw unavailable();
+        const { data } = await chunks.shift()!;
+        const bytes = binary ? data : typeof data === 'string' && data.length <= 1_400_000 ? Buffer.from(data, 'base64') : null;
+        if (!Buffer.isBuffer(bytes) || !bytes.length || (binary && bytes.length > IOS_CHUNK_BYTES)) throw unavailable();
         if (Date.now() >= recheck) {
           const fresh = await owned(req, res, 'video', permissions);
           if (fresh.hostId !== session.hostId || fresh.deviceId !== session.deviceId) throw unavailable();
           recheck = sessionCommandDeadline(fresh, 1000).deadlineAt;
         }
         lifetime.signal.throwIfAborted();
-        if (!res.headersSent) res.set({ 'Content-Type': 'video/mp4', 'Cache-Control': 'private, no-store', 'X-Accel-Buffering': 'no', 'Accept-Ranges': 'none' });
-        if (!res.write(Buffer.from(data, 'base64'))) await once(res, 'drain', { signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(15000)]) });
+        if (!res.headersSent) res.set({ 'Content-Type': nativeFrames ? 'application/vnd.rdf.h264' : 'video/mp4', 'Cache-Control': 'private, no-store', 'X-Accel-Buffering': 'no', 'Accept-Ranges': 'none' });
+        if (!res.write(bytes)) await once(res, 'drain', { signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(15000)]) });
+        if (!lifetime.signal.aborted) chunks.push(readChunk());
       }
     } catch (error) {
       if (!res.headersSent && !res.destroyed) throw error;
       res.destroy();
     } finally {
       unregister(); res.off('close', close); close();
-      if (typeof reader === 'string') await hub.command(session.hostId, session.id, 'ios-media-close', { reader }, 3000).catch(() => {});
+      if (reader) await hub.command(session.hostId, session.id, 'ios-media-close', { reader }, 3000).catch(() => {});
     }
   }));
 }

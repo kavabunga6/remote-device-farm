@@ -6,9 +6,10 @@ export type ResourceSelector = {
   kind: DeviceKind; platform?: DevicePlatform; hostId?: string; deviceId?: string; profileId?: string;
   browserName?: 'chromium' | 'chrome' | 'firefox' | 'edge'; browserVersion?: string; browserProfile?: string;
   osVersion?: string; model?: string; deviceType?: 'mobile' | 'tv' | 'wear' | 'automotive' | 'desktop';
+  iosLightweight?: boolean;
   capabilities?: DeviceCapability[];
 };
-const keys = ['kind', 'platform', 'hostId', 'deviceId', 'profileId', 'browserName', 'browserVersion', 'browserProfile', 'osVersion', 'model', 'deviceType', 'capabilities'];
+const keys = ['kind', 'platform', 'hostId', 'deviceId', 'profileId', 'browserName', 'browserVersion', 'browserProfile', 'osVersion', 'model', 'deviceType', 'capabilities', 'iosLightweight'];
 const invalid = () => new ApiError(400, 'invalid_resource_selector', uiMessage('error.invalid'));
 
 /** Fixed property order and sorted capabilities make semantic retries byte-stable. */
@@ -31,6 +32,10 @@ export function parseResourceSelector(value: unknown): ResourceSelector {
   if (result.kind !== 'browser' && (result.browserName || result.browserVersion || result.browserProfile)) throw invalid();
   if (result.browserName && !['chromium', 'chrome', 'firefox', 'edge'].includes(result.browserName)) throw invalid();
   if (result.deviceType && !['mobile', 'tv', 'wear', 'automotive', 'desktop'].includes(result.deviceType)) throw invalid();
+  if (input.iosLightweight !== undefined) {
+    if (result.kind !== 'ios-simulator' || typeof input.iosLightweight !== 'boolean') throw invalid();
+    if (input.iosLightweight) result.iosLightweight = true;
+  }
   if (input.capabilities !== undefined) {
     if (!Array.isArray(input.capabilities) || input.capabilities.length > DEVICE_CAPABILITIES.length ||
         input.capabilities.some(cap => !(DEVICE_CAPABILITIES as readonly unknown[]).includes(cap)) ||

@@ -95,13 +95,13 @@ for (const theme of ['light', 'dark']) {
     } }));
     const desk = await openDesk(page);
     await page.evaluate(() => document.fonts.ready);
-    const controls = await desk.device.locator('.control-group-layout').evaluate(group => {
+    const controls = await desk.device.locator('.device-status').evaluate(group => {
       const buttons = Array.from(group.querySelectorAll(':scope > button'));
-      return buttons.map(button => { const bounds = button.getBoundingClientRect(); return { left: bounds.left, right: bounds.right, width: bounds.width, height: bounds.height }; });
+      return buttons.map(button => { const bounds = button.getBoundingClientRect(); return { top: bounds.top, bottom: bounds.bottom, width: bounds.width, height: bounds.height }; });
     });
-    expect(controls.length).toBe(3);
-    expect(Math.max(...controls.map(button => button.left)) - Math.min(...controls.map(button => button.left))).toBeLessThanOrEqual(1);
-    expect(Math.max(...controls.map(button => button.right)) - Math.min(...controls.map(button => button.right))).toBeLessThanOrEqual(1);
+    expect(controls.length).toBe(2);
+    expect(Math.max(...controls.map(button => button.top)) - Math.min(...controls.map(button => button.top))).toBeLessThanOrEqual(1);
+    expect(Math.max(...controls.map(button => button.bottom)) - Math.min(...controls.map(button => button.bottom))).toBeLessThanOrEqual(1);
     expect(Math.max(...controls.map(button => button.height)) - Math.min(...controls.map(button => button.height))).toBeLessThanOrEqual(1);
     await desk.tools.locator('#tool-tab-logs').press('Alt+Enter');
     const header = await desk.logs.locator('.desk-widget-header').evaluate(group =>

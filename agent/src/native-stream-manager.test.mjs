@@ -25,6 +25,23 @@ test('native stream routes matching session input and release without ADB', asyn
   assert.equal(f.manager.requestKeyframe('native-one', serial).requested, true);
   await f.manager.stop('native-one'); assert.equal(f.native().closed, true);
 });
+test('rotating a live native screen moves existing viewers to the Android display and keeps it across reconnects', async () => {
+  const f = fixture();
+  await f.manager.start('rotation', serial);
+  const original = f.native();
+  await f.manager.captureRotatedDisplay('rotation', serial);
+  assert.equal(original.closed, true);
+  assert.equal(f.scrcpyStarts(), 1);
+  await f.manager.captureRotatedDisplay('rotation', serial);
+  assert.equal(f.scrcpyStarts(), 1);
+  await f.manager.stop('rotation');
+  await f.manager.captureRotatedDisplay('rotation', serial);
+  assert.equal(f.manager.streams.size, 0);
+  assert.equal((await f.manager.start('rotation', serial, { captureDisplay: true })).mode, 'scrcpy');
+  assert.equal(f.native(), original);
+  await f.manager.stop('rotation');
+});
+
 test('unsupported native runtime falls back once to scrcpy and ordinary devices skip the native endpoint', async () => {
   const f = fixture({ failStart: true });
   assert.equal((await f.manager.start('native-fallback', serial)).mode, 'scrcpy');

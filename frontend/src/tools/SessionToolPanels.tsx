@@ -10,6 +10,8 @@ export const PerformancePanel = lazy(() => import('./PerformancePanel').then(mod
 export const WebViewsPanel = lazy(() => import('./WebViewsPanel').then(module => ({ default: module.WebViewsPanel })));
 export const AppsPanel = lazy(() => import('./AppsPanel').then(module => ({ default: module.AppsPanel })));
 
+export const SessionArtifactsPanel = lazy(() => import('../SessionArtifactsPanel').then(module => ({ default: module.SessionArtifactsPanel })));
+
 /** Keep visited tools mounted inside their stable Desk portal, even while hidden. */
 export function SessionToolPanel({ id, active, children }: { id: string; active: boolean; children: ReactNode }) {
   const [visited, setVisited] = useState(active);

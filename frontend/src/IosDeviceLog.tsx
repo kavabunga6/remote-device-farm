@@ -1,3 +1,5 @@
+import { DeviceToolBar, DeviceToolSearch, LogPauseButton, LogWrapButton } from './DeviceToolBar';
+import { Icon } from './icons';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiRequest } from './api';
 import { downloadFile } from './browser-files';
@@ -7,6 +9,7 @@ export function IosDeviceLog({ sessionId }: { sessionId: string }) {
   const request = useRef<AbortController | null>(null);
   const [text, setText] = useState(''), [query, filter] = useState('');
   const [paused, pause] = useState(false), [failed, setFailed] = useState(false);
+  const [wrap, setWrap] = useState(true);
   const panel = useRef<HTMLDivElement>(null);
   const refresh = useCallback(async () => {
     if (request.current || document.hidden || !panel.current?.getClientRects().length) return;
@@ -27,12 +30,16 @@ export function IosDeviceLog({ sessionId }: { sessionId: string }) {
   const needle = query.trim().toLocaleLowerCase();
   const shown = needle ? text.split('\n').filter(line => line.toLocaleLowerCase().includes(needle)).join('\n') : text;
   return <div ref={panel} className="browser-tools-content ios-log-panel">
-    <div className="browser-screen-controls">
-      <input type="search" aria-label={t('ui.295dffaa0ab3')} placeholder={t('ui.295dffaa0ab3')} value={query} onChange={e => filter(e.target.value)}/>
-      <button className="button outline" type="button" onClick={() => pause(!paused)}>{t(paused ? 'ui.a42aee58d60a' : 'ui.65530fd463ea')}</button>
-      <button className="button outline" type="button" disabled={!shown} onClick={() => downloadFile('simulator.log', shown, { type: 'text/plain' })}>{t('ui.535119bf3cc5')}</button>
-    </div>
-    {failed ? <p role="alert">{t('api.provider_unavailable')}</p> : shown ? <pre className="ios-device-log" dir="ltr">{shown}</pre> :
+    <DeviceToolBar>
+      <LogPauseButton paused={paused} onClick={() => pause(!paused)}/>
+      <DeviceToolSearch>
+        <input type="search" aria-label={t('ui.295dffaa0ab3')} placeholder={t('ui.295dffaa0ab3')} value={query} onChange={e => filter(e.target.value)}/>
+      </DeviceToolSearch>
+      <LogWrapButton wrap={wrap} onClick={() => setWrap(value => !value)}/>
+      <button className="button outline tool-icon" type="button" disabled={!shown} onClick={() => downloadFile('simulator.log', shown, { type: 'text/plain' })}
+        aria-label={t('ui.535119bf3cc5')} title={t('ui.535119bf3cc5')}><Icon name="download" size={16}/></button>
+    </DeviceToolBar>
+    {failed ? <p role="alert">{t('api.provider_unavailable')}</p> : shown ? <pre className="ios-device-log" data-wrap={wrap || undefined} dir="ltr">{shown}</pre> :
       <p role="status">{t('ui.2ce1f37d53a8')}</p>}
   </div>;
 }

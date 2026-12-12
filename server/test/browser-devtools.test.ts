@@ -271,9 +271,12 @@ test('DevTools HTTP and WS use one-use lease/manual/generation authority with im
     });
     await t.test('the original lease deadline closes the relay without awaiting periodic SQL authorization', async () => {
       await f.pool.query("UPDATE sessions SET lease_expires_at=now()+interval '800 milliseconds' WHERE id=$1", [id]);
-      const ws = await connect(cookie), started = Date.now();
-      await once(ws, 'close'); assert.ok(Date.now() - started < 1500);
-      await f.pool.query("UPDATE sessions SET lease_expires_at=now()+interval '10 minutes' WHERE id=$1", [id]);
+      try {
+        const ws = await connect(cookie), started = Date.now();
+        await once(ws, 'close'); assert.ok(Date.now() - started < 1500);
+      } finally {
+        await f.pool.query("UPDATE sessions SET lease_expires_at=now()+interval '10 minutes' WHERE id=$1", [id]);
+      }
     });
     await t.test('lease close, manual target retirement and agent disconnect close channels without reopening', async () => {
       for (const stop of [() => f.hub.closeSessionChannels(id), () => emit({ type: 'devtools-closed' }),

@@ -5,7 +5,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 COPY tsconfig.json ./
 COPY src ./src
-COPY --from=rdf_agent_sources /src/no-proxy.mjs /src/no-proxy.d.mts /src/ios-control-input.mjs /src/ios-control-input.d.mts /agent/src/
+COPY --from=rdf_agent_sources /src/no-proxy.mjs /src/no-proxy.d.mts /src/ios-control-input.mjs /src/ios-control-input.d.mts /src/ios-video-relay.mjs /src/ios-video-relay.d.mts /agent/src/
 COPY --from=rdf_ui_messages / /shared/
 RUN npm run build
 
@@ -34,7 +34,7 @@ WORKDIR /app
 COPY --chown=node:node package.json package-lock.json ./
 RUN apk add --no-cache ffmpeg && npm ci --omit=dev && npm cache clean --force
 COPY --chown=node:node --from=build /app/dist ./dist
-COPY --chown=node:node --from=rdf_agent_sources /src/no-proxy.mjs /src/ios-control-input.mjs /agent/src/
+COPY --chown=node:node --from=rdf_agent_sources /src/no-proxy.mjs /src/ios-control-input.mjs /src/ios-video-relay.mjs /agent/src/
 COPY --chown=node:node --from=rdf_ui_messages / /shared/
 COPY --chown=node:node migrations ./migrations
 COPY --chown=node:node licenses /usr/share/doc/remote-device-farm

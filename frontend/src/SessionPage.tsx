@@ -1,9 +1,18 @@
-import { lazy, Suspense, useEffect, useState, type ComponentProps } from 'react';
-import type { SessionView } from './SessionView';
-import { api, ApiError, type DeviceSession } from './api';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { api, ApiError, type DeviceSession, type Profile, type SessionEndReason, type User } from './api';
 import { t } from './i18n';
 
-export type SessionPageProps = ComponentProps<typeof SessionView>;
+export type SessionPageProps = {
+  sessionId: string;
+  user: User;
+  profiles: Profile[];
+  onBack: () => void;
+  onNotFound: (id: string, reason?: SessionEndReason) => void;
+  onRelease: (session: DeviceSession) => void;
+  onKill?: (session: DeviceSession) => void;
+  onObserved: (session: DeviceSession) => void;
+  onUpdated: () => void;
+};
 const AndroidSessionView = lazy(() => import('./SessionView').then(module => ({ default: module.SessionView })));
 const BrowserSessionView = lazy(() => import('./BrowserSessionView').then(module => ({ default: module.BrowserSessionView })));
 

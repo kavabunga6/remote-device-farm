@@ -52,7 +52,7 @@ export async function iosWebDriver(entry, params, context) {
   const cmd = validateWebDriverCommand(params, safariCapabilities, (method, route, body) =>
     route === '/orientation' && (method === 'GET' || (method === 'POST' && keys(body, ['orientation']) &&
       ['PORTRAIT', 'LANDSCAPE'].includes(body.orientation))));
-  if (cmd.status) return { status: 200, body: { value: { ready: !entry.sessionAttempted && !entry.driverFailed,
+  if (cmd.status) return { status: 200, body: { value: { ready: !entry.driverClient && !entry.sessionAttempted && !entry.driverFailed,
     farmController: entry.driverClient ?? null, ...(entry.driverClient === cmd.client && entry.backendSession && !entry.driverEnded && !entry.driverFailed
       ? { farmSessionId: entry.backendSession } : {}), message: 'Safari' } } };
   if (entry.driverFailed || entry.driverEnded || (cmd.create ? entry.driverClient : !entry.driverClient || cmd.client !== entry.driverClient)) throw fail();

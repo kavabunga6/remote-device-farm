@@ -218,3 +218,26 @@ test('I/O discovery ignores containers inheriting Compose image labels',async()=
   assert.equal(await control.ioContainerId(),'actual-io');
   delete labels['com.docker.compose.container-number'];await assert.rejects(control.ioContainerId(),/Cannot identify/);
 });
+
+test('cancel after Docker create does not wait for image inventory or another boot log snapshot', async () => {
+  const sessionId = 'cancel-while-booting', id = 'a'.repeat(64);
+  let removed = false;
+  const calls = [];
+  const control = new AgentControl(config, {
+    listManaged: async () => { throw new Error('Docker image inventory is stalled'); },
+    inspect: async key => {
+      assert.equal(key, id);
+      if (removed) throw Object.assign(new Error('gone'), { statusCode: 404 });
+      return { Id: id, Config: { Labels: { 'remote-device-farm.session': sessionId,
+        'remote-device-farm.agent': config.agentId, 'remote-device-farm.managed': 'true' } }, State: { Status: 'running' } };
+    },
+    captureDiagnostics: async () => { throw new Error('diagnostics must not delay cancellation'); },
+    removeManaged: async (target, session, agent) => { assert.deepEqual([target, session, agent], [id, sessionId, config.agentId]); removed = true; calls.push('container'); },
+    removeSessionNetworks: async () => { calls.push('networks'); },
+  });
+  control.containerIds.set(sessionId, id);
+  const done = await control.handle({ op: 'stop', sessionId, captureDiagnostics: false });
+  assert.equal(done.removedContainerId, id);
+  assert.deepEqual(calls, ['container', 'networks']);
+  assert.equal(control.containerIds.size, 0);
+});

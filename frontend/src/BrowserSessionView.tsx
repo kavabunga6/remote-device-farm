@@ -1,4 +1,4 @@
-import { lazy, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { DeviceSession } from './api';
 import type { SessionPageProps } from './SessionPage';
 import { browserPoint, webdriverPath } from './browser-api';
@@ -10,14 +10,16 @@ import { browserLabel } from './browser-label';
 import { can } from './permissions';
 import { t } from './i18n';
 import { Icon } from './icons';
-import { useSessionWorkspaceMode } from './useSessionWorkspace';
+import { useSessionWorkspaceMode } from './useSessionWorkspaceMode';
+import { SessionArtifactsPanel } from './tools/SessionToolPanels';
 import { BrowserDevTools } from './BrowserDevTools';
 
+import './BrowserSession.css';
+import { useScreenFullscreen } from './useScreenFullscreen';
 import { ResourceWorkspace } from './ResourceWorkspace';
 import type { WorkspaceToolTab } from './WorkspaceToolTabs';
 
 const BROWSER_TOOL_IDS = ['browser-devtools', 'browser-controls', 'browser-artifacts', 'browser-webdriver'] as const;
-const ArtifactsPanel = lazy(() => import('./SessionArtifactsPanel').then(module => ({ default: module.SessionArtifactsPanel })));
 
 export function BrowserSessionView(props: SessionPageProps & { initialSession: DeviceSession; freshBrowserLaunch?: boolean; onFreshBrowserLaunch?: () => void }) {
   const deviceLabel = t('devices.kind.browser');
@@ -49,6 +51,7 @@ export function BrowserSessionView(props: SessionPageProps & { initialSession: D
   useEffect(() => {
     setText(''); setCopyError(false);
   }, [scope, manual, browser.active, connected]);
+  const fullscreen = useScreenFullscreen(Boolean(allowed), scope);
   const disabled = !connected || busy;
   const inputDisabled = disabled || stream.status !== 'live' || !stream.isHealthy();
   useBrowserWheel(stream.canvasRef, !inputDisabled, stream.isHealthy, browser.scroll, scope);
@@ -67,25 +70,34 @@ export function BrowserSessionView(props: SessionPageProps & { initialSession: D
     ...(manual ? [{ id: 'browser-webdriver' as const, label: t('browser.endpoint') }] : []),
   ];
 
-  return <ResourceWorkspace userId={props.user.id} sessionId={props.sessionId} session={session} allowed={!!allowed}
-    scope={scope} layoutId={layoutId} aspect={16 / 9} deviceLabel={deviceLabel} mode={mode}
-    title={session && browserOwner(session, props.user) ? browserLabel(session) : deviceLabel}
-    onBack={props.onBack} onRelease={canRelease ? () => props.onRelease(session!) : undefined}
+  return <ResourceWorkspace allowed={!!allowed} screenRef={fullscreen.screenRef}
+    layoutId={layoutId} aspect={16 / 9} deviceLabel={deviceLabel} mode={mode}
+    heading={{ user: props.user, session: allowed ? session : null, sessionId: props.sessionId,
+      profileName: session && browserOwner(session, props.user) ? browserLabel(session) : deviceLabel,
+      shared: !allowed, deskActive, isPreparing: false, showMetadata: false,
+      onBack: props.onBack, onUpdated: props.onUpdated, onRelease: canRelease ? props.onRelease : undefined }}
     screenBusy={stream.status === 'connecting'} toolTabs={toolTabs} toolIds={BROWSER_TOOL_IDS}
     contextLossTab="browser-devtools" onContextLoss={host => {
       const frame = host.querySelector('iframe');
       if (frame) { frame.setAttribute('src', 'about:blank'); setDevtoolsPortalEpoch(epoch => epoch + 1); }
     }}
-    toolbar={<>
-              <div className="browser-viewer-status"><span className="browser-mode" role="status">{t(connected ? 'browser.connected' : 'browser.readOnly')}</span><p className="browser-stream-status" role={stream.status === 'failed' || stream.status === 'unsupported' ? 'alert' : 'status'}>{t(`browser.stream.${stream.status}`)} {stream.status === 'live' && t('browser.stream.fps', { fps: stream.fps })}</p></div>
+    renderScreen={(_, move, minimize) => <>
+      <div className="browser-toolbar">
+        {move}
+        <div className="browser-viewer-status"><span className="browser-mode" role="status">{t(connected ? 'browser.connected' : 'browser.readOnly')}</span><p className="browser-stream-status" role={stream.status === 'failed' || stream.status === 'unsupported' ? 'alert' : 'status'}>{t(`browser.stream.${stream.status}`)} {stream.status === 'live' && t('browser.stream.fps', { fps: stream.fps })}</p></div>
               {manual && !connected && !browser.closed && <button type="button" className="button primary browser-connect" aria-describedby="browser-connection-help" disabled={busy || !browser.active} onClick={() => void browser.connect()}><Icon name="play" size={16}/>{t('browser.connect')}</button>}
-    </>}
-    notices={<>
-              {manual && !connected && !browser.closed && <p className="browser-connection" id="browser-connection-help">{t('browser.disconnected')} {t('browser.observation')}</p>}
+        {fullscreen.supported && <button ref={fullscreen.buttonRef} type="button" className="button outline browser-fullscreen"
+          aria-label={t(fullscreen.active ? 'browser.fullscreen.exit' : 'browser.fullscreen.enter')} title={t(fullscreen.active ? 'browser.fullscreen.exit' : 'browser.fullscreen.enter')}
+          aria-pressed={fullscreen.active} disabled={fullscreen.pending} onClick={() => void fullscreen.toggle()}><Icon name={fullscreen.active ? 'collapse' : 'expand'} size={16}/></button>}
+        {minimize}
+      </div>
+      <div className="browser-viewer-toolbar">
+        {manual && !connected && !browser.closed && <p className="browser-connection" id="browser-connection-help">{t('browser.disconnected')} {t('browser.observation')}</p>}
               {error && <p className="banner-error" role="alert">{error}</p>}
               {videoAllowed && (stream.status === 'disconnected' || stream.status === 'failed') && <button type="button" className="button outline browser-reconnect" onClick={() => void browser.reconnectVideo()}>{t('ui.2de34a1774f6')}</button>}
-    </>}
-    renderScreen={() => <>
+        {fullscreen.failed && <p className="banner-error" role="alert">{t('browser.fullscreen.failed')}</p>}
+      </div>
+      <div className="browser-video-area">
       <button type="button" className="browser-video" disabled={inputDisabled} aria-label={t('browser.screen')} {...keyboard} onClick={event => {
               if (event.detail === 0) return;
               event.currentTarget.focus({ preventScroll: true });
@@ -97,6 +109,7 @@ export function BrowserSessionView(props: SessionPageProps & { initialSession: D
                 <h2 id="browser-closed-title">{t('browser.closed.title')}</h2><p>{t('browser.closed.body')}</p>
                 {manual && <button type="button" className="button primary browser-reopen" disabled={busy || !browser.active} onClick={() => void browser.connect()}><Icon name="play" size={16}/>{t('browser.closed.open')}</button>}
               </div>}
+      </div>
     </>}
     renderTools={(tools, deskActive) => <>
           {tools.render('browser-devtools', <BrowserDevTools sessionId={props.sessionId} driverId={driver} scope={JSON.stringify([scope, devtoolsPortalEpoch])}
@@ -109,7 +122,7 @@ export function BrowserSessionView(props: SessionPageProps & { initialSession: D
               </form><div className="browser-screen-controls">
                 {(['Enter','Tab','Backspace','Escape'] as const).map(key => <button key={key} type="button" className="button outline" disabled={inputDisabled} onClick={() => void browser.pressKey(key)}>{t(({ Enter:'browser.enter',Tab:'browser.tab',Backspace:'browser.backspace',Escape:'browser.escape' } as const)[key])}</button>)}
               </div></div>)}
-          {tools.render('browser-artifacts', <ArtifactsPanel sessionId={props.sessionId} ownerId={session!.ownerId} user={props.user}
+          {tools.render('browser-artifacts', <SessionArtifactsPanel sessionId={props.sessionId} ownerId={session!.ownerId} user={props.user}
             activeVideo={browser.active && session?.capabilities?.includes('video')}/>)}
           {tools.render('browser-webdriver', <div className="browser-tools-content"><footer className="browser-endpoint"><label><span>{t('browser.endpoint')}</span><input readOnly dir="ltr" value={endpoint} onFocus={event => event.target.select()} /></label>
                 <button type="button" className="button outline" onClick={() => { void Promise.resolve().then(() => navigator.clipboard.writeText(endpoint)).then(() => setCopyError(false)).catch(() => setCopyError(true)); }}><Icon name="copy" size={16}/>{t('browser.copy')}</button>

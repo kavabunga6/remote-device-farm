@@ -5,6 +5,7 @@ import type { StartupStage } from './startup-progress.js';
 
 export type PendingAgentRequest = {
   ws: WebSocket; hostId: string; sessionId: string; action: string;
+  binaryMedia?: boolean;
   progressWrittenAt?: number; progressStage?: StartupStage;
   resolve: (value: Record<string, unknown>) => void;
   reject: (error: Error) => void;
@@ -15,7 +16,7 @@ export type PendingAgentRequest = {
   diagnosticWrites?: Promise<void>; diagnosticCount?: number; progressLoggedAt?: number;
 };
 
-/** Owns RPC deadlines and settlement; AgentHub validates transport identity and protocol messages. */
+/** Owns RPC deadlines and settlement. AgentHub validates the active agent link. */
 export class AgentRequests {
   private readonly entries = new Map<string, PendingAgentRequest>();
   get(id: string) { return this.entries.get(id); }
@@ -37,10 +38,15 @@ export class AgentRequests {
     await entry.diagnosticWrites;
     if (this.take(id)) settle(entry);
   }
+  async completeMedia(ws: WebSocket, hostId: string, { id, data }: { id: string; data: Buffer }) {
+    const request = this.entries.get(id);
+    if (!request?.binaryMedia || request.action !== 'ios-media-read' || request.ws !== ws || request.hostId !== hostId) return;
+    await this.complete(id, entry => entry.resolve({ data }));
+  }
   rejectWhere(predicate: (entry: PendingAgentRequest) => boolean, error: Error) {
     for (const [id, entry] of this.entries) if (predicate(entry)) this.take(id)!.reject(error);
   }
-  request(meta: Pick<PendingAgentRequest, 'ws' | 'hostId' | 'sessionId' | 'action'>, timeoutMs: number,
+  request(meta: Pick<PendingAgentRequest, 'ws' | 'hostId' | 'sessionId' | 'action' | 'binaryMedia'>, timeoutMs: number,
     send: (id: string, fail: (error: Error) => void) => void, signal?: AbortSignal): Promise<Record<string, unknown>> {
     const id = randomUUID();
     return new Promise((resolve, reject) => {

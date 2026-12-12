@@ -104,7 +104,13 @@ test('guest resources above effective container limits block launch', async ({ p
   await setResources(modal, { guestCores: 5 });
   await expect(launch).toBeDisabled();
   await expect(modal.locator('.create-launch-status')).toContainText('Ядра Android не могут превышать CPU');
+  const cores = modal.getByLabel(resourceLabels.guestCores, { exact: true });
+  await expect(cores).toHaveAttribute('aria-invalid', 'true');
+  await modal.locator('#create-tab-device').click();
+  await modal.locator('.create-launch-status button').click();
+  await expect(cores).toBeFocused();
   await setResources(modal, { guestCores: 2, guestMemoryMb: 4096 });
+  await expect(cores).toHaveAttribute('aria-invalid', 'false');
   await expect(launch).toBeDisabled();
   await expect(modal.locator('.create-launch-status')).toContainText('минимум 1024 МБ');
   await setResources(modal, { guestMemoryMb: 3072 });

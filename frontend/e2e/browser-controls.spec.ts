@@ -7,7 +7,7 @@ for (const denied of ['sessions.control', 'sessions.files', 'sessions.console', 
   await expect(page.locator('.browser-video canvas')).toBeVisible();
   await expect(page.locator('.browser-endpoint, .browser-connection')).toHaveCount(0);
   await expect(page.locator('.browser-session')).not.toContainText(`/api/sessions/${id}/webdriver`);
-  await page.locator('.browser-heading').getByRole('button', { name: 'End session', exact: true }).click();
+  await page.locator('.session-heading').getByRole('button', { name: 'End session', exact: true }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'End session', exact: true }).click();
   await expect.poll(() => h.state.released).toBe(true); expect(h.commands).toEqual([]); expect(h.android).toEqual([]);
 });
@@ -19,14 +19,14 @@ for (const options of [
 ]) test(`release remains restricted ${JSON.stringify(options)}`, async ({ page }) => {
   const h = await fixture(page, options); await page.goto(`/#/session/${id}`);
   await expect(page.locator('.browser-session')).toBeVisible();
-  await expect(page.locator('.browser-heading').getByRole('button', { name: 'End session', exact: true })).toHaveCount(0);
+  await expect(page.locator('.session-heading').getByRole('button', { name: 'End session', exact: true })).toHaveCount(0);
   expect(h.state.released).toBe(false); expect(h.commands).toEqual([]);
 });
 
 test('manageAll can end a non-shared rental without WebDriver permissions', async ({ page }) => {
   const h = await fixture(page, { owner: 'different-owner', permissions: ['sessions.view', 'sessions.stop', 'sessions.manageAll'] });
   await page.goto(`/#/session/${id}`); await expect(page.locator('.browser-endpoint')).toHaveCount(0);
-  await page.locator('.browser-heading').getByRole('button', { name: 'End session', exact: true }).click();
+  await page.locator('.session-heading').getByRole('button', { name: 'End session', exact: true }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'End session', exact: true }).click();
   await expect.poll(() => h.state.released).toBe(true); expect(h.commands).toEqual([]);
 });

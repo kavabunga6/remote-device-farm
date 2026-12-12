@@ -200,7 +200,7 @@ test('Browser starts the confirmed profile and attaches manual control once', as
   expect(h.resourceRequests[0].body).toEqual({ selector: { kind: 'browser', browserName: 'chromium', browserVersion: '130', browserProfile: 'managed' } });
   expect(h.resourceRequests[0].key).toBeTruthy();
   expect(h.session).toMatchObject({ browserName: 'chromium', browserVersion: '130', browserProfile: 'managed', deviceId: 'chromium-slot' });
-  await expect(page.locator('.browser-heading h1')).toContainText('Chromium / 130 / managed');
+  await expect(page.locator('.session-heading h1')).toContainText('Chromium / 130 / managed');
   await expect(page.locator('.browser-video')).toBeEnabled();
   expect(h.commands.filter(command => command.path === '/session')).toHaveLength(1);
   expect(h.inputs).toEqual([]); expect(h.android).toEqual([]);

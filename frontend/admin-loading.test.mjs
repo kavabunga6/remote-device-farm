@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { build } from 'esbuild';
 
-const workspaceModules = ['AdminSessions', 'NodeManagement', 'DeviceInventory', 'AdminTools', 'ImageManagement', 'RoleManagement', 'ServerSettings', 'AdminOps', 'AdminJournal'];
+const workspaceModules = ['AdminSessions', 'NodeManagement', 'AdminTools', 'ImageManagement', 'RoleManagement', 'ServerSettings', 'AdminOps', 'AdminJournal'];
 const toolsModules = ['UserManagement', 'ProfileModal', 'AdminProfiles'];
 const require = createRequire(import.meta.url);
 const { Suspense } = require('react');
@@ -87,7 +87,7 @@ test('each active section has a resettable error boundary and a translated loadi
     assert.equal(suspense.props.fallback.props.role, 'status');
     assert.equal(suspense.props.fallback.props.children, 'ui.22a5d9112486');
     const active = h.lazyTypes.flatMap(type => find(suspense, type));
-    assert.equal(active.length, section === 'nodes' ? 2 : 1);
+    assert.equal(active.length, 1);
   }
 });
 

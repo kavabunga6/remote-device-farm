@@ -1,39 +1,52 @@
-.ios-device-view.viewer-panel { position: absolute; inset: 0; display: grid; --viewer-stage-track: minmax(0, 1fr); border: 0; border-radius: 0; box-shadow: none; background: var(--ui-inset); }
-.ios-simulator-screen { position: relative; grid-area: stage; min-width: 0; min-height: 0; display: grid; place-items: center; overflow: hidden; }
-.ios-simulator-screen :is(img, video) { position: absolute; inset: 0; margin: auto; width: auto; height: auto; max-width: 100%; max-height: 100%; user-select: none; }
-.ios-simulator-screen [data-interactive] { touch-action: none; cursor: pointer; }
+.ios-session .workspace-grid[hidden] { display: none; }
+.ios-simulator-screen { position: relative;  min-width: 0; min-height: 0; display: grid; place-items: center; overflow: hidden; }
+.ios-simulator-screen :is(img, video, canvas) { position: absolute; inset: 0; margin: auto; width: 100%; height: 100%; object-fit: contain; user-select: none; }
+.ios-simulator-screen :is(img, video, canvas):not([hidden]) { display: block; }
+.ios-simulator-screen [hidden] { display: none; }
+.ios-simulator-screen [data-interactive],
+.ios-simulator-screen [data-ios-input=connecting] > :is(img, video, canvas) { touch-action: none; cursor: pointer; }
 .ios-video-status { position: absolute; inset-block-end: 1rem; inset-inline: 0; text-align: center; color: var(--ui-subtle); pointer-events: none; }
-.ios-device-log { white-space: pre-wrap; overflow-wrap: anywhere; text-align: start; }
-.ios-log-panel > button { justify-self: start; }
-.ios-session-info { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: start; align-items: baseline; gap: .75rem 1rem; }
-.ios-session-info dd { margin: 0; overflow-wrap: anywhere; }
-@container browser-screen (max-width: 400px) {
-  .ios-session[data-desk] .browser-toolbar > .browser-viewer-status { flex: 1 1 5rem; }
-}
-@container browser-session (max-width: 850px) {
-  .ios-session:not([data-desk]) .browser-screen:not(:fullscreen) > .browser-video-area { aspect-ratio: auto; height: min(65dvh, 52rem); }
-}
+.ios-video-status[role=alert] { z-index: 1; pointer-events: auto; }
+.ios-device-log { white-space: pre; text-align: start; }
+.ios-device-log[data-wrap] { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ios-session .desk-tool-host:not([hidden]) { display: flex; flex: 1 1 0; min-height: 0; overflow: auto; }
+.ios-session .browser-tool-panel { width: 100%; }
+/* Match the responsive inset of the shared Android tool panels. */
+.ios-session .browser-tools-content { padding: var(--device-tool-inset); }
 
-.ios-apps form { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; }
-.ios-apps label { flex: 1 1 16rem; min-width: 0; display: grid; gap: .25rem; }
-.ios-apps :is(input, select, button) { min-height: 2.75rem; }
-.ios-apps :is(input, select) { width: 100%; }
-.ios-apps input::file-selector-button {
-  margin-inline-end: .5rem;
-  padding: .125rem .5rem;
-  border: 1px solid var(--ui-border);
-  border-radius: .375rem;
-  background: var(--ui-surface);
-  color: var(--ui-text);
-  font: inherit;
-}
+.ios-session .ios-apps { padding: 16px 20px; gap: 0; grid-template-columns: minmax(0,1fr); }
+.ios-apps section + section { padding-top: 24px; border-top: 1px solid var(--ui-border); }
+.ios-apps h2 { margin: 0; font-size: 1.125rem; line-height: 1.25; }
+.ios-apps section > p { font-size: .875rem; line-height: 1.5; margin: 6px 0 16px; color: var(--ui-subtle); }
+.ios-apps section > p[role=alert] { color: var(--error); }
 
 .ios-diagnostic { min-inline-size: 0; gap: .75rem; }
 .ios-diagnostic p { margin: 0; }
-.ios-diagnostic-actions, .ios-symbols { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.ios-diagnostic-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .ios-diagnostic-actions > input { flex: 1 1 12rem; }
-.ios-symbols { align-items: end; }
-.ios-symbols label { flex: 1 1 15rem; display: grid; min-inline-size: 0; gap: .25rem; }
+.ios-session .browser-tools-content:is(.ios-inspector,.ios-log-panel) {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-height: 0;
+  height: 100%;
+  gap: 0;
+  padding: 0;
+  overflow: auto;
+}
+.ios-session :is(.ios-inspector,.ios-log-panel) > :is(p,pre,[role=status]) { padding: 12px 16px; margin: 0; }
+.ios-session .ios-device-log { flex: 1; min-height: 0; overflow: auto; font: .8125rem/1.65 var(--font-mono,monospace); }
+.ios-inspector .ios-tree { flex: 1 0 6rem; padding: 8px 16px; max-block-size: none; }
+.ios-inspector .ios-node { display:flex; align-items:baseline; gap:10px; padding:9px 10px; line-height:1.35; font-size:.875rem; }
+.ios-inspector .ios-node[aria-pressed=true] { color:var(--accent-strong); font-weight:600; }
+.ios-inspector .ios-node code, .ios-node-heading code { color: var(--ui-subtle); font-size:.8125rem; }
+.ios-inspector .ios-branch[aria-expanded=false] svg { transform:rotate(-90deg); }
+.ios-inspector .ios-branch { display:grid; place-items:center; }
+.ios-inspector .ios-node-detail { padding: 16px 20px 20px; border-block-start: 1px solid var(--ui-border); font-size:.875rem; }
+.ios-node-heading { display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; margin-block-end: 4px; overflow-wrap:anywhere; }
+.ios-inspector .ios-locator { padding: 6px 8px 6px 12px; background:var(--ui-inset); border:1px solid var(--ui-border); border-radius:8px; }
+.ios-inspector .ios-locator .button { min-height:32px; width:32px; padding:0; background:none; border:none; }
+.ios-inspector .ios-locator .button:hover { background:var(--accent-soft); color:var(--accent-strong); }
 .ios-tree, .ios-crash-list { margin: 0; padding: 0; list-style: none; max-block-size: 23rem; overflow: auto; }
 .ios-tree li { display: flex; align-items: center; }
 .ios-node, .ios-branch { min-width: 0; border: 0; border-radius: .375rem; background: transparent; color: var(--ui-text); text-align: start; font: inherit; }

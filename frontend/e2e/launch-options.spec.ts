@@ -66,10 +66,34 @@ test('invalid storage keeps the reason visible when the settings section is clos
   await expect(launch).toBeDisabled();
   await modal.locator('.create-storage-section > summary').click();
   await expect(modal.locator('.create-launch-status')).toContainText('0,125');
-  await openLaunchSection(modal, 'storage');
+  await modal.locator('#create-tab-device').click();
+  await modal.locator('.create-launch-status button').click();
+  await expect(modal.locator('#create-tab-settings')).toHaveAttribute('aria-selected', 'true');
+  await expect(card).toBeFocused();
+  await expect(card).toBeInViewport();
   await card.fill('0.125');
   await expect(launch).toBeEnabled();
 });
+test('settings expand on pointer and stay instant with the keyboard or reduced motion', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await fixture(page);
+  const section = page.locator('.create-container-details');
+  const summary = section.locator('summary');
+  const duration = () => section.evaluate(el => getComputedStyle(el, '::details-content').transitionDuration);
+  const nativeAnimation = await page.evaluate(() =>
+    CSS.supports('interpolate-size: allow-keywords') && CSS.supports('selector(details::details-content)'));
+  await summary.click();
+  await expect(section).toHaveAttribute('open');
+  if (nativeAnimation) expect(await duration()).not.toBe('0s');
+  await summary.press('Enter');
+  await expect(section).not.toHaveAttribute('open');
+  expect(await duration()).toBe('0s');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await summary.click();
+  await expect(section.locator('code').first()).toBeVisible();
+  expect(await duration()).toBe('0s');
+});
+
 test('privileged launch explains the node restriction from the settings tab', async ({ page }, testInfo) => {
   await page.clock.install();
   const state = await fixture(page);

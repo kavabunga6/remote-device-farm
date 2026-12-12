@@ -1,3 +1,4 @@
+import { selectDeviceView } from './device-workspace';
 import { expect, test } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 const sessionId = 'cbd55091-aaaa-bbbb-cccc-000000000001';
@@ -18,7 +19,7 @@ for (const variant of [{ width: 1440, theme: 'light', scale: 1 }, { width: 1440,
       await route.fulfill({ json: { result: { applied: true } } });
     });
     await page.goto('/#/session/'+sessionId);
-    await page.getByRole('group', { name: 'Компоновка сессии' }).getByRole('button', { name: 'Инструменты', exact: true }).click();
+    await selectDeviceView(page, 'tools');
     await page.getByRole('tab', { name: 'Среда', exact: true }).click();
     await page.locator('.env-card').filter({ has: page.locator('summary strong').filter({ hasText: /^Сеть$/ }) }).locator('summary').click();
     await expect(page.locator('html')).toHaveAttribute('data-effective-theme', variant.theme);

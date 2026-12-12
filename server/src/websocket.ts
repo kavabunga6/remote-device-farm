@@ -12,6 +12,7 @@ import type { ServerContext } from './server-context.js';
 import { inputParams, isAllowedOrigin, statusMessage, type Session } from './http-common.js';
 import { accessibleSession, classifyStreamMessage, registerGrantSocket, type Access } from './session-access.js';
 import { browserDevTools, DEVTOOLS_MAX_MESSAGE } from './browser-devtools.js';
+import { attachIosTouchSocket } from './ios-touch-socket.js';
 
 export function attachWebSocket(server: Server, context: ServerContext): () => Promise<void> {
   const context_ = context;
@@ -111,6 +112,16 @@ export function attachWebSocket(server: Server, context: ServerContext): () => P
         } else { assertPermission(context.user, 'sessions.adb'); session = await ownedSession(sessionId, context, true); hostId = session.hostId; }
       } catch { rejectUpgrade(socket, 404); return; }
       const browser = session.deviceKind === 'browser';
+      if (kind === 'stream' && new URL(req.url || '/', 'http://local').searchParams.get('transport') === 'ios-touch') {
+        if (session.deviceKind !== 'ios-simulator' || grantId || !['owner', 'admin'].includes(underlyingAccess) ||
+            !hasPermission(context.user, 'sessions.control') || !hasPermission(context.user, 'sessions.view') || !hub.hasAgent(hostId)) {
+          rejectUpgrade(socket, 403); return;
+        }
+        if (stopped || socket.destroyed) return;
+        const userId = context.user.id;
+        streamWss.handleUpgrade(req, socket, head, ws => attachIosTouchSocket(ws, context_, req, userId, session));
+        return;
+      }
       const assertBrowserStream = (active: Session, authorization: Access, share: string | null) => {
         if (active.deviceKind !== 'browser' || !active.capabilities?.includes('video') || active.state !== 'running' ||
             share !== null || !['owner', 'admin'].includes(authorization) ||

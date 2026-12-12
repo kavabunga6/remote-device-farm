@@ -84,6 +84,8 @@ jobs:
           python-version: '3.12'
       - name: Check real-node verification harness
         run: python -m unittest discover -s deploy/emulator -p test_verification.py
+      - name: Verify per-lease iOS simulator profiles
+        run: python -I -B agent/scripts/test-ios-lightweight.py
       - name: Check emulator image layout and ADB authentication gate
         run: |
           for tool in bash timeout dd od tr; do command -v "$tool"; done

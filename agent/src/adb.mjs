@@ -227,13 +227,32 @@ export class AdbClient {
     return { ok: true };
   }
 
-  async rotate(serial, orientation) {
+  async rotate(serial, orientation, { emulator = false } = {}) {
     if (!['portrait', 'landscape'].includes(orientation)) throw new Error(diagnostic('adb.558ee42f5d'));
     await this.connect(serial);
-    const rotation = orientation === 'portrait' ? '0' : '1';
-    const a = await this.run(serial, ['shell', 'settings', 'put', 'system', 'accelerometer_rotation', '0']);
-    const b = await this.run(serial, ['shell', 'settings', 'put', 'system', 'user_rotation', rotation]);
-    if (a.exitCode !== 0 || b.exitCode !== 0) throw new Error(a.stderr || b.stderr || diagnostic('adb.2d3e7bd0f1'));
+    let naturalLandscape = false;
+    if (emulator) {
+      const size = await this.run(serial, ['shell', 'wm', 'size']);
+      const dimensions = /Physical size:\s*(\d+)x(\d+)/i.exec(size.stdout ?? '');
+      if (size.exitCode !== 0 || !dimensions) throw new Error(size.stderr || diagnostic('adb.2d3e7bd0f1'));
+      naturalLandscape = Number(dimensions[1]) > Number(dimensions[2]);
+    }
+    const rotation = (orientation === 'landscape') === naturalLandscape ? '0' : '1';
+    let commands = [
+      ['settings', 'put', 'system', 'accelerometer_rotation', '0'],
+      ['settings', 'put', 'system', 'user_rotation', rotation],
+    ];
+    if (emulator) {
+      const help = await this.run(serial, ['shell', 'wm', 'help']);
+      if (/^\s*fixed-to-user-rotation\b/m.test(help.stdout) && /^\s*user-rotation\b/m.test(help.stdout)) {
+        // A launcher may ignore the user's rotation lock unless it applies to the display itself.
+        commands = [['wm', 'fixed-to-user-rotation', 'enabled'], ['wm', 'user-rotation', 'lock', rotation]];
+      }
+    }
+    for (const command of commands) {
+      const result = await this.run(serial, ['shell', ...command]);
+      if (result.exitCode !== 0) throw new Error(result.stderr || diagnostic('adb.2d3e7bd0f1'));
+    }
     return { orientation };
   }
 

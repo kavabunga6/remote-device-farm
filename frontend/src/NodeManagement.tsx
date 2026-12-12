@@ -10,14 +10,16 @@ import './AdminAgents.css';
 import { IosNodeStorage, NodeDiagnostics, NodeFreshness } from './NodeHealth';
 import { previewNodeCapacity, profilesExceedingSlot } from './node-capacity';
 import { HostCard } from './HostCard';
+import { UsbCleanup } from './UsbCleanup';
 import { AgentOnboardingDialog } from './AgentOnboardingDialog';
 import { HeadingSlot } from './HeadingSlot';
-import { hostSupportsGpu } from './launch-readiness';
-import { hostState, emulatorAvailable, slotOccupancyLevel } from './host-availability';
+import type { DevicePlatform } from './generated/device-contract';
+import { nodePoolStats } from './node-statistics';
+import { slotOccupancyLevel } from './host-availability';
 import './slot-occupancy.css';
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : t('ui.8f9c4884b8f9');
-function NodeDialog({ host, profiles, onClose, onRefresh }: { host: Host; profiles: Profile[]; onClose: () => void; onRefresh: () => void }) {
+function NodeDialog({ host, profiles, enabledPlatforms, onClose, onRefresh }: { host: Host; profiles: Profile[]; enabledPlatforms: DevicePlatform[]; onClose: () => void; onRefresh: () => void }) {
   const can = useAccess();
   const hasIos = host.providers?.some(provider => provider.kind === 'ios-simulator') === true;
   const iosOnly = hasIos && !host.providers?.some(provider => provider.kind === 'emulator');
@@ -156,6 +158,7 @@ function NodeDialog({ host, profiles, onClose, onRefresh }: { host: Host; profil
             </>}
           </form>
           <aside className="node-dialog-side" aria-label={t('ui.cc55d1a1c3d8')}>
+            <UsbCleanup host={host} onRefresh={onRefresh} />
             <section className="node-availability">
               <div className="node-side-heading"><h3>{t('ui.5ffafe1ca535')}</h3><span className={'node-state ' + (disabled ? 'off' : host.status === 'online' ? 'online' : 'offline')}>{disabled ? t('ui.a3fbed94428e') : host.status === 'online' ? t('ui.dabf46d05e58') : t('ui.624ac1030b6e')}</span></div>
               <NodeFreshness lastSeenAt={host.lastSeenAt} />
@@ -172,7 +175,7 @@ function NodeDialog({ host, profiles, onClose, onRefresh }: { host: Host; profil
               </li>)}</ul> : !occupancyError && <p>{active > 0 ? t('ui.254edcbcdd2a') : t('ui.4d0a2d856df5')}</p>}
             </section>
             {hasIos && <IosNodeStorage host={host} />}
-            <NodeDiagnostics host={host} />
+            <NodeDiagnostics host={host} enabledPlatforms={enabledPlatforms} />
             {credential && credential.source !== 'environment' && credential.canRevoke !== false && <section className="node-token">
               <details><summary>{t('ui.ea7ba3379efe')}</summary><div className="node-token-body">
                 <p><TranslatedText message="copy.NodeManagement.6703e34b" values={{ p0: new Date(credential.createdAt).toLocaleDateString(getLocale()) }} /></p>
@@ -195,18 +198,21 @@ function NodeDialog({ host, profiles, onClose, onRefresh }: { host: Host; profil
 }
 
 
-function NodePoolSummary({ hosts }: { hosts: Host[] }) {
-  const online = hosts.filter(host => hostState(host) === 'online');
-  const disabled = hosts.filter(host => host.disabled).length;
-  const runnable = online.filter(host => emulatorAvailable(host));
-  const totalSlots = runnable.reduce((sum, host) => sum + host.maxSessions, 0);
-  const busySlots = runnable.reduce((sum, host) => sum + Math.min(host.activeSessions, host.maxSessions), 0);
-  const cuda = runnable.filter(host => hostSupportsGpu(host, 'cuda')).length;
-  const plain = runnable.filter(host => hostSupportsGpu(host, 'gpu')).length;
+function NodePoolSummary({ hosts, enabledPlatforms }: { hosts: Host[]; enabledPlatforms: DevicePlatform[] }) {
+  const stats = nodePoolStats(hosts, enabledPlatforms);
   return <div className="node-pool-summary" aria-label={t('ui.5e90eda56e75')}>
-    <div className="node-pool-card"><span className="cap">{t('ui.5e90eda56e75')}</span><strong><TranslatedText message="copy.NodeManagement.15ae7f7d" values={{ p0: online.length }} /></strong><small><TranslatedText message="copy.NodeManagement.a673c0c6" values={{ p0: disabled, p1: hosts.length }} /></small></div>
-    <div className="node-pool-card slot-occupancy" data-occupancy={slotOccupancyLevel(busySlots, totalSlots)}><span className="cap">{t('ui.43ad61e9ff10')}</span><strong>{totalSlots - busySlots} / {totalSlots}</strong><small>{totalSlots ? Math.round((totalSlots - busySlots) / totalSlots * 100) + t('ui.d041472ab23e') : t('ui.563932f8be14')}</small></div>
-    <div className="node-pool-card"><span className="cap">{t('ui.ea49523d744c')}</span><strong className={cuda + plain ? 'accent' : ''}>{cuda ? t('technical.cuda') : plain ? t('ui.ea49523d744c') : t('ui.43e5ab70f691')}</strong><small>{cuda || plain ? [cuda ? t('copy.NodeManagement.c0fe325b', { p0: cuda }) : '', plain ? t('copy.NodeManagement.265933bf', { p0: plain }) : ''].filter(Boolean).join(' · ') : t('ui.efe166566939')}</small></div>
+    <div className="node-pool-card"><span className="cap">{t('ui.5e90eda56e75')}</span>
+      <strong><TranslatedText message="copy.NodeManagement.15ae7f7d" values={{ p0: stats.online }} /></strong>
+      <small>{t('nodes.pool.states', { offline: stats.offline, disabled: stats.disabled, total: hosts.length })}</small>
+    </div>
+    <div className="node-pool-card slot-occupancy" data-occupancy={slotOccupancyLevel(stats.total - stats.free, stats.total)}>
+      <span className="cap">{t('ui.43ad61e9ff10')}</span><strong>{stats.free} / {stats.total}</strong>
+      <small>{stats.total ? t('nodes.pool.freeOfTotal') : t('ui.563932f8be14')}</small>
+    </div>
+    <div className="node-pool-card"><span className="cap">{t('nodes.pool.gpuNodes')}</span>
+      <strong>{stats.gpuUnknown === hosts.length ? t('ui.76848548e29c') : stats.gpuDetected}</strong>
+      <small>{t('nodes.pool.gpuReady', { count: stats.gpuReady })}{stats.gpuUnknown > 0 && <> · {t('ui.76848548e29c')} ({stats.gpuUnknown})</>}</small>
+    </div>
   </div>;
 }
 
@@ -215,7 +221,7 @@ const selectedHostFromHash = () => {
   return path === '#/admin/nodes' ? new URLSearchParams(query).get('host') : null;
 };
 
-export function NodeManagement({ hosts, profiles = [], onRefresh }: { hosts: Host[]; profiles?: Profile[]; onRefresh: () => void }) {
+export function NodeManagement({ hosts, profiles = [], enabledPlatforms, onRefresh }: { hosts: Host[]; profiles?: Profile[]; enabledPlatforms: DevicePlatform[]; onRefresh: () => void }) {
   const can = useAccess();
   const [selectedId, setSelectedId] = useState<string | null>(selectedHostFromHash);
   useEffect(() => { const update = () => setSelectedId(selectedHostFromHash()); window.addEventListener('hashchange', update); return () => window.removeEventListener('hashchange', update); }, []);
@@ -229,15 +235,15 @@ export function NodeManagement({ hosts, profiles = [], onRefresh }: { hosts: Hos
   const visibleHosts = nodeNeedle ? hosts.filter(host => [host.name, host.displayName, host.agentName, host.hostIp, host.id].some(value => (value ?? '').toLowerCase().includes(nodeNeedle))) : hosts;
   const selected = hosts.find(host => host.id === selectedId);
   return <section id="adm-nodes" className="content-section admin-tools"><div className="section-heading"><div><h2>{t('ui.f3a46c2f2b5c')}</h2><p>{t('ui.ba757a7d2c9d')}</p></div><HeadingSlot slot="actions">{can('nodes.credentials') && <button className="button primary small" type="button" onClick={() => setConnectOpen(true)}><Icon name="plus" size={16} />{t('ui.6e43edf6aded')}</button>}</HeadingSlot></div>
-    {hosts.length > 0 && <NodePoolSummary hosts={hosts} />}
+    {hosts.length > 0 && <NodePoolSummary hosts={hosts} enabledPlatforms={enabledPlatforms} />}
     {hosts.length > 1 && <div className="admin-filter-bar"><label className="admin-search"><Icon name="search" size={18} /><input aria-label={t('ui.f211301b5e9a')} value={nodeQuery} onChange={event => setNodeQuery(event.target.value)} placeholder={t('ui.621fad681f19')} /></label>{nodeNeedle && <button type="button" className="button outline small" onClick={() => setNodeQuery('')}>{t('ui.407f871778d3')}</button>}</div>}
     {hosts.length && !visibleHosts.length ? <p className="agent-empty">{t('ui.1766b97ee90b')}</p> : null}
     {hosts.length ? <div className="node-overview-grid">{visibleHosts.map(host =>
-      <HostCard key={host.id} host={host} canManage={can('nodes.manage')} className="node-overview" />
+      <HostCard key={host.id} host={host} enabledPlatforms={enabledPlatforms} canManage={can('nodes.manage')} className="node-overview" />
     )}</div> : <p className="agent-empty">{t('ui.6bfe8c2f019e')}</p>}
 
 
-    {can('nodes.manage') && selected && <NodeDialog key={selected.id} host={selected} profiles={profiles} onClose={closeNode} onRefresh={onRefresh} />}
+    {can('nodes.manage') && selected && <NodeDialog key={selected.id} host={selected} profiles={profiles} enabledPlatforms={enabledPlatforms} onClose={closeNode} onRefresh={onRefresh} />}
     {selectedId && !selected && <p className="inline-warning"><TranslatedText message="copy.NodeManagement.6595a07c" values={{ p0: selectedId }} /></p>}
   {connectOpen && <AgentOnboardingDialog onClose={() => setConnectOpen(false)} onChanged={onRefresh} />}</section>;
 }

@@ -2,7 +2,7 @@ import WebSocket from 'ws';
 import { browserBrokerTlsOptions } from './browser-broker-tls.mjs';
 import { watchBrokerSocket } from './transport-liveness.mjs';
 
-export function createResourceAgentConnection({ config, runtime, WebSocketImpl = WebSocket, logger = console, channels, commandErrorCode }) {
+export function createResourceAgentConnection({ config, runtime, WebSocketImpl = WebSocket, logger = console, channels, commandErrorCode, binaryReply }) {
   const tlsOptions = browserBrokerTlsOptions(config.tlsPinFile);
   let socket;
   let reconnectTimer;
@@ -19,10 +19,10 @@ export function createResourceAgentConnection({ config, runtime, WebSocketImpl =
   const extension = channels?.({ config, runtime, logger, getConnection: () => !closing && connected ? socket : undefined });
   const done = new Promise(resolve => { finish = resolve; });
 
-  function send(connection, message) {
+  function send(connection, message, binary) {
     if (closing || connection !== socket || connection.readyState !== WebSocket.OPEN) return;
     extension?.report(message);
-    try { connection.send(JSON.stringify(message), error => { if (error) connection.terminate(); }); }
+    try { connection.send(binary ?? JSON.stringify(message), error => { if (error) connection.terminate(); }); }
     catch { connection.terminate(); }
   }
 
@@ -108,7 +108,11 @@ export function createResourceAgentConnection({ config, runtime, WebSocketImpl =
       pendingIds.add(message.id);
       extension?.command(message);
       Promise.resolve().then(() => runtime.command(message, current)).then(data => {
-        send(connection, { type: 'result', id: message.id, ok: true, data });
+        try {
+          send(connection, { type: 'result', id: message.id, ok: true, data }, binaryReply?.(message, data));
+        } catch {
+          send(connection, { type: 'result', id: message.id, ok: false, error: 'invalid_reply' });
+        }
       }, error => {
         // Never return provider/HTTP error text, which may contain capabilities or credentials.
         const code = extension?.errorCode(message.action, error) ?? commandErrorCode?.(message.action, error);

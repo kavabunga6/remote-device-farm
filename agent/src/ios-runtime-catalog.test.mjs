@@ -1,6 +1,43 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { cleanTemplate, prepareTemplate } from './ios-simulator-cache.mjs';
 import { createIosRuntimeCatalogue, installedIosRuntimes, iosRuntimeOptions } from './ios-runtime-catalog.mjs';
+
+test('only clones the prepared shutdown device for the exact runtime build', () => {
+  const udid = 'AE455AA0-07BA-4E9A-8E21-BF20661F3403';
+  const name = 'RDF Template ' + udid;
+  const resource = { runtimeId: 'com.apple.CoreSimulator.SimRuntime.iOS-27-2', version: '27.2', deviceType: 'iPhone' };
+  const manifest = { udid, name, runtimeId: resource.runtimeId, deviceType: resource.deviceType, runtimeBuild: '24B52' };
+  const device = { udid, name, deviceTypeIdentifier: 'iPhone', isAvailable: true, state: 'Shutdown', osVersion: '27.2' };
+  assert.equal(cleanTemplate(manifest, resource, [device], '24B52'), udid);
+  for (const change of [{ state: 'Booted' }, { name: 'RDF Session ' + udid }, { osVersion: '27.1' },
+    { isAvailable: false }, { deviceTypeIdentifier: 'iPad' }]) {
+    assert.equal(cleanTemplate(manifest, resource, [{ ...device, ...change }], '24B52'), undefined);
+  }
+  assert.equal(cleanTemplate(manifest, resource, [device], '24B54'), undefined);
+  assert.equal(cleanTemplate(null, resource, [device], '24B52'), undefined);
+});
+
+test('upgrading a legacy template settles the same device without orphaning it, even on failure', async () => {
+  const udid = 'AE455AA0-07BA-4E9A-8E21-BF20661F3403';
+  const name = 'RDF Template ' + udid;
+  const resource = { runtimeId: 'com.apple.CoreSimulator.SimRuntime.iOS-27-2', version: '27.2', deviceType: 'iPhone' };
+  const devices = [{ udid, name, deviceTypeIdentifier: 'iPhone', isAvailable: true, state: 'Shutdown', osVersion: '27.2' }];
+  let manifest = { udid, name, runtimeId: resource.runtimeId, deviceType: resource.deviceType, runtimeBuild: '24B52' };
+  const commands = [];
+  const prepare = settlePosterBoard => prepareTemplate(manifest, resource, devices, '24B52', {
+    xcrun: (...args) => commands.push(args), settlePosterBoard, save: next => { manifest = next; },
+  });
+  await assert.rejects(prepare(async () => { throw Error('unstable'); }), /unstable/);
+  const expected = [['simctl', 'bootstatus', udid, '-b'], ['simctl', 'shutdown', udid]];
+  assert.deepEqual(commands.splice(0), expected);
+  assert.equal(manifest.posterBoardSettled, undefined);
+  await prepare(async id => assert.equal(id, udid));
+  assert.deepEqual(commands.splice(0), expected);
+  assert.equal(manifest.posterBoardSettled, true);
+  await prepare(async () => assert.fail('already prepared'));
+  assert.deepEqual(commands, []);
+});
 
 test('combines installed iOS runtimes and compatible stable Apple downloads', () => {
   const iphone = { name: 'iPhone', identifier: 'com.apple.CoreSimulator.SimDeviceType.iPhone-16', minRuntimeVersionString: '18.0' };

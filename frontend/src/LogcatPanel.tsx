@@ -1,3 +1,4 @@
+import { DeviceToolBar, DeviceToolSearch, LogPauseButton, LogWrapButton } from './DeviceToolBar';
 import { TranslatedText } from './TranslatedText';
 import { downloadFile } from './browser-files';
 import { getLanguage, localizeText, t } from './i18n';
@@ -13,7 +14,7 @@ import {
 import './SessionTools.css';
 
 const LEVELS: Array<{ id: LogLevel; label: string; title: string }> = [
-  { id: 'V', get label() { return t('ui.215816bf4210'); }, get title() { return t('ui.c18fa6eb2196'); } },
+  { id: 'V', get label() { return t('ui.56894a445022'); }, get title() { return t('ui.c18fa6eb2196'); } },
   { id: 'D', get label() { return t('ui.650078a3fdbf'); }, get title() { return t('ui.8cbef24712a2'); } },
   { id: 'I', get label() { return t('ui.b7fd9a78a434'); }, get title() { return t('ui.81a902c00f90'); } },
   { id: 'W', get label() { return t('ui.299907c3fb21'); }, get title() { return t('ui.08a9aec6a872'); } },
@@ -219,27 +220,27 @@ export function LogcatPanel({ sessionId, active, running, panelId }: { sessionId
   const hasFilter = packageName !== '' || filter.query !== '' || filter.minLevel !== 'V' || filter.tag !== null || filter.pid !== null;
 
   return <div className="log-panel" id={panelId} role={panelId ? 'tabpanel' : undefined} aria-labelledby={panelId ? 'tool-tab-logs' : undefined} hidden={!active} style={{ '--log-font-size': fontSize + 'px' } as CSSProperties}>
-    <div className="log-head">
+    <DeviceToolBar className="log-head">
       <h2 className="log-sr-only">{t('ui.8e309dfb82e0')}</h2>
-      <div className="log-stream-controls">
-        <button type="button" className={'log-control log-live' + (!live ? ' on' : '')} onClick={toggleLive} disabled={!running}
-          title={live ? t('ui.9770c63bcf89') : t('ui.bc49b4d1e835')} aria-label={live ? t('ui.65530fd463ea') : t('ui.a42aee58d60a')} aria-pressed={!live}>
-          <Icon name={live ? 'pause' : 'play'} size={15} /><span>{live ? t('ui.65530fd463ea') : t('ui.a42aee58d60a')}</span>
-        </button>
-        <div className="log-error-controls" role="group" aria-label={t('ui.bb095483d8f2')}>
-          <span className="log-error-label" aria-hidden="true">{t('ui.bb095483d8f2')}</span>
-          <button type="button" className="log-control" onClick={() => jumpToError(-1)} disabled={!errorRows.length} aria-label={t('ui.fd595a810f23')} title={t('ui.fd595a810f23')}><Icon name="arrowUp" size={14}/></button>
-          <button type="button" className="log-control" onClick={() => jumpToError(1)} disabled={!errorRows.length} aria-label={t('ui.82dd8e4ac792')} title={t('ui.82dd8e4ac792')}><Icon name="arrowDown" size={14}/></button>
-        </div>
+      <LogPauseButton paused={!live} disabled={!running} onClick={toggleLive}/>
+      <div className="log-filter-field">
+        <label className="sr-only" htmlFor={'log-level-' + sessionId}>{t('ui.7f67af3d6cd9')}</label>
+        <select id={'log-level-' + sessionId} value={filter.minLevel} onChange={event => update({ minLevel: event.target.value as LogLevel })}>
+          {LEVELS.map(level => <option key={level.id} value={level.id} title={level.title}>{level.label}</option>)}
+        </select>
+      </div>
+      <div className="log-query-tools">
+        <DeviceToolSearch className={'log-search-field' + (matcher.error ? ' invalid' : '')}>
+          <input value={filter.query} onChange={event => update({ query: event.target.value })} placeholder={filter.regex ? t('ui.d2ad22823bac') : t('ui.9c51b14d60cb')} aria-label={t('ui.1d2cb1eecd90')} aria-invalid={Boolean(matcher.error) || undefined} aria-describedby={matcher.error ? 'log-regex-error-' + sessionId : undefined} spellCheck={false} />
+          {filter.query && <button type="button" className="log-clear-input" onClick={() => update({ query: '' })} aria-label={t('ui.6e1f7baa472f')}><Icon name="close" size={14} /></button>}
+          <div className="log-match-controls">
+            <button type="button" className={'log-toggle mono' + (filter.matchCase ? ' on' : '')} onClick={() => update({ matchCase: !filter.matchCase })} title={t('ui.e16976aeee37')} aria-label={t('ui.e16976aeee37')} aria-pressed={filter.matchCase}>{t('ui.81acaafba961')}</button>
+            <button type="button" className={'log-toggle mono' + (filter.regex ? ' on' : '')} onClick={() => update({ regex: !filter.regex })} title={t('ui.72ed3ab98243')} aria-label={t('ui.72ed3ab98243')} aria-pressed={filter.regex}>.*</button>
+          </div>
+        </DeviceToolSearch>
       </div>
       <div className="log-display-controls" role="group" aria-label={t('ui.694b865d27a5')}>
-        <button type="button" className={'log-control log-wrap' + (wrap ? ' on' : '')} onClick={() => setWrap(value => !value)} aria-pressed={wrap}
-          aria-label={t('ui.04120307c467')} title={t('ui.d775dff1fb8f')}><Icon name="wrap" size={16}/><span>{t('ui.04120307c467')}</span></button>
-        <div className="log-font-controls" role="group" aria-label={t('ui.780e6aee2cbc')}>
-          <button type="button" className="log-control" onClick={() => setFontSize(value => Math.max(MIN_FONT_SIZE, value - 1))} disabled={fontSize === MIN_FONT_SIZE} aria-label={t('ui.583001c59536')} title={t('ui.2ce211762cc4')}><Icon name="minus" size={15}/></button>
-          <output aria-label={t('ui.9f9d637d4607')}><TranslatedText message="copy.LogcatPanel.f2021904" values={{ p0: fontSize }} /></output>
-          <button type="button" className="log-control" onClick={() => setFontSize(value => Math.min(MAX_FONT_SIZE, value + 1))} disabled={fontSize === MAX_FONT_SIZE} aria-label={t('ui.587fd05a12fc')} title={t('ui.d58d963c745d')}><Icon name="plus" size={15}/></button>
-        </div>
+        <LogWrapButton wrap={wrap} onClick={() => setWrap(value => !value)}/>
         <details className="log-menu" ref={menuRef} onKeyDown={event => {
           const menu = event.currentTarget;
           if (event.key !== 'Escape' || !menu.open) return;
@@ -249,6 +250,22 @@ export function LogcatPanel({ sessionId, active, running, panelId }: { sessionId
         }}>
           <summary className="log-control" aria-label={t('ui.092101b7ebad')} title={t('ui.092101b7ebad')}><Icon name="more" size={17}/></summary>
           <div className="log-menu-actions">
+            <div className="log-filter-field">
+              <label htmlFor={'log-app-' + sessionId}>{t('ui.26b855cc1660')}</label>
+              <div className="log-app-select-row">
+                <select id={'log-app-' + sessionId} value={packageName} onChange={event => selectApp(event.target.value)} disabled={!running || appsLoading}>
+                  <option value="">{t('ui.e350d91f01f5')}</option>
+                  {packageName && !apps.some(app => app.packageName === packageName) && <option value={packageName}>{packageName}</option>}
+                  {apps.map(app => <option key={app.packageName} value={app.packageName}>{app.packageName}</option>)}
+                </select>
+                <button type="button" className="log-control" onClick={() => void loadApps()} disabled={!running || appsLoading} aria-label={t('ui.f0d9ec6e63a3')} title={t('ui.f0d9ec6e63a3')}>{appsLoading ? <ActivityIndicator/> : <Icon name="refresh" size={15}/>}</button>
+              </div>
+            </div>
+            <div className="log-font-controls" role="group" aria-label={t('ui.780e6aee2cbc')}>
+              <button type="button" className="log-control" onClick={() => setFontSize(value => Math.max(MIN_FONT_SIZE, value - 1))} disabled={fontSize === MIN_FONT_SIZE} aria-label={t('ui.583001c59536')} title={t('ui.2ce211762cc4')}><Icon name="minus" size={15}/></button>
+              <output aria-label={t('ui.9f9d637d4607')}><TranslatedText message="copy.LogcatPanel.f2021904" values={{ p0: fontSize }} /></output>
+              <button type="button" className="log-control" onClick={() => setFontSize(value => Math.min(MAX_FONT_SIZE, value + 1))} disabled={fontSize === MAX_FONT_SIZE} aria-label={t('ui.587fd05a12fc')} title={t('ui.d58d963c745d')}><Icon name="plus" size={15}/></button>
+            </div>
             <button type="button" className="log-menu-error" onClick={() => menuAction(() => jumpToError(-1))} disabled={!errorRows.length}><Icon name="arrowUp" size={15}/>{t('ui.fd595a810f23')}</button>
             <button type="button" className="log-menu-error" onClick={() => menuAction(() => jumpToError(1))} disabled={!errorRows.length}><Icon name="arrowDown" size={15}/>{t('ui.82dd8e4ac792')}</button>
             <button type="button" onClick={() => menuAction(() => { followLatest(); void fetchPage(true); })} disabled={loading || !running}><Icon name="refresh" size={15}/>{t('ui.9449575c0465')}</button>
@@ -258,40 +275,7 @@ export function LogcatPanel({ sessionId, active, running, panelId }: { sessionId
           </div>
         </details>
       </div>
-    </div>
-
-    <div className="log-query-tools">
-      <div className="log-filters">
-        <div className="log-filter-field">
-          <label htmlFor={'log-app-' + sessionId}>{t('ui.26b855cc1660')}</label>
-          <div className="log-app-select-row">
-            <select id={'log-app-' + sessionId} value={packageName} onChange={event => selectApp(event.target.value)} disabled={!running || appsLoading}>
-              <option value="">{t('ui.e350d91f01f5')}</option>
-              {packageName && !apps.some(app => app.packageName === packageName) && <option value={packageName}>{packageName}</option>}
-              {apps.map(app => <option key={app.packageName} value={app.packageName}>{app.packageName}</option>)}
-            </select>
-            <button type="button" className="log-control" onClick={() => void loadApps()} disabled={!running || appsLoading} aria-label={t('ui.f0d9ec6e63a3')} title={t('ui.f0d9ec6e63a3')}>{appsLoading ? <ActivityIndicator/> : <Icon name="refresh" size={15}/>}</button>
-          </div>
-        </div>
-        <div className="log-filter-field">
-          <label htmlFor={'log-level-' + sessionId}>{t('ui.7f67af3d6cd9')}</label>
-          <select id={'log-level-' + sessionId} value={filter.minLevel} onChange={event => update({ minLevel: event.target.value as LogLevel })}>
-            {LEVELS.map(level => <option key={level.id} value={level.id} title={level.title}>{level.label}</option>)}
-          </select>
-        </div>
-      </div>
-      <div className="log-search">
-        <div className={'log-search-field' + (matcher.error ? ' invalid' : '')}>
-          <Icon name="search" size={16} />
-          <input value={filter.query} onChange={event => update({ query: event.target.value })} placeholder={filter.regex ? t('ui.d2ad22823bac') : t('ui.9c51b14d60cb')} aria-label={t('ui.1d2cb1eecd90')} aria-invalid={Boolean(matcher.error) || undefined} aria-describedby={matcher.error ? 'log-regex-error-' + sessionId : undefined} spellCheck={false} />
-          {filter.query && <button type="button" className="log-clear-input" onClick={() => update({ query: '' })} aria-label={t('ui.6e1f7baa472f')}><Icon name="close" size={14} /></button>}
-          <div className="log-match-controls">
-            <button type="button" className={'log-toggle mono' + (filter.matchCase ? ' on' : '')} onClick={() => update({ matchCase: !filter.matchCase })} title={t('ui.e16976aeee37')} aria-label={t('ui.e16976aeee37')} aria-pressed={filter.matchCase}>{t('ui.81acaafba961')}</button>
-            <button type="button" className={'log-toggle mono' + (filter.regex ? ' on' : '')} onClick={() => update({ regex: !filter.regex })} title={t('ui.72ed3ab98243')} aria-label={t('ui.72ed3ab98243')} aria-pressed={filter.regex}>.*</button>
-          </div>
-        </div>
-      </div>
-    </div>
+    </DeviceToolBar>
     {matcher.error && <div className="log-regex-error" id={'log-regex-error-' + sessionId} role="alert">{matcher.error}</div>}
     {(packageName || appsLoaded && !apps.length) && <div className="log-app-state" role="status">
       {packageName ? appState ? appState.pids === null ? t('ui.babf43590699') : appState.pids.length ? t('copy.LogcatPanel.69bbc195', { p0: appState.pids.join(', ') }) : t('ui.34a80cfcf8a0')
@@ -324,7 +308,7 @@ export function LogcatPanel({ sessionId, active, running, panelId }: { sessionId
               </div>)}
             </>}
     </div>
-    <div className="log-reader-bar">
+    <div className="log-reader-bar" data-following={running && live && follow || undefined}>
       <span role="status">{!running ? t('ui.000019a95793') : !live ? t('ui.36d2f35d0ef7') : follow ? t('ui.893fdfe48b5c') : t('ui.c41895695c7c')}</span>
       <button type="button" className="log-control log-follow" disabled={follow || !shown.length} onClick={followLatest}><Icon name="arrowDown" size={14}/>{t('ui.69428933e3e9')}</button>
     </div>

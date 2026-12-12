@@ -12,6 +12,24 @@ const PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 100;
 const passwordAttempts = new Map<string, { count: number; until: number }>();
 
+function journalMessage(code: string, value: unknown): string {
+  const message = String(value || '');
+  if (code === 'session.released' && message === uiMessage('ui.26c3d9e2e40d')) return uiMessage('ui.81c7e64d3d07');
+  if (code === 'session.running' && message === uiMessage('ui.915a714de612') + '—') return uiMessage('ui.60cd41a2b1b0');
+  if (code === 'emulator.released' && !message) return uiMessage('ui.0a07028eb857');
+  return message;
+}
+
+function journalEvent(row: Record<string, unknown>) {
+  const code = String(row.code);
+  return {
+    id: String(row.id), occurredAt: new Date(String(row.occurred_at)).toISOString(),
+    service: String(row.service), severity: String(row.severity), code,
+    hostId: row.host_id ? String(row.host_id) : null,
+    sessionId: row.session_id ? String(row.session_id) : null, message: journalMessage(code, row.message),
+  };
+}
+
 function pageParams(req: Request, max = MAX_PAGE_SIZE, defaultLimit = PAGE_SIZE): { limit: number; before: string | null } {
   const limit = req.query.limit === undefined ? defaultLimit : Number(req.query.limit);
   const before = req.query.before;
@@ -297,9 +315,7 @@ export function registerUserSettingsRoutes(app: Express, context: ServerContext)
       'AND ($4::text IS NULL OR severity=$4) AND ($5::text IS NULL OR service=$5) ' +
       "AND ($6::date IS NULL OR occurred_at >= $6::date) AND ($7::date IS NULL OR occurred_at < ($7::date + interval '1 day')) " +
       'ORDER BY id ASC LIMIT $8', [sessionLower, after || null, host, severity, service, from, to, limit + 1, sessionUpper]);
-    const events = rows.slice(0, limit).map(row => ({ id: String(row.id), occurredAt: new Date(String(row.occurred_at)).toISOString(),
-      service: String(row.service), severity: String(row.severity), code: String(row.code), hostId: row.host_id ? String(row.host_id) : null,
-      sessionId: String(row.session_id), message: String(row.message || '') }));
+    const events = rows.slice(0, limit).map(journalEvent);
     res.json({ events, nextCursor: events.at(-1)?.id || after || null, hasMore: rows.length > limit });
   }));
 
@@ -325,11 +341,7 @@ export function registerUserSettingsRoutes(app: Express, context: ServerContext)
       'ORDER BY id DESC LIMIT $7',
       [before, host, severity, service, from, to, limit + 1, session],
     );
-    res.json({ events: rows.slice(0, limit).map(row => ({
-      id: String(row.id), occurredAt: new Date(String(row.occurred_at)).toISOString(),
-      service: String(row.service), severity: String(row.severity), code: String(row.code),
-      hostId: row.host_id ? String(row.host_id) : null,
-      sessionId: row.session_id ? String(row.session_id) : null, message: String(row.message || ''),
-    })), nextCursor: rows.length > limit ? String(rows[limit - 1].id) : null });
+    res.json({ events: rows.slice(0, limit).map(journalEvent),
+      nextCursor: rows.length > limit ? String(rows[limit - 1].id) : null });
   }));
 }

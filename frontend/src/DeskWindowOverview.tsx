@@ -1,7 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from './icons';
 import { getLocale, t } from './i18n';
-import { DESK_MAX_ZOOM, DESK_MIN_ZOOM, type useFloatingSessionWorkspace, type WorkspaceWindowName } from './useFloatingSessionWorkspace';
+import { DESK_MIN_ZOOM, DESK_MAX_ZOOM } from './deskCamera';
+import type { WorkspaceWindowName } from './deskWindowGeometry';
+import type { useFloatingSessionWorkspace } from './useFloatingSessionWorkspace';
 import './DeskWindowOverview.css';
 
 export type DeskOverviewWindow = {

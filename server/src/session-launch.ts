@@ -47,7 +47,7 @@ export function launchSession(
     );
     if (updated.rowCount) {
       await notifySessionReady(pool, id);
-      await sessionLog(pool, hostId, id, 'session.running', uiMessage('ui.915a714de612') + String(data.containerId || '\u2014'));
+      await sessionLog(pool, hostId, id, 'session.running', data.containerId ? uiMessage('ui.915a714de612') + String(data.containerId) : uiMessage('ui.60cd41a2b1b0'));
       hub.refreshStream(id, hostId);
     }
     if (!updated.rowCount && hub.hasAgent(hostId)) {

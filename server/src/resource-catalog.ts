@@ -10,13 +10,14 @@ import { devicePlaceholderProfile } from './device-session.js';
 import { normalizePhysicalDevices, normalizeProviderStatuses, normalizeCapabilities, sessionCapabilities, type DeviceAvailability, type DeviceDescriptor } from './generated/device-contract.js';
 import { matchesResourceSelector, parseResourceSelector, type ResourceSelector } from './resource-selector.js';
 import { uiMessage } from './messages.js';
-import { iosDiskSpaceBlocked } from './ios-node.js';
+import { iosDiskSpaceBlocked, supportsLightweightIos } from './ios-node.js';
 
 export type Resource = ResourceSelector & {
   id: string; hostId: string; name: string; state: DeviceAvailability; capabilities: NonNullable<ResourceSelector['capabilities']>;
   selector: ResourceSelector;
   runtimeStatus?: DeviceDescriptor['runtimeStatus'];
   runtimeInstallGiB?: number;
+  supportsLightweight?: boolean;
   diskSpaceBlocked?: boolean;
 };
 type Actor = { id: string; role: string };
@@ -64,10 +65,10 @@ export async function resourcePage(pool: Pool, user: Actor, options: CatalogOpti
   const active = await pool.query("SELECT host_id,device_kind,device_id FROM sessions WHERE host_id=$1 AND device_kind<>'emulator' AND state IN ('starting','running','stopping')", [hostId]);
   const leased = new Set(active.rows.map(row => JSON.stringify([row.host_id, row.device_kind, row.device_id])));
   const resources: Resource[] = [];
-  const add = (selector: ResourceSelector, name: string, state: DeviceAvailability, runtime: Partial<Pick<Resource, 'runtimeStatus' | 'runtimeInstallGiB' | 'diskSpaceBlocked'>> = {}) => {
+  const add = (selector: ResourceSelector, name: string, state: DeviceAvailability, runtime: Partial<Pick<Resource, 'runtimeStatus' | 'runtimeInstallGiB' | 'diskSpaceBlocked' | 'supportsLightweight'>> = {}) => {
     if (options.includeBusy === false && state !== 'free') return;
     const canonical = parseResourceSelector(selector);
-    if (options.selector && !matchesResourceSelector(canonical, options.selector)) return;
+    if (options.selector && !matchesResourceSelector({ ...canonical, iosLightweight: runtime.supportsLightweight }, options.selector)) return;
     resources.push({ ...canonical, id: opaqueId(selector.hostId!, selector.kind, selector.deviceId ?? selector.profileId!),
       hostId: selector.hostId!, name, state, capabilities: selector.capabilities ?? [], selector: canonical,
       ...runtime });
@@ -91,6 +92,7 @@ export async function resourcePage(pool: Pool, user: Actor, options: CatalogOpti
         ...(device.osVersion ? { osVersion: device.osVersion } : {}), ...(device.model ? { model: device.model } : {}),
         ...(device.browserName ? { browserName: device.browserName } : {}), ...(device.browserVersion ? { browserVersion: device.browserVersion } : {}),
         ...(device.browserProfile ? { browserProfile: device.browserProfile } : {}) }, device.model ?? device.id, state, {
+        ...(supportsLightweightIos(host, device) && { supportsLightweight: true }),
         ...(device.runtimeStatus && { runtimeStatus: device.runtimeStatus }),
         ...(device.runtimeInstallGiB != null && { runtimeInstallGiB: device.runtimeInstallGiB }),
         ...(diskSpaceBlocked && { diskSpaceBlocked: true }),

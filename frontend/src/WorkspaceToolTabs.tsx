@@ -2,7 +2,9 @@ import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, ty
 import { DeskToolWidget, DESK_TOOL_DRAG_TYPE, deskWidgetPlacement, useDeskWidgetLayout } from './DeskToolWidget';
 import { FloatingWindowMove, WorkspaceDefaultButton } from './FloatingWorkspaceControls';
 import { DeskWindowMinimize, type useDeskMinimizedWindows } from './DeskMinimizedWindows';
+import type { DeskLayoutTemplate } from './deskLayoutTemplate';
 import { FeatureBoundary } from './FeatureBoundary';
+import { ToolTabOverflow } from './ToolTabOverflow';
 import { bindHorizontalWheel } from './horizontal-wheel';
 import { getDirection, t } from './i18n';
 import type { useFloatingSessionWorkspace } from './useFloatingSessionWorkspace';
@@ -10,25 +12,46 @@ import type { useFloatingSessionWorkspace } from './useFloatingSessionWorkspace'
 type WorkspaceToolId = string;
 export type WorkspaceToolTab = { id: WorkspaceToolId; label: string };
 
-function focusTab(tab: HTMLButtonElement) {
-  tab.focus({ preventScroll: true });
+// Scroll the strip alone. scrollIntoView would also move the zoomed Desk.
+function revealTab(tab: HTMLButtonElement) {
   const strip = tab.parentElement;
-  if (!strip || strip.scrollWidth <= strip.clientWidth) return;
+  if (!strip?.clientWidth || strip.scrollWidth <= strip.clientWidth) return;
   const outer = strip.getBoundingClientRect(), bounds = tab.getBoundingClientRect();
   const scale = outer.width / strip.offsetWidth || 1;
-  const start = outer.left + strip.clientLeft * scale, end = start + strip.clientWidth * scale;
-  const offset = bounds.left < start ? bounds.left - start : Math.max(0, bounds.right - end);
+  // Allow for subpixel scroll rounding when the Desk is zoomed.
+  const inset = 3;
+  const start = outer.left + (strip.clientLeft + inset) * scale;
+  const end = start + (strip.clientWidth - 2 * inset) * scale;
+  const offset = bounds.width > end - start
+    ? (getDirection() === 'rtl' ? bounds.right - end : bounds.left - start)
+    : Math.min(0, bounds.left - start) + Math.max(0, bounds.right - end);
   if (offset) strip.scrollBy({ left: offset / scale, behavior: 'instant' });
 }
 
-/** The same tab-to-window interaction as Android, with tools supplied by the session module. */
-export function useWorkspaceToolWindows({ userId, layoutId, deskActive, availableTabs, toolIds, contextLossTab, viewport, canvas, dock, floating, minimized, onContextLoss }: {
-  userId: string; layoutId: string; deskActive: boolean; availableTabs: readonly WorkspaceToolTab[]; toolIds: readonly string[]; contextLossTab?: string;
+function focusTab(tab: HTMLButtonElement) {
+  tab.focus({ preventScroll: true });
+  revealTab(tab);
+}
+
+function bindToolTabs(strip: HTMLDivElement | null) {
+  if (!strip) return;
+  const unbindWheel = bindHorizontalWheel(strip);
+  const resize = new ResizeObserver(() => {
+    const active = strip.querySelector<HTMLButtonElement>('[role=tab][aria-selected=true]');
+    if (active) revealTab(active);
+  });
+  resize.observe(strip);
+  return () => { resize.disconnect(); unbindWheel?.(); };
+}
+
+/** Owns tab selection, placement and the stable portal for each permitted tool. */
+export function useWorkspaceToolWindows({ userId, layoutId, layoutTemplate, toolsVisible, deskActive, availableTabs, toolIds, contextLossTab, viewport, canvas, dock, floating, minimized, onContextLoss }: {
+  userId: string; layoutId?: string; layoutTemplate?: DeskLayoutTemplate | null; toolsVisible: boolean; deskActive: boolean; availableTabs: readonly WorkspaceToolTab[]; toolIds: readonly string[]; contextLossTab?: string;
   viewport: RefObject<HTMLDivElement | null>; canvas: RefObject<HTMLDivElement | null>; dock: RefObject<HTMLElement | null>;
   floating: ReturnType<typeof useFloatingSessionWorkspace>; minimized: ReturnType<typeof useDeskMinimizedWindows>;
   onContextLoss?: (host: HTMLElement) => void;
 }) {
-  const layout = useDeskWidgetLayout(userId, layoutId, toolIds);
+  const layout = useDeskWidgetLayout(userId, layoutId, toolIds, layoutTemplate);
   const [selected, setSelected] = useState<WorkspaceToolId>(toolIds[0] ?? '');
   const stripRef = useRef<HTMLDivElement>(null), dragSurfaceRef = useRef<HTMLDivElement>(null);
   const dragged = useRef<WorkspaceToolId | null>(null), pendingFocus = useRef<WorkspaceToolId | null>(null);
@@ -42,7 +65,14 @@ export function useWorkspaceToolWindows({ userId, layoutId, deskActive, availabl
   const selectedId = docked.some(({ id }) => id === selected) ? selected : docked[0]?.id;
   const placement = (id: WorkspaceToolId) => deskActive && availableTabs.some(tab => tab.id === id) ? layout.placements[id] : undefined;
   const previewed = deskActive && docked.some(({ id }) => id === preview) ? preview : null;
-  const active = (id: WorkspaceToolId) => selectedId === id || Boolean(placement(id)) || previewed === id;
+  const active = (id: WorkspaceToolId) => toolsVisible && (selectedId === id || Boolean(placement(id)) || previewed === id);
+
+  // Selection can originate in another tool or the overview. Keep focus there.
+  const dockedIds = docked.map(tab => tab.id).join(',');
+  useLayoutEffect(() => {
+    const tab = stripRef.current?.querySelector<HTMLButtonElement>('[role=tab][aria-selected=true]');
+    if (tab) revealTab(tab);
+  }, [selectedId, dockedIds]);
 
   useLayoutEffect(() => {
     const id = pendingFocus.current;
@@ -110,8 +140,8 @@ export function useWorkspaceToolWindows({ userId, layoutId, deskActive, availabl
       if (!stripRef.current?.contains(event.target as Node)) detach(id, event.clientX, event.clientY);
     },
   };
-  return { docked, selectedId, placement, active, detach, returnToTabs, select: setSelected, stripRef, dragSurfaceRef, dragHandlers, beginDrag, endDrag,
-    render(id: WorkspaceToolId, body: ReactNode) {
+  return { hasTools: availableTabs.length > 0, docked, selectedId, placement, active, detach, returnToTabs, select: setSelected, stripRef, dragSurfaceRef, dragHandlers, beginDrag, endDrag,
+    render(id: WorkspaceToolId, body: ReactNode, panel: 'content' | 'tabpanel' = 'content') {
       const tab = availableTabs.find(tab => tab.id === id);
       if (!tab) return null;
       return <DeskToolWidget key={id} id={id} label={tab.label} active={active(id)} placement={placement(id)}
@@ -119,7 +149,7 @@ export function useWorkspaceToolWindows({ userId, layoutId, deskActive, availabl
         preview={previewed === id ? dragSurfaceRef : undefined} dock={dock} canvas={canvas} registerWidget={floating.registerWidget}
         onContextLoss={id === contextLossTab ? onContextLoss : undefined}
         onDock={() => returnToTabs(id)} onBoundsChange={bounds => layout.saveBounds(id, bounds)}>
-        <WorkspaceToolPanel id={id} active={active(id)}>{body}</WorkspaceToolPanel>
+        {panel === 'tabpanel' ? body : <WorkspaceToolPanel id={id} active={active(id)}>{body}</WorkspaceToolPanel>}
       </DeskToolWidget>;
     },
   };
@@ -133,28 +163,34 @@ function WorkspaceToolPanel({ id, active, children }: { id: WorkspaceToolId; act
   </section>;
 }
 
-export function WorkspaceToolTabs({ model, deskActive, defaultView, onDefaultView, onMinimize }: {
-  model: ReturnType<typeof useWorkspaceToolWindows>; deskActive: boolean; defaultView: boolean; onDefaultView: () => void; onMinimize: () => void;
+export function WorkspaceToolTabs({ model, device, deskActive, defaultView, onDefaultView, onMinimize }: {
+  device: boolean; model: ReturnType<typeof useWorkspaceToolWindows>; deskActive: boolean; defaultView: boolean; onDefaultView: () => void; onMinimize: () => void;
 }) {
+  function selectAndFocus(id: string) {
+    model.select(id);
+    const tab = model.stripRef.current?.querySelector<HTMLButtonElement>('#tool-tab-' + id);
+    if (tab) focusTab(tab);
+  }
   return <div className="session-tool-tabs-strip" ref={model.stripRef} data-window-move={deskActive ? 'tools' : undefined} data-widget-dock={deskActive || undefined}>
     {deskActive && <FloatingWindowMove name="tools"/>}
-    {deskActive && !model.docked.length ? <span className="desk-empty-tabs">{t('session.workspace.dockHere')}</span>
-      : <div className="tool-tabs" ref={bindHorizontalWheel} role="tablist" aria-label={t('ui.fecfbc6e1053')} onKeyDown={event => {
+    {deskActive && model.hasTools && !model.docked.length ? <span className="desk-empty-tabs">{t('session.workspace.dockHere')}</span>
+      : <div className="tool-tabs" ref={bindToolTabs} role="tablist" aria-label={t('ui.fecfbc6e1053')} onKeyDown={event => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) || !model.docked.length) return;
         event.preventDefault();
         const index = model.docked.findIndex(tab => tab.id === model.selectedId);
         const next = event.key === 'Home' ? 0 : event.key === 'End' ? model.docked.length - 1
           : (index + (event.key === (getDirection() === 'rtl' ? 'ArrowRight' : 'ArrowLeft') ? -1 : 1) + model.docked.length) % model.docked.length;
-        const id = model.docked[next].id; model.select(id);
-        const tab = event.currentTarget.querySelector<HTMLButtonElement>(`#tool-tab-${id}`); if (tab) focusTab(tab);
+        selectAndFocus(model.docked[next].id);
       }}>
         {model.docked.map(({ id, label }) => <button key={id} type="button" role="tab" id={'tool-tab-' + id} aria-controls={'tool-panel-' + id}
           aria-selected={model.selectedId === id} tabIndex={model.selectedId === id ? 0 : -1} className={model.selectedId === id ? 'active' : ''}
-          onClick={() => model.select(id)} draggable={deskActive} title={deskActive ? t('session.workspace.detachTool') : undefined}
+          onClick={event => { revealTab(event.currentTarget); model.select(id); }} draggable={deskActive} title={deskActive ? t('session.workspace.detachTool') : undefined}
           aria-keyshortcuts={deskActive ? 'Alt+Enter' : undefined}
           onKeyDown={event => { if (deskActive && event.altKey && event.key === 'Enter') { event.preventDefault(); model.detach(id); } }}
           onDragStart={event => model.beginDrag(event, id)} onDragEnd={model.endDrag}>{label}</button>)}
       </div>}
+    {device && model.docked.length > 0 && <ToolTabOverflow strip={model.stripRef} tabs={model.docked}
+      onSelect={selectAndFocus}/>}
     {deskActive && <div className="floating-desk-actions">
       <DeskWindowMinimize name="tools" label={t('ui.fecfbc6e1053')} onMinimize={onMinimize}/>
       <WorkspaceDefaultButton className="floating-desk-default" selected={defaultView} onSelect={onDefaultView} size={18}/>

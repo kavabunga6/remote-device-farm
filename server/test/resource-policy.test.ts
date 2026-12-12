@@ -7,6 +7,22 @@ import { ApiError } from '../src/http-common.js';
 import { abandonResourceRequest } from '../src/resource-requests.js';
 import { renewSessionLease } from '../src/session-lease.js';
 
+import { parseResourceSelector } from '../src/resource-selector.js';
+import { matchesResource } from '../src/resource-matching.js';
+
+test('lightweight sessions require explicit iOS support and strict boolean input', () => {
+  const ios = { kind: 'ios-simulator' };
+  const lite = parseResourceSelector({ ...ios, iosLightweight: true });
+  assert.deepEqual(parseResourceSelector(ios), parseResourceSelector({ ...ios, iosLightweight: false }));
+  for (const kind of ['browser', 'emulator', 'usb-android']) {
+    assert.throws(() => parseResourceSelector({ kind, iosLightweight: true }), ApiError);
+  }
+  for (const value of ['true', 1, null, {}]) assert.throws(() => parseResourceSelector({ ...ios, iosLightweight: value }), ApiError);
+  const slot = { ...ios, id: 'id', hostId: 'mac', platform: 'ios', state: 'free' };
+  assert.equal(matchesResource(lite, slot), false);
+  assert.equal(matchesResource(lite, { ...slot, supportsLightweight: true }), true);
+});
+
 test('inventory selector metadata, provider readiness, freshness and free state are rechecked at allocation', async () => {
   const f = await resourceFixture();
   try {

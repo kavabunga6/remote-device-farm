@@ -17,8 +17,6 @@ export function useSessionDeviceActions({ sessionId, user, onNotFound, onObserve
   const [sessionError, setSessionError] = useState('');
   const [busy, setBusy] = useState('');
   const [recreate, setRecreate] = useState<'idle' | 'ask' | 'busy'>('idle');
-  const [renaming, setRenaming] = useState(false);
-  const [labelDraft, setLabelDraft] = useState('');
   const { notifyError } = useNotifications();
   const sessionRequest = useRef({ active: false, pending: false, missing: false });
   const recreation = useRef<{ sessionId: string; active: boolean } | null>(null);
@@ -31,7 +29,7 @@ export function useSessionDeviceActions({ sessionId, user, onNotFound, onObserve
     };
   }, [sessionId, user.id, recreatePermission]);
   useEffect(() => {
-    setBusy(''); setRenaming(false); setLabelDraft('');
+    setBusy('');
   }, [sessionId]);
   const refresh = useCallback(async () => {
     const request = sessionRequest.current;
@@ -126,20 +124,6 @@ export function useSessionDeviceActions({ sessionId, user, onNotFound, onObserve
     } catch (error) { if (request.active) notifyError(t('ui.eea79795f97a'), error); }
     finally { if (request.active) setBusy(''); }
   };
-  const saveLabel = async () => {
-    const request = sessionRequest.current;
-    try {
-      const next = await api.renameSession(sessionId, labelDraft.trim() || null);
-      if (request.active) { setSession(next); setRenaming(false); onUpdated(); }
-    } catch (error) { if (request.active) notifyError(t('ui.95a4589c92b0'), error); }
-  };
-  const extendSession = async () => {
-    const request = sessionRequest.current;
-    try {
-      const next = await api.keepAlive(sessionId);
-      if (request.active) setSession(next);
-    } catch (error) { if (request.active) notifyError(t('ui.21178b2965ec'), error); }
-  };
   return { session, sessionError, refresh, busy, recreate, setRecreate, canRecreate, recreateSession,
-    toggleRotate, toggleAudio, toggleNetwork, renaming, setRenaming, labelDraft, setLabelDraft, saveLabel, extendSession };
+    toggleRotate, toggleAudio, toggleNetwork, setSession };
 }

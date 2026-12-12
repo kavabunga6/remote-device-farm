@@ -1,3 +1,4 @@
+import { openDeviceActions } from './device-workspace';
 import { expect, test } from '@playwright/test';
 
 const sections = [
@@ -62,6 +63,7 @@ test('a running session can be recreated clean with the same settings', async ({
   });
   await page.goto('/');
   await page.locator('.session-card').first().locator('h3, strong').first().click();
+  await openDeviceActions(page);
   await page.getByRole('button', { name: 'Пересоздать' }).click();
   await expect(page.getByText('Данные удалятся. Пересоздать?')).toBeVisible();
   expect(calls).toEqual([]);

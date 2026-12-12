@@ -78,6 +78,9 @@ export function Dashboard({ enabledPlatforms, onOverviewReady, user, sessionLimi
   const sessionLimit = user.role === 'admin' ? 0 : sessionLimitValue;
   const limitReached = sessionLimit > 0 && sessions.filter(session => session.ownerId === user.id).length >= sessionLimit;
   const active = mine.filter(session => session.status === 'running' || session.status === 'starting').length;
+  const sessionSummary = sessionLimit > 0
+    ? t('ui.9e006a0af9d2', { p0: active, p1: Math.min(mine.length, sessionLimit), p2: sessionLimit })
+    : active > 0 ? t('ui.aecfbbbf7591', { p0: active }) : null;
   const freeSlots = hosts.reduce((sum, host) => sum + availableSlots(host), 0);
   const noSlots = !loading && !error && enabledPlatforms.includes('android') && hasLaunchAgent(hosts, 'android') && freeSlots === 0 &&
     !hosts.some(host => (host.devices || []).some(device => device.platform !== 'android' && device.state === 'free' && enabledPlatforms.includes(device.platform) && hasLaunchAgent([host], device.platform)));
@@ -106,7 +109,7 @@ export function Dashboard({ enabledPlatforms, onOverviewReady, user, sessionLimi
         <div className="section-heading sessions-section-heading">
           <div>
             <h2 id="my-sessions-heading">{t('ui.20fa69627c53')}</h2>
-            <p>{sessionLimit > 0 ? t('ui.9e006a0af9d2', { p0: active, p1: Math.min(mine.length, sessionLimit), p2: sessionLimit }) : active > 0 ? t('ui.aecfbbbf7591', { p0: active }) : t('ui.ee848a47148e')}</p>
+            {sessionSummary && <p>{sessionSummary}</p>}
           </div>
           {can(user, 'sessions.stop') && releasable.length > 1 && <div className="bulk-actions">
             {bulkConfirm ? <>
@@ -131,7 +134,7 @@ export function Dashboard({ enabledPlatforms, onOverviewReady, user, sessionLimi
       </section>
       <div className="overview-collaboration"><QueueWidget key={JSON.stringify([user.id, user.role, user.roleId, user.permissions])} /><SharedWithMe /></div>
     </div>}
-    {page === 'hosts' && can(user, 'nodes.view') && <section className="content-section hosts-page"><div className="section-heading"><div><h2>{t('ui.c2870d5d5a76')}</h2><p>{can(user, 'nodes.manage') ? t('ui.f2e949304c42') : t('ui.e9397edfed57')}</p></div></div>{shownHosts.length ? <div className="hosts-grid">{shownHosts.map(host => <HostCard key={host.id} host={host} canManage={can(user, 'nodes.manage')} layout="row" />)}</div> : <EmptyState icon="server" title={t('ui.1aa02ebe1ebc')} detail={t('ui.1533ebea70f9')} />}</section>}
+    {page === 'hosts' && can(user, 'nodes.view') && <section className="content-section hosts-page"><div className="section-heading"><div><h2>{t('ui.c2870d5d5a76')}</h2><p>{can(user, 'nodes.manage') ? t('ui.f2e949304c42') : t('ui.e9397edfed57')}</p></div></div>{shownHosts.length ? <div className="hosts-grid">{shownHosts.map(host => <HostCard key={host.id} host={host} enabledPlatforms={enabledPlatforms} canManage={can(user, 'nodes.manage')} layout="row" />)}</div> : <EmptyState icon="server" title={t('ui.1aa02ebe1ebc')} detail={t('ui.1533ebea70f9')} />}</section>}
     {page === 'admin' && <AdminWorkspace enabledPlatforms={enabledPlatforms} section={adminSection} hosts={hosts} profiles={adminProfiles} sessions={sessions} allowLocalUsers={allowLocalUsers} onRefresh={onRefresh} onOpen={onOpen} onKill={onKill} />}
   </>;
 }

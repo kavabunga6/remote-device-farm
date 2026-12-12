@@ -1,0 +1,66 @@
+/* Native popovers stay outside the scrolling tool strip and transformed Desk. */
+.session-layout .session-menu,
+.session-layout .adb-popover[popover] {
+  position: fixed;
+  inset: auto;
+  box-sizing: border-box;
+  margin: 0;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--ui-border);
+  border-radius: 12px;
+  color: var(--ui-text);
+  background: var(--ui-surface);
+  box-shadow: 0 12px 30px rgb(0 0 0 / .17);
+}
+.session-layout .session-menu {
+  padding: 6px;
+  min-width: min(196px, 85vw);
+  font-size: .875rem;
+  text-align: start;
+}
+.session-layout .session-menu:not(:popover-open) { display: none; }
+.session-layout .session-menu:popover-open { display: grid; gap: 2px; }
+.session-layout .session-menu > button,
+.session-layout .session-menu .share-button {
+  display: flex;
+  width: 100%;
+  min-height: 36px;
+  height: auto;
+  gap: 9px;
+  padding: 7px 10px;
+  align-items: center;
+  justify-content: flex-start;
+  text-align: start;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ui-text);
+  font: inherit;
+  font-weight: 550;
+  white-space: normal;
+}
+.session-layout .session-menu > button svg { flex: none; }
+.session-layout .session-menu > button:disabled { opacity: .55; }
+.session-layout .session-menu > button:is(:hover, [aria-pressed=true]):enabled,
+.session-layout .session-menu .share-button:hover { background: var(--accent-soft); color: var(--accent-strong); }
+.session-layout .session-menu > .danger-text,
+.session-layout .session-menu .recreate-confirm { color: var(--error); }
+.session-layout .session-menu .share-control { display: grid; }
+.session-layout .session-menu .share-popover {
+  position: static;
+  margin: 0;
+  box-shadow: none;
+  max-width: calc(100vw - 40px);
+}
+.session-layout .session-menu .recreate-confirm { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; }
+.session-layout .session-menu .recreate-confirm > span { flex-basis: 100%; }
+.session-layout .session-menu .session-transport-popover {
+  position: static;
+  max-width: calc(100vw - 40px);
+  padding: 10px;
+  border: none;
+  box-shadow: none;
+}

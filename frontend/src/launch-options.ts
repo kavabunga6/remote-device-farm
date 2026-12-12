@@ -22,31 +22,41 @@ export function effectiveLaunchProfile<T extends Profile>(profile: T, options: S
   return result;
 }
 /** Validate the requested resources against the effective container and the caller's profile allowance. */
-export function launchResourceError(profile: Profile | undefined, options: SessionLaunchOptions = {}, canConfigureContainer = false): string {
+export function launchResourceIssue(profile: Profile | undefined, options: SessionLaunchOptions = {}, canConfigureContainer = false): { field: LaunchResourceField; error: string } | undefined {
   for (const field of RESOURCE_FIELDS) {
     const value = options[field];
     if (value === undefined || (value === null && (field === 'guestCores' || field === 'guestMemoryMb'))) continue;
     const error = resourceValueError(field, value);
-    if (error) return error;
+    if (error) return { field, error };
   }
-  if (!profile) return '';
+  if (!profile) return;
   if (!canConfigureContainer) {
-    if (options.cpu !== undefined && options.cpu > Number(profile.cpu)) return t('ui.ceb6d7a6faf6', { p0: profile.cpu });
-    if (options.memoryMb !== undefined && options.memoryMb > Number(profile.memoryMb)) return t('ui.750f4c147132', { p0: profile.memoryMb });
+    if (options.cpu !== undefined && options.cpu > Number(profile.cpu)) return { field: 'cpu', error: t('ui.ceb6d7a6faf6', { p0: profile.cpu }) };
+    if (options.memoryMb !== undefined && options.memoryMb > Number(profile.memoryMb)) return { field: 'memoryMb', error: t('ui.750f4c147132', { p0: profile.memoryMb }) };
   }
   const effective = effectiveLaunchProfile(profile, options);
   if (effective.guestCores != null) {
     const error = resourceValueError('guestCores', effective.guestCores);
-    if (error) return error;
-    if (effective.guestCores > Number(effective.cpu)) return t('ui.1ec51e7787ab');
+    if (error) return { field: 'guestCores', error };
+    if (effective.guestCores > Number(effective.cpu)) return {
+      field: options.cpu !== undefined && options.guestCores === undefined ? 'cpu' : 'guestCores',
+      error: t('ui.1ec51e7787ab'),
+    };
   }
   if (effective.guestMemoryMb != null) {
     const error = resourceValueError('guestMemoryMb', effective.guestMemoryMb);
-    if (error) return error;
-    if (effective.guestMemoryMb > Number(effective.memoryMb) - 1024) return t('ui.f069004e5599');
+    if (error) return { field: 'guestMemoryMb', error };
+    if (effective.guestMemoryMb > Number(effective.memoryMb) - 1024) return {
+      field: options.memoryMb !== undefined && options.guestMemoryMb === undefined ? 'memoryMb' : 'guestMemoryMb',
+      error: t('ui.f069004e5599'),
+    };
   }
-  return '';
 }
+
+export function launchResourceError(profile: Profile | undefined, options: SessionLaunchOptions = {}, canConfigureContainer = false): string {
+  return launchResourceIssue(profile, options, canConfigureContainer)?.error ?? '';
+}
+
 const normalizeEmulatorParams = (value: string) => value.trim().replace(/\s+/g, ' ');
 
 /** Reset becomes available only when the editable values differ from this profile. */
@@ -69,18 +79,18 @@ export function parseLaunchDraft(draft: LaunchDraft): { options: SessionLaunchOp
     const raw = draft[field];
     if (raw === null && (field === 'guestCores' || field === 'guestMemoryMb')) { options[field] = null; continue; }
     if (raw == null || raw === '') continue;
-    if (!/^\d+$/.test(raw)) return { options, error: t('ui.869520228ba5', { p0: LAUNCH_RESOURCE_LIMITS[field].label }) };
+    if (!/^\d+$/.test(raw)) return { options, field, error: t('ui.869520228ba5', { p0: LAUNCH_RESOURCE_LIMITS[field].label }) };
     const value = Number(raw), error = resourceValueError(field, value);
-    if (error) return { options, error };
+    if (error) return { options, field, error };
     options[field] = value;
   }
   for (const field of ['diskGb', 'sdCardMb'] as const) {
     const raw = draft[field];
     if (raw == null || raw === '') continue;
-    if (!/^\d+$/.test(raw)) return { options, error: t('ui.74bf843cbcdb') };
+    if (!/^\d+$/.test(raw)) return { options, field, error: t('ui.74bf843cbcdb') };
     const value = Number(raw);
-    if (field === 'diskGb' && (value < 2 || value > 128)) return { options, error: t('ui.30d64465d83f') };
-    if (field === 'sdCardMb' && value !== 0 && (value < 128 || value > 32768)) return { options, error: t('ui.1494875d3ea7') };
+    if (field === 'diskGb' && (value < 2 || value > 128)) return { options, field, error: t('ui.30d64465d83f') };
+    if (field === 'sdCardMb' && value !== 0 && (value < 128 || value > 32768)) return { options, field, error: t('ui.1494875d3ea7') };
     options[field] = value;
   }
   if (draft.emulatorParams !== undefined) {

@@ -150,7 +150,7 @@ export class DockerClient {
           if (raw && res.statusCode < 400) { finish(null, Buffer.concat(chunks)); return; }
           const text = Buffer.concat(chunks).toString('utf8'); let result = text;
           try { result = text ? JSON.parse(text) : null; } catch { /* Docker may return text. */ }
-          if (res.statusCode >= 400) finish(new Error(result?.message || diagnostic('docker.8d7292b059', { p0: res.statusCode })));
+          if (res.statusCode >= 400) finish(Object.assign(new Error(result?.message || diagnostic('docker.8d7292b059', { p0: res.statusCode })), { statusCode: res.statusCode }));
           else finish(null, result);
         });
       });
@@ -398,6 +398,14 @@ export class DockerClient {
         }];
       }
     }
+    // Each contract session owns a fresh AVD. Keep its guest disks out of the
+    // container snapshot so removing the snapshot cannot walk the AVD data.
+    if (contract) {
+      body.HostConfig.Mounts ??= [];
+      body.HostConfig.Mounts.push({ Type: 'volume', Target: '/android-home', VolumeOptions: { Labels: {
+        'remote-device-farm.avd': 'true', 'remote-device-farm.agent': agentId, 'remote-device-farm.session': sessionId,
+      } } });
+    }
     let created;
     try {
       networks = await this.ensureSessionNetworks(sessionId, agentId, selfContainerId);
@@ -485,6 +493,18 @@ export class DockerClient {
   async removeSessionNetworks(sessionId, agentId, selfContainerId) {
     await removePacketCaptures(this,sessionId,agentId);
     await removeNetworkProxies(this, sessionId, agentId);
+    // Docker normally removes anonymous volumes with DELETE ...?v=true. Also
+    // reconcile interrupted removals before giving the slot back.
+    const labels = { 'remote-device-farm.avd': 'true', 'remote-device-farm.agent': agentId, 'remote-device-farm.session': sessionId };
+    const filters = encodeURIComponent(JSON.stringify({ label: Object.entries(labels).map(([k, v]) => k + '=' + v) }));
+    const volumes = await this.request('GET', '/volumes?filters=' + filters);
+    for (const volume of volumes.Volumes ?? []) {
+      if (!/^[a-f0-9]{64}$/.test(volume.Name) || !Object.entries(labels).every(([k, v]) => volume.Labels?.[k] === v)) {
+        throw new Error(diagnostic('docker.72a60ce6d9'));
+      }
+      try { await this.request('DELETE', '/volumes/' + volume.Name); }
+      catch (error) { if (error.statusCode !== 404) throw error; }
+    }
     const names = sessionNetworks(sessionId);
     for (const [purpose, name] of [['egress', names.egress], ['management', names.management]]) {
       let network;
@@ -510,11 +530,11 @@ export class DockerClient {
     }
   }
 
-  async listManaged(agentId, sessionId) {
+  async listManaged(agentId, sessionId, options) {
     const label = [`remote-device-farm.agent=${agentId}`, 'remote-device-farm.managed=true'];
     if (sessionId) label.push(`remote-device-farm.session=${sessionId}`);
     const filters = encodeURIComponent(JSON.stringify({ label }));
-    return this.request('GET', `/containers/json?all=1&filters=${filters}`);
+    return this.request('GET', `/containers/json?all=1&filters=${filters}`, undefined, options);
   }
 
   async listManagedNetworks(agentId) {
@@ -522,10 +542,10 @@ export class DockerClient {
     return this.request('GET', `/networks?filters=${filters}`);
   }
 
-  async captureDiagnostics(containerId, sessionId, agentId, onLog) {
+  async captureDiagnostics(containerId, sessionId, agentId, onLog, signal) {
     const report = diagnosticReporter(onLog);
     try {
-      const detail = await this.inspect(containerId);
+      const detail = await this.inspect(containerId, { signal });
       if (detail.Config?.Labels?.['remote-device-farm.session'] !== sessionId ||
           detail.Config?.Labels?.['remote-device-farm.agent'] !== agentId) throw new Error(diagnostic('docker.837d6b37ec'));
       const state = detail.State || {};
@@ -536,10 +556,13 @@ export class DockerClient {
         startedAt: state.StartedAt, finishedAt: state.FinishedAt,
         performance: this.performance.latest(containerId) }), state.OOMKilled || state.Error || state.ExitCode ? 'error' : 'info', 'emulator');
       const raw = await this.requestRaw('GET', `/containers/${encodeURIComponent(containerId)}/logs?stdout=1&stderr=1&timestamps=1&tail=2000`,
-        undefined, { maxBytes: 2 * 1024 * 1024, timeoutMs: 5000 });
+        undefined, { maxBytes: 2 * 1024 * 1024, timeoutMs: 5000, signal });
       for (const { stream, text } of dockerLogLines(raw, detail.Config?.Tty === true)) {
         const lines = text.replace(/-----BEGIN [\s\S]*?(?:-----END [^\n]+-----|$)/g, '[redacted key]').split(/\r?\n/).filter(Boolean);
-        for (const line of lines) await emit('container.' + stream, line, diagnosticSeverity(line, stream), 'emulator');
+        for (const line of lines) {
+          signal?.throwIfAborted();
+          await emit('container.' + stream, line, diagnosticSeverity(line, stream), 'emulator');
+        }
       }
       await emit('container.output_captured', agentMessage('agent.diagnostics.snapshot', {}, 'ru'), 'info', 'emulator');
     } catch (error) { report('container.diagnostics_failed', agentMessage('agent.diagnostics.failed', { p0: error.message }, 'ru'), 'warning'); }
@@ -550,7 +573,7 @@ export class DockerClient {
     try {
       current = await this.inspect(containerId);
     } catch (error) {
-      if (/No such container|404/.test(String(error.message))) return;
+      if (error.statusCode === 404) return;
       throw error;
     }
     const labels = current.Config?.Labels || {};
@@ -559,18 +582,29 @@ export class DockerClient {
         labels['remote-device-farm.session'] !== sessionId) {
       throw new Error(diagnostic('docker.72a60ce6d9'));
     }
-    await removePacketCaptures(this,sessionId,agentId);
-    await removeNetworkProxies(this, sessionId, agentId);
+    // A booting emulator can keep saturating the disk while dockerd resolves
+    // helper inventory. Stop guest I/O first, using the already verified ID.
+    if (current.State?.Running) {
+      try { await this.request('POST', `/containers/${encodeURIComponent(current.Id)}/kill?signal=SIGKILL`); }
+      catch (error) {
+        if (error.statusCode === 404) return;
+        if (error.statusCode !== 409) throw error;
+      }
+    }
     // Removal of a large writable layer can outlive the ordinary API timeout.
     // Pin retries to the inspected ID so reusing a name cannot remove another container.
     const id = encodeURIComponent(current.Id || containerId);
     const deadline = Date.now() + timeoutMs;
-    try {
-      await this.request('DELETE', `/containers/${id}?force=true&v=true`, undefined, { timeoutMs });
-      return;
-    } catch (error) {
-      if (/No such container|404/.test(String(error.message))) return;
-      if (!/already in progress|Docker API request timed out/i.test(String(error.message))) throw error;
+    if (current.State?.Status !== 'removing') {
+      await removePacketCaptures(this,sessionId,agentId);
+      await removeNetworkProxies(this, sessionId, agentId);
+      try {
+        await this.request('DELETE', `/containers/${id}?force=true&v=true`, undefined, { timeoutMs });
+        return;
+      } catch (error) {
+        if (error.statusCode === 404) return;
+        if (!/already in progress|Docker API request timed out/i.test(String(error.message))) throw error;
+      }
     }
     // Docker may still be deleting after its HTTP connection timed out. An
     // in-progress response is not a failure or permission to release the slot.
@@ -578,7 +612,7 @@ export class DockerClient {
       let remaining;
       try { remaining = await this.request('GET', `/containers/${id}/json`, undefined, { timeoutMs: 5000 }); }
       catch (error) {
-        if (/No such container|404/.test(String(error.message))) return;
+        if (error.statusCode === 404) return;
         throw error;
       }
       const owner = remaining.Config?.Labels || {};
@@ -587,8 +621,13 @@ export class DockerClient {
         throw new Error(diagnostic('docker.3cc6ad0f8b'));
       }
       const left = deadline - Date.now();
-      if (left <= 0) throw new Error(diagnostic('docker.8ac5fbcb52'));
-      await new Promise(resolve => setTimeout(resolve, Math.min(250, left)));
+      if (left <= 0) {
+        const error = new Error(diagnostic('docker.8ac5fbcb52'));
+        const age = Date.now() - Date.parse(remaining.State?.FinishedAt);
+        if (remaining.State?.Status === 'removing' && age >= 0 && age < 10 * 60_000) error.code = 'container_removal_pending';
+        throw error;
+      }
+      await new Promise(resolve => setTimeout(resolve, Math.min(1000, left)));
     }
   }
 }

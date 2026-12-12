@@ -1,3 +1,4 @@
+import { selectDeviceView } from './device-workspace';
 import { expect, test } from '@playwright/test';
 import type { EnvState } from '../src/env-api';
 
@@ -112,7 +113,7 @@ test('overlapping device reads do not report a false failure and Tab does not ch
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.route('**/api/me/notifications', route => route.fulfill({ json: { notifications: [] } }));
   await page.goto(`/#/session/${sessionId}`);
-  await page.getByRole('group', { name: 'Компоновка сессии' }).getByRole('button', { name: 'Инструменты', exact: true }).click();
+  await selectDeviceView(page, 'tools');
   await page.getByRole('tab', { name: 'Среда', exact: true }).click();
   await page.locator('.env-app summary').click();
   await page.locator('.env-appearance summary').click();

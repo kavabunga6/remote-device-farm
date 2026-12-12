@@ -6,6 +6,8 @@ import { agentBrokerUrl, agentIdentity } from './connection-config.mjs';
 import { createResourceAgentConnection } from './resource-agent-connection.mjs';
 import { createResourceAgentRuntime } from './resource-agent-runtime.mjs';
 import { IosSimulatorProvider } from './providers/ios-simulator.mjs';
+import { stopIosMedia } from './ios-media.mjs';
+import { encodeIosReply } from './ios-video-relay.mjs';
 import { iosWebDriver, iosWorkerRequest } from './ios-webdriver.mjs';
 
 export function iosAgentConfig(env = process.env, platform = process.platform) {
@@ -38,7 +40,7 @@ export function iosAgentConfig(env = process.env, platform = process.platform) {
     registrationTimeoutMs: 10000, shutdownTimeoutMs: 180000, maxPending: 64 };
 }
 
-export function createIosAgent(config, provider = new IosSimulatorProvider({ ...config, webdriver: iosWebDriver, workerRequest: iosWorkerRequest })) {
+export function createIosRuntime(config, provider) {
   const apps = ['ios-app-list','ios-app-begin','ios-app-chunk','ios-app-install','ios-app-abort','ios-app-launch'];
   const diagnostics = ['ios-inspect', 'ios-crashes'];
   const media = ['ios-media-open','ios-media-read','ios-media-close'];
@@ -46,12 +48,18 @@ export function createIosAgent(config, provider = new IosSimulatorProvider({ ...
     kind: 'ios-simulator', platform: 'ios', controller: entry => entry.controller,
     actions: ['start', 'stop', 'kill', 'webdriver', 'screenshot', 'ios-logs', 'ios-control', ...apps, ...media, ...diagnostics],
     timed: action => action === 'webdriver' || action === 'ios-control' || apps.includes(action) || diagnostics.includes(action),
-    independent: action => action === 'screenshot' || action === 'ios-logs' || media.includes(action),
+    // A native touch never uses WebDriver. The HID writer preserves finger
+    // order without waiting behind slow tree snapshots or app uploads.
+    // The app list is an in-memory snapshot, available during the cold
+    // connection handshake. Installation and launch remain serialized.
+    independent: (action, params) => action === 'screenshot' || action === 'ios-logs' || media.includes(action) ||
+      action === 'ios-app-list' || (action === 'ios-control' && params?.action === 'touch'),
     cancelOnDisconnect: ['start', 'webdriver', 'ios-control', ...diagnostics, ...apps.filter(action => action !== 'ios-app-list')],
-    closeChannels: () => { for (const entry of provider.sessions.values()) entry.media?.stop(); },
+    closeChannels: () => { for (const entry of provider.sessions.values()) stopIosMedia(entry.media); },
     pendingCleanup: source => [...source.sessions].filter(([, entry]) => entry.cleanupPending && !entry.stopping).map(([id]) => id),
     capabilities: () => provider.capabilities,
     metrics: () => ({ iosDependencies: provider.runtime.versions, iosRuntimes: provider.runtime.installedRuntimes,
+      ...(provider.managed && provider.runtime.lightweight && { iosLightweight: true }),
       iosStorage: provider.runtime.storage, diskFreeGb: provider.runtime.storage?.runtimeFreeGiB,
       diskTotalGb: provider.runtime.storage?.runtimeTotalGiB }),
     device: (device, session, cleaning) => device.state === 'quarantined' ? device :
@@ -67,8 +75,12 @@ export function createIosAgent(config, provider = new IosSimulatorProvider({ ...
       return provider.ops[action](entry, message.params ?? {}, { sessionId, deadlineAt, signal });
     },
   };
-  const runtime = createResourceAgentRuntime({ provider, config, protocol });
-  return createResourceAgentConnection({ config, runtime,
+  return createResourceAgentRuntime({ provider, config, protocol });
+}
+
+export function createIosAgent(config, provider = new IosSimulatorProvider({ ...config, webdriver: iosWebDriver, workerRequest: iosWorkerRequest })) {
+  const runtime = createIosRuntime(config, provider);
+  return createResourceAgentConnection({ config, runtime, binaryReply: encodeIosReply,
     commandErrorCode: (action, error) => {
       if (action === 'start') {
         if (error?.code === 'ENOSPC') return 'ios_disk_space';

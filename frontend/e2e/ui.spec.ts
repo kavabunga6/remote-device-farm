@@ -1,3 +1,4 @@
+import { selectDeviceView, openDeviceActions } from './device-workspace';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 // Relative luminance and contrast ratio of the rendered text colour against the first opaque ancestor background.
@@ -224,6 +225,17 @@ test.describe('phone viewport', () => {
   });
 });
 
+test('stopping a session does not show the empty-list launch hint', async ({ page }) => {
+  await page.route('**/api/sessions', async route => {
+    const { sessions } = await (await route.fetch()).json();
+    await route.fulfill({ json: { sessions: [{ ...sessions[0], state: 'stopping' }] } });
+  });
+  await page.goto('/#/overview');
+  const section = page.locator('.overview-sessions');
+  await expect(section.locator('.session-card')).toContainText('Останавливается');
+  await expect(section.locator('.sessions-section-heading p')).toHaveCount(0);
+});
+
 test('Sessions keeps personal sessions, the queue and shared access without node cards', async ({ page }) => {
   await page.route('**/api/queue', route => route.fulfill({ json: { entries: [{
     id: 'sessions-page-queue', profileId: 'a13', profileName: 'Android 13 · Software',
@@ -269,7 +281,7 @@ test.describe('responsive workspace', () => {
           await expect(control).toBeInViewport();
         }
         // Compact layouts show the screen and the tools one at a time.
-        if (width < 1201) await page.getByRole('group', { name: 'Компоновка сессии' }).getByRole('button', { name: 'Инструменты', exact: true }).click();
+        if (width < 1201) await selectDeviceView(page, 'tools');
         await expect(page.getByRole('tab', { name: 'Консоль' })).toBeVisible();
         if (width >= 1366) await expect(page.getByRole('heading', { name: 'Консоль устройства' })).toBeInViewport();
         expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
@@ -384,11 +396,13 @@ test.describe('launch profile compatibility', () => {
 });
 test('share link disappears after closing the dialog', async ({ page }) => {
   await openSession(page);
+  await openDeviceActions(page);
   await page.getByRole('button', { name: /Поделиться/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Доступ к сессии' });
   await dialog.getByRole('button', { name: 'Создать ссылку' }).click();
   await expect(dialog.getByRole('textbox', { name: 'Ссылка на сессию' })).toBeVisible();
   await dialog.getByRole('button', { name: 'Закрыть' }).click();
+  await openDeviceActions(page);
   await page.getByRole('button', { name: /Поделиться/ }).click();
   await expect(dialog.getByRole('textbox', { name: 'Ссылка на сессию' })).toHaveCount(0);
 });
@@ -416,6 +430,7 @@ test('shared control can open text input without mounting the owner tools', asyn
 });
 test('share link supports several recipients with an explicit limit', async ({ page }) => {
   await openSession(page);
+  await openDeviceActions(page);
   await page.getByRole('button', { name: /Поделиться/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Доступ к сессии' });
   await expect(dialog.getByRole('radio', { name: /Один человек/ })).toBeChecked();

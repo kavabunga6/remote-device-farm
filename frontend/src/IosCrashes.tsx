@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { DeviceArchivePicker, MAX_ARCHIVE_BYTES } from './DeviceArchivePicker';
 import { apiRequest } from './api';
 import { downloadFile } from './browser-files';
 import { getLocale, t } from './i18n';
@@ -29,7 +30,7 @@ export function IosCrashes({ sessionId, canUpload }: { sessionId: string; canUpl
     void task.run(signal => apiRequest<Report>(base + '/' + encodeURIComponent(incident), { signal, timeoutMs: 25000 }), setActive);
   }
   function resolve() {
-    if (!active || !file || !canUpload) return;
+    if (!active || !file || file.size > MAX_ARCHIVE_BYTES || !canUpload) return;
     void task.run(signal => apiRequest<Report>(base + '/' + encodeURIComponent(active.incident) + '/symbolicate', {
       method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: file, signal, timeoutMs: 185000,
     }), setActive);
@@ -46,11 +47,12 @@ export function IosCrashes({ sessionId, canUpload }: { sessionId: string; canUpl
       <div className="ios-diagnostic-actions"><strong>{t('ios.crashThread', { p0: String(active.thread) })}</strong>
         <button type="button" className="button outline" onClick={() => downloadFile(active.incident + '.txt', reportText(active), { type: 'text/plain' })}>{t('ui.535119bf3cc5')}</button></div>
       <pre className="ios-crash-stack" dir="ltr">{reportText(active)}</pre>
-      {canUpload && <form className="ios-symbols" onSubmit={event => { event.preventDefault(); resolve(); }}>
-        <label><span>{t('ios.dsymArchive')}</span><input type="file" accept=".zip,application/zip" disabled={task.busy} onChange={event => choose(event.target.files?.[0] ?? null)}/></label>
-        <button className="button outline" disabled={!file || file.size > 256 * 1024 ** 2 || task.busy}>{t('ios.symbolicate')}</button>
+      {canUpload && <form className="device-tool-form" onSubmit={event => { event.preventDefault(); resolve(); }}>
+        <span className="device-tool-hint">{t('ios.dsymArchive')}</span>
+        <DeviceArchivePicker file={file} label={t('ios.dsymArchive')} disabled={task.busy} onChange={choose}/>
+        <button className="button outline" disabled={!file || file.size > MAX_ARCHIVE_BYTES || task.busy}>{t('ios.symbolicate')}</button>
       </form>}
-      {file && file.size > 256 * 1024 ** 2 && <p role="alert">{t('error.tooLarge')}</p>}
+      {file && file.size > MAX_ARCHIVE_BYTES && <p role="alert">{t('error.tooLarge')}</p>}
       {active.matched !== undefined && <p role="status">{active.matched ? t('ios.symbolCount', { p0: String(active.resolved ?? 0) }) : t('ios.symbolMismatch')}</p>}
     </>}
   </section>;

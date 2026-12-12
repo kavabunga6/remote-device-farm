@@ -20,6 +20,12 @@
 .device-request-field { display: grid; grid-template-rows: subgrid; grid-row: span 2; min-width: 0; gap: 6px; }
 .device-request-field > span { min-width: 0; font-size: .9375rem; font-weight: 600; line-height: 1.5; color: var(--ui-text); overflow-wrap: anywhere; }
 .device-request-field-wide { grid-column: 1 / -1; }
+.simulator-profile { padding-block-start: 4px; min-width: 0; overflow-wrap: anywhere; }
+.simulator-profile label { display: flex; align-items: center; gap: .625rem; width: fit-content; min-height: 2rem; font-size: .9375rem; font-weight: 600; line-height: 1.5; cursor: pointer; }
+.simulator-profile input[type=checkbox] { flex: none; margin: 0; width: 1.125rem; height: 1.125rem; accent-color: var(--accent); cursor: inherit; }
+.simulator-profile input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.simulator-profile label:has(input:disabled) { color: var(--ui-muted); cursor: not-allowed; }
+.simulator-profile p { margin: 0; padding-inline-start: 1.75rem; color: var(--ui-muted); font-size: .875rem; line-height: 1.5; }
 .device-request-field select {
   box-sizing: border-box;
   width: 100%;

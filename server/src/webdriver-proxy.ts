@@ -72,7 +72,7 @@ export async function proxyWebDriver(context: ServerContext, req: Request, res: 
     // Establishment has its own renewal/cancellation scope. Quit's trusted completion must
     // still release the owned resource even if permission to receive its response is revoked.
     result = establishmentDeadline === undefined && !completion
-      ? await runBrowserCommand(context, req, res, session, WEBDRIVER_PERMISSIONS, deadlineAt, run, signal)
+      ? await runBrowserCommand(context, req, res, session, WEBDRIVER_PERMISSIONS, deadlineAt, run, { parent: signal })
       : await run(signal);
   } catch (error) {
     if (error instanceof BrowserCommandCancelled) throw error;

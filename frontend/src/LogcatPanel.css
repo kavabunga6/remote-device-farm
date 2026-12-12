@@ -1,18 +1,16 @@
 /* The log itself owns scrolling; controls never shrink into its viewport. */
 .session-layout .tool-panel .log-panel{
-  --log-control-height:36px;--log-panel-padding:12px;--log-menu-gap:6px;
+  --log-control-height:max(36px,2.25rem);--log-panel-padding:14px;--log-menu-gap:6px;
   position:relative;display:flex;flex:1 1 0;flex-direction:column;min-height:0;min-width:0;overflow:hidden;
-  gap:8px;padding:var(--log-panel-padding);
+  gap:0;padding:0;
 }
 .session-layout .tool-panel .log-panel[hidden]{display:none}
 .log-panel>:not(.log-viewport){flex:none}
 .log-panel .log-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
-.log-panel .log-head{
-  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 12px;
-  padding-block-end:4px;border-block-end:1px solid var(--ui-border);
-}
-.log-panel :is(.log-stream-controls,.log-display-controls){display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-inline-size:0}
-.log-panel .log-display-controls{margin-inline-start:auto;justify-content:flex-end}
+.log-panel .log-head{padding-block:var(--log-panel-padding);gap:8px}
+.log-panel .log-display-controls{display:flex;align-items:center;gap:8px}
+.log-panel .log-query-tools{flex:1 1 11rem;min-inline-size:0}
+.log-panel .log-display-controls .log-wrap{padding:0}
 .log-panel .log-control{
   display:inline-flex;align-items:center;justify-content:center;flex:none;box-sizing:border-box;
   block-size:var(--log-control-height);min-block-size:var(--log-control-height);min-inline-size:var(--log-control-height);
@@ -20,21 +18,14 @@
   color:var(--ui-text);font:inherit;font-size:.8125rem;font-weight:650;line-height:1.2;white-space:nowrap;cursor:pointer;
 }
 .log-panel .log-control>svg{display:block;flex:none;inline-size:16px;block-size:16px}
-.log-panel .log-wrap:dir(rtl)>svg{transform:scaleX(-1)}
 .log-panel .log-control.on{background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 35%,var(--ui-border));color:var(--accent-strong)}
 .log-panel .log-control:disabled{opacity:.45;cursor:default}
 @media(hover:hover){.log-panel .log-control:hover:not(:disabled){border-color:var(--accent);color:var(--accent-strong)}}
 .log-panel :is(button,summary,select):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.log-panel :is(.log-error-controls,.log-font-controls){display:flex;align-items:center;gap:0}
-.log-panel :is(.log-error-controls,.log-font-controls)>.log-control{padding:0}
-.log-panel :is(.log-error-controls,.log-font-controls)>.log-control:not(:last-child){border-start-end-radius:0;border-end-end-radius:0}
-.log-panel .log-error-controls>.log-control,.log-panel .log-font-controls>.log-control:last-child{border-start-start-radius:0;border-end-start-radius:0}
-.log-panel .log-error-controls>.log-control+ .log-control{border-inline-start:0}
-.log-panel .log-error-label{
-  display:grid;place-items:center;box-sizing:border-box;block-size:var(--log-control-height);padding-inline:8px;
-  border:1px solid var(--ui-border);border-inline-end:0;border-start-start-radius:7px;border-end-start-radius:7px;
-  background:var(--ui-inset);color:var(--ui-subtle);font-size:.75rem;font-weight:650;white-space:nowrap;
-}
+.log-panel .log-font-controls{display:flex;align-items:center;gap:0}
+.log-panel .log-font-controls>.log-control{padding:0}
+.log-panel .log-font-controls>.log-control:not(:last-child){border-start-end-radius:0;border-end-end-radius:0}
+.log-panel .log-font-controls>.log-control:last-child{border-start-start-radius:0;border-end-start-radius:0}
 .log-panel .log-font-controls>output{
   display:grid;place-items:center;box-sizing:border-box;block-size:var(--log-control-height);min-inline-size:2.875rem;
   padding-inline:.375rem;border-block:1px solid var(--ui-border);background:var(--ui-inset);color:var(--ui-subtle);
@@ -46,7 +37,7 @@
 .log-panel .log-menu-actions{
   --log-menu-top:calc(var(--log-panel-padding) + var(--log-control-height) + var(--log-menu-gap));
   position:absolute;inset-inline-end:var(--log-panel-padding);inset-block-start:var(--log-menu-top);z-index:5;
-  display:grid;gap:2px;inline-size:max-content;max-inline-size:calc(100% - 2 * var(--log-panel-padding));
+  display:grid;gap:2px;inline-size:20rem;max-inline-size:calc(100% - 2 * var(--log-panel-padding));
   max-block-size:calc(100% - var(--log-menu-top) - var(--log-panel-padding));overflow:auto;overscroll-behavior:contain;
   padding:5px;border:1px solid var(--ui-border);border-radius:8px;background:var(--ui-surface);box-shadow:0 8px 24px #0002;
 }
@@ -54,14 +45,12 @@
 .log-panel .log-menu-actions>button>svg{flex:none}
 .log-panel .log-menu-actions>button:hover:not(:disabled){background:var(--ui-inset)}
 .log-panel .log-menu-actions>button:disabled{opacity:.45;cursor:default}
-.log-panel .log-menu-actions>.log-menu-error{display:none}
+.log-panel .log-menu-actions :is(.log-filter-field,.log-font-controls){min-width:0;margin:6px 8px;gap:4px}
+.log-panel .log-menu-actions .log-font-controls{gap:0;justify-content:center}
+.log-panel .log-menu-actions .log-font-controls output{flex:1}
 .log-panel .log-menu-actions>.log-menu-clear{color:var(--error)}
-.log-panel .log-query-tools{display:grid;grid-template-columns:minmax(0,1fr);align-items:end;gap:8px;min-inline-size:0}
-.log-panel .log-filters{
-  display:grid;grid-template-columns:minmax(0,1fr) min(34%,9rem);
-  grid-template-rows:auto var(--log-control-height);gap:4px 8px;min-inline-size:0;
-}
-.log-panel .log-filter-field{display:grid;grid-row:span 2;grid-template-rows:subgrid;min-inline-size:0}
+.log-panel .log-filter-field{display:grid;min-inline-size:0}
+.log-head>.log-filter-field{width:8rem}
 .log-panel .log-filter-field>label{margin:0;color:var(--ui-subtle);font-size:.75rem;line-height:1.4;font-weight:600}
 .log-panel .log-app-select-row{display:grid;grid-template-columns:minmax(0,1fr) var(--log-control-height);gap:6px;align-items:center;min-width:0}
 .log-panel .log-app-select-row>.log-control{padding:0}
@@ -72,13 +61,11 @@
 }
 .log-panel .log-app-state,.log-panel .log-app-warning{margin:0;color:var(--ui-subtle);font-size:.75rem;line-height:1.4;overflow-wrap:anywhere}
 .log-panel .log-app-warning{color:var(--ui-warning)}
-.log-panel .log-search{display:block;min-inline-size:0}
-.log-panel .log-search-field{box-sizing:border-box;min-width:0;height:var(--log-control-height);padding-block:0;padding-inline:8px 4px;gap:4px;border-color:var(--ui-border);border-radius:7px;background:var(--ui-inset);color:var(--ui-subtle)}
+
+.log-panel .log-search-field{box-sizing:border-box;min-width:0;width:100%;height:var(--log-control-height);padding-block:0;padding-inline:8px 4px;gap:4px;border-color:var(--ui-border);border-radius:7px;background:var(--ui-inset);color:var(--ui-subtle)}
 .log-panel .log-search-field:focus-within{border-color:var(--accent);outline:2px solid var(--accent-soft);box-shadow:none}
 .log-panel .log-search-field.invalid{border-color:var(--error)}
 .log-panel .log-search-field>svg{flex:none}
-.log-panel .log-search-field input{width:100%;height:100%;padding:0 2px;color:var(--ui-text);font-size:.8125rem}
-.log-panel .log-search-field input::placeholder{color:var(--ui-subtle);opacity:1}
 .log-panel .log-match-controls{display:flex;align-items:center;flex:none;gap:2px;padding-inline-start:4px;border-inline-start:1px solid var(--ui-border)}
 .log-panel .log-search-field :is(.log-toggle,.log-clear-input){flex:none;box-sizing:border-box;min-width:24px;width:24px;height:24px;padding:0;font-size:.6875rem;border-radius:4px;color:var(--ui-subtle)}
 .log-panel .log-search-field .log-toggle.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent-strong)}
@@ -86,40 +73,41 @@
 .log-panel .log-chips{display:flex;gap:6px;flex-wrap:wrap;min-width:0}
 .log-panel .log-chip{min-height:26px;padding:3px 7px;border-radius:5px;border-color:var(--ui-border);background:var(--ui-inset);color:var(--ui-subtle);overflow-wrap:anywhere;white-space:normal;text-align:start;font-size:.6875rem}
 .log-panel .log-chip>svg{flex:none}
-.log-panel .log-viewport{flex:1 1 0;min-height:80px;height:auto;max-height:none;margin:0;border-radius:8px;scroll-behavior:auto;overscroll-behavior:contain;font-size:var(--log-font-size,13px);line-height:1.55;user-select:text}
+.log-panel .log-viewport{flex:1 1 0;min-height:80px;height:auto;max-height:none;margin:0;border-radius:0;background:var(--ui-surface);color:var(--ui-text);outline-offset:-2px;scroll-behavior:auto;overscroll-behavior:contain;font-size:var(--log-font-size,13px);line-height:1.55;user-select:text}
 .log-panel .log-level-badge{font-size:.85em;width:1.4em;height:1.4em}
-.log-panel .log-row{column-gap:6px;border-inline-start-width:1px}
+.log-panel .log-row{column-gap:8px;border-inline-start-width:1px;padding-inline:15px}
 .log-panel .log-row:is(.level-E,.level-F,.level-W){border-inline-start-width:1px}
-.log-panel .log-row :is(.log-time,.log-pid){color:#a1b8af}
+.log-panel .log-row :is(.log-time,.log-pid),.log-panel :is(.log-empty,.log-trim){color:var(--ui-subtle)}
+.log-panel .log-tag{color:var(--ui-text);font-weight:550}
+.log-panel .log-row:hover{background:var(--ui-inset)}
+.log-panel .log-row .log-message{color:var(--ui-text)}
+.log-panel .log-level-badge{background:var(--ui-inset);color:var(--ui-subtle)}
+.log-panel .level-I .log-level-badge{background:var(--accent-soft);color:var(--accent-strong)}
+.log-panel .level-D .log-level-badge{background:#658df32b;color:var(--ui-text)}
+.log-panel .log-row.level-W{background:#e5a9441c}
+.log-panel .log-row:is(.level-F,.level-E){background:#e7483b1a}
+.log-panel .log-row.current{box-shadow:inset 0 0 0 2px var(--error)}
+.log-panel .log-row .log-pid:hover{color:var(--accent-strong)}
+.log-panel :is(.log-app-state,.log-error,.log-app-warning,.log-regex-error,.log-chips,.log-reader-bar){padding:6px 16px}
+.log-panel .log-reader-bar[data-following]{position:absolute;width:1px;height:1px;min-height:0;overflow:hidden;padding:0;clip-path:inset(50%)}
 .log-panel .log-tag:focus-visible,.log-panel .log-pid:focus-visible{outline-color:#7fc6e3}
-.log-panel .log-trim{color:#f2d58f;font-size:.75rem}
-.log-panel .log-empty{color:#a1b8af}
 .log-panel .log-reader-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:var(--log-control-height);min-width:0;color:var(--ui-subtle);font-size:.75rem;line-height:1.4}
 .log-panel .log-follow{position:static;box-shadow:none;border-radius:7px;background:var(--accent-soft);color:var(--accent-strong);border-color:color-mix(in srgb,var(--accent) 35%,var(--ui-border))}
 .log-panel .log-follow:disabled{visibility:hidden}
-@container tools (min-width:43rem){
-  .log-panel .log-query-tools{grid-template-columns:minmax(0,32rem) minmax(16rem,1fr);column-gap:12px}
+@container tools (min-width:38rem){
+  .log-panel .log-viewport.wrap .log-row{grid-template-columns:12ch 18px minmax(0,20%) 5ch minmax(0,1fr);padding-block:5px}
+  .log-panel .log-viewport.wrap .log-message{grid-column:auto;padding-inline:0;color:var(--ui-text)}
 }
-@container tools (width < 43rem){
-  .session-layout .tool-panel .log-panel{--log-control-height:32px;--log-panel-padding:10px;gap:6px}
-  .log-panel .log-head{padding-block-end:0;border-block-end:0}
-  .log-panel .log-query-tools{gap:6px}
-  .session-layout .tool-panel .log-panel:has(>.log-regex-error,>.log-app-warning,>.log-error){overflow-y:auto;overscroll-behavior:contain}
+@container tools (width < 36rem) {
+  .session-layout .tool-panel .log-panel{--log-panel-padding:10px}
+  .log-panel .log-display-controls,.log-panel .log-head{gap:6px}
+  .log-panel .log-head>.log-filter-field{width:min(42%,8rem)}
+  .log-panel .log-query-tools{order:1;flex-basis:100%}
+  .log-panel .log-display-controls{margin-inline-start:auto}
   .log-panel .log-regex-error{max-block-size:2lh;overflow-y:auto;overscroll-behavior:contain}
   .log-panel:has(>.log-regex-error,>.log-app-warning,>.log-error) .log-viewport{min-block-size:0}
 }
-@container tools (max-width:29rem){
-  .log-panel .log-error-controls{display:none}
-  .log-panel .log-wrap{padding:0}
-  .log-panel .log-wrap>span{display:none}
-  .log-panel .log-menu-actions>.log-menu-error{display:flex}
-  .log-panel .log-reader-bar{font-size:.6875rem}
-}
-@container tools (max-width:21rem){
-  .log-panel .log-live{padding:0}
-  .log-panel .log-live>span{display:none}
-}
 @media(pointer:coarse){
-  .session-layout .tool-panel .log-panel{--log-control-height:44px}
+  .session-layout .tool-panel .log-panel{--log-control-height:max(44px,2.25rem)}
   .log-panel .log-search-field :is(.log-toggle,.log-clear-input){width:32px;height:32px}
 }

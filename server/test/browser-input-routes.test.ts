@@ -61,6 +61,14 @@ test('session JSON exposes only normalized optional browser metadata', () => {
   for (const key of ['browserName', 'browserVersion', 'browserProfile']) assert.equal(Object.hasOwn(absent, key), false);
 });
 
+test('session JSON preserves sub-second PostgreSQL lease deadlines for RPCs', t => {
+  t.mock.method(Date, 'now', () => 1100);
+  const session = sessionJson({ created_at: new Date(1050), lease_expires_at: new Date(1900) });
+  assert.equal(session.createdAt, new Date(1050).toISOString());
+  assert.equal(session.lastActivityAt, session.createdAt);
+  assert.deepEqual(sessionCommandDeadline(session, 10_000), { timeoutMs: 800, deadlineAt: 1900 });
+});
+
 test('RPC timeout is positive and bounded by the earliest valid session deadline', t => {
   t.mock.method(Date, 'now', () => 1000);
   const session = { leaseExpiresAt: new Date(4000).toISOString(), expiresAt: new Date(5000).toISOString(), idleExpiresAt: new Date(3000).toISOString() } as Session;

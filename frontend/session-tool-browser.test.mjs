@@ -33,7 +33,7 @@ test('a rejected lazy tool leaves the mounted stream and another tool draft inta
     `, loader: 'tsx', resolveDir: fileURLToPath(new URL('.', import.meta.url)) },
     bundle: true, write: false, format: 'iife', platform: 'browser', jsx: 'automatic',
     plugins: [{ name: 'browser-tool-fixtures', setup(build) {
-      build.onResolve({ filter: /\/(?:LogcatPanel|DeviceInfoPanel|EnvPanel|NetworkPanel|PerformancePanel|WebViewsPanel|AppsPanel|env-api|i18n|LoadingDialog)$/ }, args => ({ path: args.path.split('/').at(-1), namespace: 'fixture' }));
+      build.onResolve({ filter: /\/(?:LogcatPanel|DeviceInfoPanel|EnvPanel|NetworkPanel|PerformancePanel|WebViewsPanel|AppsPanel|SessionArtifactsPanel|env-api|i18n|LoadingDialog)$/ }, args => ({ path: args.path.split('/').at(-1), namespace: 'fixture' }));
       build.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => {
         if (path === 'LogcatPanel') return { contents: `throw new Error('chunk load failed'); export function LogcatPanel() { return null; }`, loader: 'tsx' };
         if (path === 'DeviceInfoPanel') return { contents: `export function DeviceInfoPanel() { return <input id="draft" defaultValue="" />; }`, loader: 'tsx', resolveDir: fileURLToPath(new URL('.', import.meta.url)) };

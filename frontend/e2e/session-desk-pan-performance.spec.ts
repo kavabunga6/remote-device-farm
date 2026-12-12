@@ -178,3 +178,29 @@ test('Desk applies the latest widget drag per frame and saves the exact release 
   expect(result.released).toEqual(expected(final));
   await expect(viewport).not.toHaveAttribute('data-window-drag');
 });
+
+test('raising a Desk window only changes the layer order', async ({ page }) => {
+  await page.goto('/#/session/' + sessionId);
+  await page.locator('.workspace-enter-desk').click();
+  const viewport = page.locator('.workspace-grid[data-desk]');
+  await expect(viewport).toHaveAttribute('data-desk-zoom', '1');
+  const result = await viewport.evaluate(element => {
+    const device = element.querySelector<HTMLElement>('[data-window="device"]')!;
+    const tools = element.querySelector<HTMLElement>('[data-window="tools"]')!;
+    const scroll = element.scrollTo.bind(element);
+    let scrollCalls = 0;
+    element.scrollTo = (...args: [number, number] | [ScrollToOptions?]) => {
+      scrollCalls++;
+      Reflect.apply(scroll, element, args);
+    };
+    try {
+      device.querySelector<HTMLButtonElement>('button[data-window-move]')!.focus({ preventScroll: true });
+      const deviceRaised = device.hasAttribute('data-front');
+      tools.querySelector<HTMLButtonElement>('button[data-window-move]')!.focus({ preventScroll: true });
+      return { deviceRaised, toolsRaised: tools.hasAttribute('data-front'), scrollCalls };
+    } finally {
+      delete (element as Partial<Element>).scrollTo;
+    }
+  });
+  expect(result).toEqual({ deviceRaised: true, toolsRaised: true, scrollCalls: 0 });
+});

@@ -22,7 +22,7 @@ export function androidOps({ adb, streams, appTransfers }) {
     audio: async (s, p, { sessionId }) => {
       if (typeof p.enabled !== 'boolean') throw new Error(agentMessage('agent.1fa0375b158e'));
       const newlyStarted = p.enabled && !streams.streams.has(sessionId);
-      if (newlyStarted) await streams.start(sessionId, s.serial);
+      if (newlyStarted) await streams.start(sessionId, s.serial, { captureDisplay: s.captureDisplay });
       try { return await streams.setAudio(sessionId, p.enabled); }
       catch (error) {
         if (newlyStarted) await streams.stop(sessionId);
@@ -33,7 +33,7 @@ export function androidOps({ adb, streams, appTransfers }) {
     'app-chunk': (s, p, { sessionId }) => appTransfers.chunk(sessionId, p),
     'app-finish': (s, p, { sessionId }) => appTransfers.finish(sessionId, s.serial, p),
     'app-abort': async (s, p, { sessionId }) => { await appTransfers.abort(sessionId, p?.transferId); return { aborted: true }; },
-    'stream-start': (s, p, { sessionId }) => streams.start(sessionId, s.serial),
+    'stream-start': (s, p, { sessionId }) => streams.start(sessionId, s.serial, { captureDisplay: s.captureDisplay }),
     'video-keyframe': (s, p, { sessionId }) => streams.requestKeyframe(sessionId, s.serial),
     'stream-stop': async (s, p, { sessionId }) => { await streams.stop(sessionId); return { stopped: true }; },
   };

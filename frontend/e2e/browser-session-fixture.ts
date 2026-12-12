@@ -3,7 +3,7 @@ import type { Page, WebSocketRoute } from '@playwright/test';
 export const id = 'bdb00000-1111-2222-3333-444444444444';
 export const permissions = ['sessions.view', 'sessions.create', 'sessions.stop', 'sessions.control', 'sessions.files', 'sessions.console'];
 type Command = { path: string; method: string; body: any; manual?: string };
-export async function fixture(page: Page, options: { mode?: 'manual' | 'automation'; closed?: boolean; owner?: string; access?: string; permissions?: string[]; kind?: string; ready?: boolean; theme?: string; scale?: number; language?: string; status?: string } = {}) {
+export async function fixture(page: Page, options: { mode?: 'manual' | 'automation'; closed?: boolean; owner?: string; access?: string; permissions?: string[]; kind?: string; ready?: boolean; supportsLightweight?: boolean; theme?: string; scale?: number; language?: string; status?: string } = {}) {
   const commands: Command[] = [], android: string[] = [], rentals: unknown[] = [], inputs: any[] = [], streams: string[] = [], streamMessages: any[] = [];
   const resourceRequests: { body: any; key?: string }[] = [];
   const streamPeers: WebSocketRoute[] = [];
@@ -19,7 +19,7 @@ export async function fixture(page: Page, options: { mode?: 'manual' | 'automati
     { id: 'usb-resource', kind: 'usb-android', platform: 'android', hostId: 'h1', deviceId: 'phone', name: 'USB phone', state: 'free', capabilities: [],
       selector: { kind: 'usb-android', hostId: 'h1', deviceId: 'phone' } },
   ];
-  const simulator = { id: 'ios-test-slot', kind: 'ios-simulator', platform: 'ios', hostId: 'h1', deviceId: 'ios-test-slot',
+  const simulator = { supportsLightweight: options.supportsLightweight, id: 'ios-test-slot', kind: 'ios-simulator', platform: 'ios', hostId: 'h1', deviceId: 'ios-test-slot',
     name: 'Test iPhone', state: 'free', capabilities: ['touch', 'keys', 'rotate', 'webdriver', 'screenshot', 'logs'],
     selector: { kind: 'ios-simulator', hostId: 'h1', deviceId: 'ios-test-slot' } };
   if (options.kind === 'ios-simulator') resources.push(simulator);
@@ -88,7 +88,7 @@ export async function fixture(page: Page, options: { mode?: 'manual' | 'automati
     const request = route.request();
     if (request.method() !== 'POST') return route.fulfill({ json: { requests: resourceRequest ? [resourceRequest] : [] } });
     const body = request.postDataJSON(); resourceRequests.push({ body, key: request.headers()['idempotency-key'] });
-    const selected = resources.find(resource => Object.entries(body.selector).every(([key, value]) => resource.selector[key as keyof typeof resource.selector] === value));
+    const selected = resources.find(resource => Object.entries(body.selector).every(([key, value]) => key === 'iosLightweight' ? resource.kind === 'ios-simulator' && options.supportsLightweight && value === true : resource.selector[key as keyof typeof resource.selector] === value));
     if (!selected || !['browser', 'ios-simulator'].includes(selected.kind)) return route.fulfill({ status: 400, json: { error: 'invalid_resource_request' } });
     Object.assign(session, { deviceKind: selected.kind, platform: selected.platform });
     if (selected.kind === 'ios-simulator') session.capabilities = simulator.capabilities;

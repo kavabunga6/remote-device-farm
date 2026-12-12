@@ -6,7 +6,6 @@ import { FeatureBoundary } from './FeatureBoundary';
 
 const AdminSessions = lazy(() => import('./AdminSessions').then(module => ({ default: module.AdminSessions })));
 const NodeManagement = lazy(() => import('./NodeManagement').then(module => ({ default: module.NodeManagement })));
-const DeviceInventory = lazy(() => import('./DeviceInventory').then(module => ({ default: module.DeviceInventory })));
 const AdminTools = lazy(() => import('./AdminTools').then(module => ({ default: module.AdminTools })));
 const ImageManagement = lazy(() => import('./ImageManagement').then(module => ({ default: module.ImageManagement })));
 const RoleManagement = lazy(() => import('./RoleManagement').then(module => ({ default: module.RoleManagement })));
@@ -33,7 +32,7 @@ export function AdminWorkspace(props: Props) {
     <section className="admin-section-panel" id={'admin-panel-' + section} aria-label={adminSections.find(item => item.id === section)?.label}>
       <FeatureBoundary key={section}>
         {section === 'sessions' && <Suspense fallback={loading}><AdminSessions {...props} /></Suspense>}
-        {section === 'nodes' && <Suspense fallback={loading}><NodeManagement hosts={props.hosts} profiles={props.profiles} onRefresh={props.onRefresh} /><DeviceInventory hosts={props.hosts} onRefresh={props.onRefresh} /></Suspense>}
+        {section === 'nodes' && <Suspense fallback={loading}><NodeManagement enabledPlatforms={props.enabledPlatforms} hosts={props.hosts} profiles={props.profiles} onRefresh={props.onRefresh} /></Suspense>}
         {(section === 'profiles' || section === 'users') && <Suspense fallback={loading}><AdminTools key={section} section={section} profiles={props.profiles} allowLocalUsers={props.allowLocalUsers} onRefresh={props.onRefresh} /></Suspense>}
         {section === 'images' && <Suspense fallback={loading}><ImageManagement hosts={props.hosts} onChanged={props.onRefresh}/></Suspense>}
         {section === 'roles' && <Suspense fallback={loading}><RoleManagement onChanged={props.onRefresh} /></Suspense>}

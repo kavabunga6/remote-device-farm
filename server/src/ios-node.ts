@@ -7,6 +7,12 @@ export function isIosOnlyNode(row: Record<string, unknown>) {
   return providers.some(provider => provider.kind === 'ios-simulator') && !providers.some(provider => provider.kind === 'emulator');
 }
 
+export function supportsLightweightIos(host: Record<string, unknown>, device: Record<string, unknown>) {
+  const metrics = host.metrics as { iosLightweight?: boolean } | undefined;
+  return device.kind === 'ios-simulator' && !!device.runtimeStatus && metrics?.iosLightweight === true &&
+    Number(String(device.osVersion).split('.')[0]) >= 26;
+}
+
 export function iosDiskSpaceBlocked(row: Record<string, unknown>, device: Record<string, unknown>) {
   if (device.kind !== 'ios-simulator') return false;
   const metrics = row.metrics as { iosStorage?: { sessionFreeGiB?: number; runtimeFreeGiB?: number } } | undefined;
