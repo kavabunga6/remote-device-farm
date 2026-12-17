@@ -14,6 +14,7 @@ import { constants as fsConstants } from 'node:fs';
 import { DockerClient, sessionNetworks } from './docker.mjs';
 import { farmRegistryPrefix, validateDriDevice, validateNvidiaXorgModuleDir, validateProfile, validateImage, validateRegistryAuth } from './config.mjs';
 import { EmulatorImages } from './emulator-images.mjs';
+import { ApksimImageBuild } from './apksim-image-build.mjs';
 import { BoundedImageBuilder } from './bounded-image-builder.mjs';
 import { resolveGpuBackend } from './docker-options.mjs';
 import { probeGpuReadiness } from './gpu-readiness.mjs';
@@ -69,6 +70,9 @@ export class AgentControl {
     this.imageValidator = new EmulatorImageValidator({ docker, agentId: config.agentId, nvidiaXorgModuleDir: config.nvidiaXorgModuleDir, driDevice: config.driDevice });
     this.imageCheckFlight = null; this.imageCheckController = null;
     this.images = new EmulatorImages({ docker: this.docker, stateDir: config.imageBuildStateDir, builder: new BoundedImageBuilder({ docker, agentId: config.agentId, stateDir: config.imageBuildStateDir, diskPath: config.imageBuildDiskPath }), verify: (image, options) => this.verifyArtifact(image, options) });
+    this.apksim = new ApksimImageBuild({ docker, builder: this.images.builder,
+      blocked: () => this.cacheCleanup || this.images.jobList().some(job => ['queued', 'building', 'validating', 'pushing', 'cancelling'].includes(job.state)),
+    });
   }
 
   async recoverImageChecks() { await this.images.builder.recover(); await this.imageValidator.recover(); }
@@ -156,10 +160,15 @@ export class AgentControl {
       case 'cameraImage': return this.withSessionLock(request.sessionId, () => this.cameraImage(request.sessionId, request.params));
       case 'emuConsole': return this.emuConsole(request.sessionId, request.args);
       case 'setPolicy': return this.serialPolicy(request.policy);
+      case 'apksimBuildStatus': return this.apksim.status();
+      case 'apksimBuild':
+        if (this.cacheCleanup) throw new Error('image_cache_busy');
+        return this.apksim.enqueue(request.acceptedTerms, request.proxy);
       case 'emulatorCatalogStatus': return this.images.catalogStatus();
       case 'emulatorCatalog': return this.images.catalog({ refresh: request.refresh, proxy: request.proxy });
       case 'emulatorBuild':
         if (this.cacheCleanup) throw new Error('image_cache_busy');
+        if (this.apksim.task) throw new Error('build_busy');
         return this.images.enqueue(request.packages, request.target, request.proxy);
       case 'emulatorCancel': return this.images.cancel(request.jobId);
       case 'prewarmImage': return this.prewarmImage(request.image, request.auth, { signal });

@@ -15254,5 +15254,57 @@
   "session.workspace.layoutSaveFailed": {
     "ru": "Не удалось сохранить раскладку.",
     "en": "Could not save the layout."
+  },
+  "apksim.description": {
+    "en": "Build the fixed Linux image for APKSim. The build downloads and verifies Google tools.",
+    "ru": "Сборка Linux-образа APKSim фиксированной версии. Сборщик скачивает и проверяет инструменты Google."
+  },
+  "apksim.localOnly": {
+    "en": "Local image only. No registry upload or device profile.",
+    "ru": "Только локальный образ. Без выгрузки в реестр и создания профиля."
+  },
+  "apksim.termsRequired": {
+    "en": "I accept the Android SDK terms.",
+    "ru": "Я принимаю условия Android SDK."
+  },
+  "apksim.termsLink": {
+    "en": "Android SDK terms",
+    "ru": "Условия Android SDK"
+  },
+  "apksim.buildLocal": {
+    "en": "Build locally",
+    "ru": "Собрать локально"
+  },
+  "apksim.idle": {
+    "en": "Ready to build",
+    "ru": "Готово к сборке"
+  },
+  "apksim.ready": {
+    "en": "Local image verified",
+    "ru": "Локальный образ проверен"
+  },
+  "apksim.failed": {
+    "en": "APKSim build failed.",
+    "ru": "Не удалось собрать APKSim."
+  },
+  "apksim.unsupported": {
+    "en": "A Linux x86_64 builder is required.",
+    "ru": "Нужен узел сборки с Linux x86_64."
+  },
+  "apksim.unavailable": {
+    "en": "APKSim status is unavailable. Check the builder agent.",
+    "ru": "Статус APKSim недоступен. Проверьте агент узла сборки."
+  },
+  "apksim.product": {
+    "en": "APKSim",
+    "ru": "APKSim"
+  },
+  "apksim.api": {
+    "en": "Android API 37.0 · x86_64",
+    "ru": "Android API 37.0 · x86_64"
+  },
+  "apksim.googleTab": {
+    "en": "Google AVD",
+    "ru": "Google AVD"
   }
 }

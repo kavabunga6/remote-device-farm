@@ -3812,5 +3812,18 @@
   "session.workspace.saveLayout": "Anordnung speichern",
   "session.workspace.saveLayoutForEmulators": "Anordnung für neue Emulatoren speichern",
   "session.workspace.layoutSaved": "Anordnung für neue Emulatoren gespeichert.",
-  "session.workspace.layoutSaveFailed": "Die Anordnung konnte nicht gespeichert werden."
+  "session.workspace.layoutSaveFailed": "Die Anordnung konnte nicht gespeichert werden.",
+  "apksim.description": "Erstellt das Linux-Image für APKSim in einer festen Version. Die Google-Werkzeuge werden heruntergeladen und geprüft.",
+  "apksim.localOnly": "Nur lokales Image. Kein Registry-Upload und kein Geräteprofil.",
+  "apksim.termsRequired": "Ich akzeptiere die Android-SDK-Bedingungen.",
+  "apksim.termsLink": "Android-SDK-Bedingungen",
+  "apksim.buildLocal": "Lokal erstellen",
+  "apksim.idle": "Bereit zum Erstellen",
+  "apksim.ready": "Lokales Image geprüft",
+  "apksim.failed": "APKSim konnte nicht erstellt werden.",
+  "apksim.unsupported": "Ein Linux-x86_64-Buildknoten ist erforderlich.",
+  "apksim.unavailable": "APKSim-Status nicht verfügbar. Prüfen Sie den Build-Agenten.",
+  "apksim.product": "APKSim",
+  "apksim.api": "Android API 37.0 · x86_64",
+  "apksim.googleTab": "Google AVD"
 }

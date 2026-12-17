@@ -104,6 +104,49 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /api/admin/emulator-images/apksim:
+    get:
+      operationId: getApksimLocalBuild
+      tags: [Emulator images]
+      summary: Read the configured builder's local APKSim image status
+      x-permission: images.view
+      responses:
+        "200":
+          description: Current local status without starting any build or loading the Google AVD catalog.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApksimLocalBuild" }
+    post:
+      operationId: buildApksimLocally
+      tags: [Emulator images]
+      summary: Build the fixed APKSim image on the configured Linux x86_64 builder
+      x-permission: images.build
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [acceptedTerms]
+              properties:
+                acceptedTerms: { type: boolean, enum: [true] }
+      responses:
+        "202":
+          description: The local build is active. No registry upload or profile is created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApksimLocalBuild" }
+        "200":
+          description: Existing local image or builder status that prevented starting a build.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApksimLocalBuild" }
+        default:
+          description: Authorization, consent, builder connectivity or image status error.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/admin/emulator-images/catalog-status:
     get:
       operationId: getCatalogLoadStatus
@@ -5083,6 +5126,24 @@ components:
         type: string
         format: uuid
   schemas:
+    ApksimLocalBuild:
+      type: object
+      required: [phase, builder]
+      properties:
+        phase:
+          type: string
+          enum: [idle, busy, building, ready, failed, unconfigured, offline, unsupported, unavailable]
+        builder:
+          type: object
+          nullable: true
+          required: [id, name]
+          properties:
+            id: { type: string }
+            name: { type: string }
+        image: { type: string, description: Local Docker tag }
+        imageId: { type: string, description: "Verified local Docker image ID, not a registry digest" }
+        stage: { type: string, enum: [preparing, starting, building, importing] }
+        errorCode: { type: string, description: A sanitized diagnostic code }
     OutboundProxyResponse:
       type: object
       additionalProperties: false

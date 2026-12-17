@@ -123,6 +123,39 @@ export function registerImageRoutes(app: Express, context: ServerContext, worker
     });
   }));
 
+  // APKSim builds locally on the configured image builder. They do not use
+  // the Google AVD catalog, registry credentials or profile provisioning.
+  app.get('/api/admin/emulator-images/apksim', requireAuth, requireAdmin, route(async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const builder = await builderHost(pool, hub, false);
+    if (!builder || !hub.hasAgent(builder.id)) {
+      res.json({ builder, phase: builder ? 'offline' : 'unconfigured' });
+      return;
+    }
+    const result = await hub.command(builder.id, builder.id, 'apksim-build-status', {}, 10_000)
+      .catch(() => ({ phase: 'unavailable' }));
+    await revalidateRequestAuth(context, req, res);
+    res.json({ ...result, builder });
+  }));
+
+  app.post('/api/admin/emulator-images/apksim', requireAuth, requireAdmin, route(async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.body || Array.isArray(req.body) || Object.keys(req.body).length !== 1 || req.body.acceptedTerms !== true) {
+      throw new ApiError(400, 'apksim_terms_required', uiMessage('apksim.termsRequired'));
+    }
+    const builder = await builderHost(pool, hub, false);
+    if (!builder) throw new ApiError(409, 'no_image_builder', uiMessage('ui.51073b594baa', {}, 'en'));
+    if (!hub.hasAgent(builder.id)) throw new ApiError(503, 'image_builder_offline', uiMessage('catalog.offline'));
+    const proxy = await outboundProxyFor(pool, config.secretsKey);
+    await revalidateRequestAuth(context, req, res);
+    const result = await hub.command(builder.id, builder.id, 'apksim-build', { acceptedTerms: true, proxy }, 12_000)
+      .catch(() => { throw new ApiError(502, 'apksim_build_status_unavailable', uiMessage('apksim.unavailable')); });
+    if (result.phase === 'building') await recordAuditEvent(pool, {
+      action: 'apksim_image.local_build_requested', actor: current(res).user, targetType: 'host', targetId: builder.id,
+    }).catch(() => {});
+    res.status(result.phase === 'building' ? 202 : 200).json({ ...result, builder });
+  }));
+
   // Status polling never rebuilds the SDK catalog. Pin reads to the original
   // builder, including when the administrator selects a different one.
   async function buildSnapshot(hostId: unknown, jobId?: string) {

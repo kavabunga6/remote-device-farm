@@ -460,3 +460,42 @@ for (const [theme, width, fontScale, language] of [
   expect(boundaries.buttonHeight).toBeGreaterThanOrEqual(width < 760 ? 44 : 40);
   await page.screenshot({ path: capturePath(`build-log-${theme}-${width}-${fontScale}-${language}.png`) });
 });
+
+test('APKSim tab builds locally even while the Google AVD catalog fails', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 840 });
+  await page.route(catalogRoute, route => route.fulfill({ status: 502, json: { error: 'catalog_load_failed' } }));
+  await page.route('**/api/admin/emulator-images/catalog-status', route => route.fulfill({ json: { phase: 'failed', builder: catalog.builder } }));
+  let state = 'idle', posts = 0;
+  const image = 'rdf-apksim:37.0-preview-test';
+  const imageId = 'sha256:' + 'a'.repeat(64);
+  await page.route('**/api/admin/emulator-images/apksim', async route => {
+    if (route.request().method() === 'POST') {
+      posts++;
+      expect(route.request().postDataJSON()).toEqual({ acceptedTerms: true });
+      state = 'building';
+      await route.fulfill({ status: 202, json: { phase: state, stage: 'building', builder: catalog.builder, image } });
+      state = 'ready';
+      return;
+    }
+    await route.fulfill({ json: { phase: state, builder: catalog.builder, image, ...(state === 'ready' ? { imageId } : {}) } });
+  });
+  await page.goto('/#/admin/profiles');
+  await page.getByRole('button', { name: 'Каталог образов', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Каталог образов Google', exact: true });
+  await expect(dialog.getByRole('tab', { name: 'Google AVD' })).toHaveAttribute('aria-selected', 'true');
+  await expect(dialog.getByRole('button', { name: 'Повторить загрузку' })).toBeVisible();
+  await dialog.getByRole('tab', { name: 'Google AVD' }).focus();
+  await page.keyboard.press('ArrowRight');
+  const panel = dialog.getByRole('tabpanel', { name: 'APKSim', exact: true });
+  await expect(panel).toBeVisible();
+  const build = panel.getByRole('button', { name: 'Собрать локально' });
+  await expect(build).toBeDisabled();
+  await panel.getByRole('checkbox', { name: 'Я принимаю условия Android SDK.' }).check();
+  await expect(build).toBeEnabled();
+  await build.click();
+  await expect(panel.getByRole('status')).toContainText('Локальный образ проверен');
+  await expect(panel.getByRole('status')).toContainText(image);
+  await expect(panel.getByRole('status')).toContainText(imageId);
+  expect(posts).toBe(1);
+  expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+});

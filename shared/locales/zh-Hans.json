@@ -3812,5 +3812,18 @@
   "session.workspace.saveLayout": "保存布局",
   "session.workspace.saveLayoutForEmulators": "为新模拟器保存布局",
   "session.workspace.layoutSaved": "已为新模拟器保存布局。",
-  "session.workspace.layoutSaveFailed": "无法保存布局。"
+  "session.workspace.layoutSaveFailed": "无法保存布局。",
+  "apksim.description": "构建固定版本的 APKSim Linux 镜像，下载并验证 Google 工具。",
+  "apksim.localOnly": "仅在本地保留镜像，不上传到镜像仓库，也不创建设备配置。",
+  "apksim.termsRequired": "我接受 Android SDK 条款。",
+  "apksim.termsLink": "Android SDK 条款",
+  "apksim.buildLocal": "在本地构建",
+  "apksim.idle": "可以开始构建",
+  "apksim.ready": "本地镜像已验证",
+  "apksim.failed": "APKSim 构建失败。",
+  "apksim.unsupported": "需要 Linux x86_64 构建节点。",
+  "apksim.unavailable": "无法获取 APKSim 状态。请检查构建节点代理。",
+  "apksim.product": "APKSim",
+  "apksim.api": "Android API 37.0 · x86_64",
+  "apksim.googleTab": "Google AVD"
 }
