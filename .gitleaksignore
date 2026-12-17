@@ -1,2 +1,7 @@
 # Synthetic PEM redaction fixture in this historical test commit; no real key.
 e1f43377a8d4c66a3b96892f14ff970f313fff6c:agent/src/session-diagnostics.test.mjs:private-key:42
+
+# Historical labelKey identifiers verified against shared locale dictionaries; not credentials.
+1a823d9776c2ef9785dbb6c90d6f38f30ee38377:frontend/src/android-session-tools.ts:generic-api-key:9
+1a823d9776c2ef9785dbb6c90d6f38f30ee38377:frontend/src/android-session-tools.ts:generic-api-key:10
+1a823d9776c2ef9785dbb6c90d6f38f30ee38377:frontend/src/android-session-tools.ts:generic-api-key:11
