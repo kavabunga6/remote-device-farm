@@ -4,7 +4,7 @@
   "components": [
     {
       "component": "server",
-      "lockSha256": "cba1ce2b7b19175da74d7cd60e96cde603ddf794a8be5b50190dce7ae1bd1dd0",
+      "lockSha256": "72cdd4c9af897f31c607455ca31a3918b856c5615de45d0082f90366c9fccc89",
       "packages": [
         {
           "name": "accepts",
@@ -448,7 +448,7 @@
         },
         {
           "name": "ws",
-          "version": "8.22.0",
+          "version": "8.23.3",
           "license": "MIT"
         },
         {
@@ -460,7 +460,7 @@
     },
     {
       "component": "agent",
-      "lockSha256": "342b8ac498acaa3301bb83acd1c56f7a92907f5fab655c09721f54caeeb9b226",
+      "lockSha256": "9288c48fc82a48e8b10ea13838d6ba2aa1ae190f9f1fb74a79503474f4ee24f5",
       "packages": [
         {
           "name": "@fidm/asn1",
@@ -674,7 +674,7 @@
         },
         {
           "name": "ws",
-          "version": "8.22.0",
+          "version": "8.23.3",
           "license": "MIT"
         }
       ]
@@ -712,7 +712,7 @@
     },
     {
       "component": "examples/appium",
-      "lockSha256": "d7c2b1d681f80c4651b17e8a6b60e04c2d36ae639b329f3603e215e58ca956d7",
+      "lockSha256": "291aa87a2f6c989c6139d7648f2c358401aab691d868466513dfba3e5346b686",
       "packages": [
         {
           "name": "@appium/base-driver",
@@ -916,7 +916,7 @@
         },
         {
           "name": "@isaacs/nonrecursive-glob-match",
-          "version": "1.1.0",
+          "version": "1.1.4",
           "license": "BlueOak-1.0.0"
         },
         {
@@ -1166,7 +1166,7 @@
         },
         {
           "name": "brace-expansion",
-          "version": "5.0.12",
+          "version": "5.1.6",
           "license": "MIT"
         },
         {
@@ -1556,7 +1556,7 @@
         },
         {
           "name": "glob",
-          "version": "14.0.2",
+          "version": "14.0.6",
           "license": "BlueOak-1.0.0"
         },
         {
@@ -1826,7 +1826,7 @@
         },
         {
           "name": "minimatch",
-          "version": "11.0.1",
+          "version": "11.0.15",
           "license": "BlueOak-1.0.0"
         },
         {
@@ -2086,7 +2086,7 @@
         },
         {
           "name": "semver",
-          "version": "7.8.5",
+          "version": "7.8.6",
           "license": "ISC"
         },
         {
@@ -2411,7 +2411,7 @@
         },
         {
           "name": "ws",
-          "version": "8.21.3",
+          "version": "8.23.3",
           "license": "MIT"
         },
         {
@@ -2463,7 +2463,7 @@
     },
     {
       "component": "integrations/mcp",
-      "lockSha256": "627a6fe105091cd16fcdd2aaf75322ed727d8775df5ff338d76a53e9bbeb9ee8",
+      "lockSha256": "ae76fd2da68961080631ba23dd685fbe308fb110a35ca2deba12919c54354260",
       "packages": [
         {
           "name": "@hono/node-server",
@@ -2557,7 +2557,7 @@
         },
         {
           "name": "cross-spawn",
-          "version": "7.0.6",
+          "version": "7.1.2",
           "license": "MIT"
         },
         {
