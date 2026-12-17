@@ -102,3 +102,9 @@ proxy bypass, and APT repository refresh through NO_PROXY with an unreachable co
 APT bypass uses an explicit host matcher to avoid release-dependent suffix and wildcard behavior.
 **Not tested:** corporate TLS interception, corporate CA installation
 and a complete emulator image build through that proxy.
+
+### Обновление scrcpy-сервера до 5.1
+
+Образ агента закрепляет [scrcpy 5.1](https://github.com/Genymobile/scrcpy/releases/tag/v5.1) и SHA-256 серверного файла. Сопоставлены форматы медиазаголовка и управляющих сообщений с исходниками v5.1; отправка видео и звука в этой версии имеет тайм-аут. Приведённые выше живые проверки не относятся автоматически к 5.1.
+
+Перед раскаткой на все узлы: обновить один свободный тестовый агент; проверить обычный AVD (первый кадр, поворот, тап, текст, Opus / AAC, повторное подключение и освобождение аренды). При неудаче вернуть прежний образ агента. Обновление относится к обычному Android; APKSim не поддерживает серверный запуск через `app_process`.

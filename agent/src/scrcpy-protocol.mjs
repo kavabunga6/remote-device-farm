@@ -1,8 +1,8 @@
 import { agentMessage } from './messages.mjs';
 import net from 'node:net';
 
-const SCRCPY_VERSION = '4.1';
-export const RESET_VIDEO_CONTROL_MESSAGE = Buffer.from([17]); // scrcpy v4.1 RESET_VIDEO
+const SCRCPY_VERSION = '5.1';
+export const RESET_VIDEO_CONTROL_MESSAGE = Buffer.from([17]); // scrcpy v5.1 RESET_VIDEO
 
 export function scrcpyServerArgs(serial, deviceServerPath, scid, audioCodec, audioOnly = false) {
   if (audioOnly) return ['-s', serial, 'shell', 'CLASSPATH=' + deviceServerPath, 'app_process', '/',
@@ -96,7 +96,7 @@ export function shouldRetryAac(error) {
     /Could not create default audio encoder for opus|Failed to initialize audio\/opus/i.test(error?.message || '');
 }
 
-// scrcpy v4.1 INJECT_TOUCH_EVENT: type, action, pointer id, position,
+// scrcpy v5.1 INJECT_TOUCH_EVENT: type, action, pointer id, position,
 // fixed-point pressure and two button masks (32 bytes, network byte order).
 export function encodeTouchEvent({ action, x, y, pointerId = 0 }, width, height) {
   const actions = { down: 0, up: 1, move: 2 };
@@ -120,7 +120,7 @@ export function encodeTouchEvent({ action, x, y, pointerId = 0 }, width, height)
   return message;
 }
 
-// scrcpy v4.1 control_msg.c: INJECT_KEYCODE is 14 bytes. Send the down/up
+// scrcpy v5.1 control_msg.c: INJECT_KEYCODE is 14 bytes. Send the down/up
 // pair in one write so other input cannot leave the key pressed between them.
 export function encodeKeyPress(keyCode) {
   const code = Number(keyCode);
@@ -149,7 +149,7 @@ export function encodeTextInput(text) {
     parts = [];
     length = 0;
   };
-  // v4.1 limits each INJECT_TEXT payload to 300 bytes. Preserve complete
+  // v5.1 limits each INJECT_TEXT payload to 300 bytes. Preserve complete
   // code points and the existing 1000-character API limit without truncation.
   for (const character of text) {
     const bytes = Buffer.from(character, 'utf8');
