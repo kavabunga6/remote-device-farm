@@ -12,8 +12,8 @@ RUN mkdir -p /opt/rdf-bundletool \
     && echo "${BUNDLETOOL_SHA256}  /opt/rdf-bundletool/bundletool.jar" | sha256sum -c -
 ENV RDF_BUNDLETOOL_JAR=/opt/rdf-bundletool/bundletool.jar
 
-ARG SCRCPY_VERSION=4.1
-ARG SCRCPY_SHA256=deacb991ed2509715160ffdc7907e47b4160eb30d1566217e9047fd5b8850cae
+ARG SCRCPY_VERSION=5.1
+ARG SCRCPY_SHA256=7adb82c9634e015df3b34d7eef44a2a0fde4cd2a5d302a886e438e47f15c1739
 RUN mkdir -p /opt/scrcpy \
     && curl --fail --location --silent --show-error \
       "https://github.com/Genymobile/scrcpy/releases/download/v${SCRCPY_VERSION}/scrcpy-server-v${SCRCPY_VERSION}" \
