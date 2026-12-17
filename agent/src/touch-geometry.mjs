@@ -41,7 +41,7 @@ export async function readTouchGeometry(adb, serial, signal) {
   return parseTouchGeometry(result.stdout);
 }
 
-// scrcpy 4.1 DisplayMonitor observes real DisplayInfo size AND rotation, including
+// scrcpy DisplayMonitor observes real DisplayInfo size AND rotation, including
 // 180-degree turns with unchanged dimensions and app orientation locks. Its
 // verbose transition precedes the encoder reset. Codec session headers provide
 // a second invalidation signal even if diagnostic output is split/delayed.

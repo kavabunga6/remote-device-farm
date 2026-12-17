@@ -65,7 +65,7 @@ test('removes its unique pushed server JAR when a stream closes', async () => {
   assert.deepEqual(calls, [['127.0.0.1:5555', ['shell', 'rm', '-f', '/data/local/tmp/rdf-scrcpy-0000002a.jar'], { timeoutMs: 5000 }]]);
 });
 
-test('encodes scrcpy v4.1 touch events with video dimensions and full finger pressure', () => {
+test('encodes scrcpy v5.1 touch events with video dimensions and full finger pressure', () => {
   const down = encodeTouchEvent({ action: 'down', x: 321, y: 654, pointerId: 0 }, 720, 1280);
   assert.equal(down.toString('hex'), '02000000000000000000000001410000028e02d00500ffff0000000000000000');
   const move = encodeTouchEvent({ action: 'move', x: 322, y: 655 }, 720, 1280);
