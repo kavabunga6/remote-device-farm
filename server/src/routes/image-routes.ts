@@ -125,8 +125,7 @@ export function registerImageRoutes(app: Express, context: ServerContext, worker
 
   // APKSim builds locally on the configured image builder. They do not use
   // the Google AVD catalog, registry credentials or profile provisioning.
-  const apksimPath = '/api/admin/emulator-images/apksim';
-  app.get(apksimPath, requireAuth, requireAdmin, route(async (req, res) => {
+  app.get('/api/admin/emulator-images/apksim', requireAuth, requireAdmin, route(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const builder = await builderHost(pool, hub, false);
     if (!builder || !hub.hasAgent(builder.id)) {
@@ -139,7 +138,7 @@ export function registerImageRoutes(app: Express, context: ServerContext, worker
     res.json({ ...result, builder });
   }));
 
-  app.post(apksimPath, requireAuth, requireAdmin, route(async (req, res) => {
+  app.post('/api/admin/emulator-images/apksim', requireAuth, requireAdmin, route(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!req.body || Array.isArray(req.body) || Object.keys(req.body).length !== 1 || req.body.acceptedTerms !== true) {
       throw new ApiError(400, 'apksim_terms_required', uiMessage('apksim.termsRequired'));
