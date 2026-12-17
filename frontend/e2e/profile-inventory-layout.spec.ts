@@ -84,3 +84,32 @@ test('profile tools return focus after import and dismiss with Escape or an outs
   await page.getByRole('searchbox', { name: 'Найти профиль', exact: true }).click();
   await expect(page.locator('.admin-profile-tools')).not.toHaveAttribute('open');
 });
+
+test('profile table does not resize on primary hover or keyboard focus', async ({ page }) => {
+  await page.setViewportSize({ width: 2048, height: 1100 });
+  await page.route(/\/api\/(admin\/)?profiles$/, route => route.fulfill({ json: { profiles } }));
+  await page.goto('/#/admin/profiles');
+  const table = page.locator('.admin-profiles-table');
+  const row = table.locator('.admin-profile-row').nth(8);
+  const primary = row.locator('.card-primary-action');
+  await expect(primary).toBeEnabled();
+  await page.evaluate(() => document.fonts.ready);
+  await page.mouse.move(2, 2);
+  const metrics = () => table.evaluate(element => {
+    const rects = [...element.querySelectorAll('thead th, .admin-profile-row > td')];
+    return [element, ...rects].map(node => {
+      const {x, y, width, height} = node.getBoundingClientRect();
+      return [x,y,width,height].map(value => Math.round(value * 8) / 8);
+    });
+  });
+  const before = await metrics();
+  await primary.hover();
+  expect(await primary.evaluate(button => button.matches(':hover'))).toBe(true);
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  expect(await metrics()).toEqual(before);
+  await page.mouse.move(2, 2);
+  await page.keyboard.press('Tab');
+  await primary.focus();
+  await expect(primary).toBeFocused();
+  expect(await metrics()).toEqual(before);
+});
