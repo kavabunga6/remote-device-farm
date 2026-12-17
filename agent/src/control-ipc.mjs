@@ -32,7 +32,7 @@ function validateBuildRequest(request) {
 
 export function validateControlRequest(request) {
   if (!request || typeof request !== 'object' || Array.isArray(request) ||
-      typeof request.op !== 'string' || !['hostInfo', 'recover', 'inventory', 'start', 'stop', 'diagnostics', 'containerPerformance', 'setEgress', 'emuConsole', 'networkInspector', 'cameraImage', 'setPolicy', 'emulatorCatalog', 'emulatorCatalogStatus', 'emulatorBuild', 'emulatorCancel', 'emulatorJobs', 'prewarmImage', 'imageCache', 'imageCacheRemove'].includes(request.op)) {
+      typeof request.op !== 'string' || !['hostInfo', 'recover', 'inventory', 'start', 'stop', 'diagnostics', 'containerPerformance', 'setEgress', 'emuConsole', 'networkInspector', 'cameraImage', 'setPolicy', 'apksimBuildStatus', 'apksimBuild', 'emulatorCatalog', 'emulatorCatalogStatus', 'emulatorBuild', 'emulatorCancel', 'emulatorJobs', 'prewarmImage', 'imageCache', 'imageCacheRemove'].includes(request.op)) {
     throw new Error(diagnostic('control-ipc.6b12683987'));
   }
   const fields = {
@@ -45,6 +45,7 @@ export function validateControlRequest(request) {
     cameraImage: ['op', 'sessionId', 'params'], networkInspector: ['op', 'sessionId', 'params'],
     setPolicy: ['op', 'policy'],
     prewarmImage: ['op', 'image', 'auth'],
+    apksimBuildStatus: ['op'], apksimBuild: ['op', 'acceptedTerms', 'proxy'],
     emulatorCatalogStatus: ['op'], emulatorCatalog: ['op', 'refresh', 'proxy'], emulatorBuild: ['op', 'packages', 'target', 'proxy'], emulatorJobs: ['op', 'acknowledged', 'jobId'], emulatorCancel: ['op', 'jobId'],
   }[request.op];
   if (Object.keys(request).some((key) => !fields.includes(key)) ||
@@ -69,7 +70,8 @@ export function validateControlRequest(request) {
     if (typeof request.image !== 'string' || request.image.length > 256 || !/@sha256:[0-9a-f]{64}$/.test(request.image)) throw new Error(diagnostic('control-ipc.75deb7947f'));
     validateRegistryAuth(request.auth);
   }
-  if (['emulatorBuild', 'emulatorCatalog'].includes(request.op)) validateOutboundProxy(request.proxy);
+  if (request.op === 'apksimBuild' && request.acceptedTerms !== true) throw new Error('apksim_terms_required');
+  if (['apksimBuild', 'emulatorBuild', 'emulatorCatalog'].includes(request.op)) validateOutboundProxy(request.proxy);
   if (request.op === 'emulatorBuild') validateBuildRequest(request);
   if (request.op === 'emulatorCancel' && (typeof request.jobId !== 'string' || !/^[a-zA-Z0-9-]{1,64}$/.test(request.jobId))) throw new Error(diagnostic('control-ipc.fbbcc8cdb5'));
   if (request.op === 'emulatorJobs' && request.jobId !== undefined && (typeof request.jobId !== 'string' || !/^[a-zA-Z0-9-]{1,64}$/.test(request.jobId))) throw new Error(diagnostic('control-ipc.bd727c5d26'));
@@ -164,6 +166,8 @@ export class ControlClient {
   emuConsole(sessionId, args) { return this.request('emuConsole', { sessionId, args }, 30_000); }
   setPolicy(policy) { return this.request('setPolicy', { policy }); }
   // The first catalog call builds the sdkmanager tools image, which takes a few minutes.
+  apksimBuildStatus() { return this.request('apksimBuildStatus', {}, 10_000); }
+  apksimBuild(acceptedTerms, proxy) { return this.request('apksimBuild', { acceptedTerms, ...(proxy ? { proxy } : {}) }, 10_000); }
   emulatorCatalogStatus() { return this.request('emulatorCatalogStatus', {}, 10_000); }
   emulatorCatalog(refresh = false, proxy) { return this.request('emulatorCatalog', { refresh, ...(proxy ? { proxy } : {}) }, 15 * 60_000); }
   emulatorBuild(packages, target, proxy) { return this.request('emulatorBuild', { packages, target, ...(proxy ? { proxy } : {}) }, 60_000); }

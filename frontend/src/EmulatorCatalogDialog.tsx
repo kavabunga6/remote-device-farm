@@ -9,6 +9,7 @@ import { useAdminDialog } from './useAdminDialog';
 import { imagesApi, type BuildJob, type CatalogImage, type ImageCatalog, type ImagePrewarmJob, type RegistrySettings } from './images-api';
 import { useNotifications } from './notifications';
 import './EmulatorCatalogDialog.css';
+import { ApksimBuildPanel } from './ApksimBuildPanel';
 import { CatalogLoading, CatalogLoadFailure } from './CatalogLoading';
 import { BuildJobDetails } from './BuildJobDetails';
 import { useBuildMonitor } from './useBuildMonitor';
@@ -53,6 +54,7 @@ const imageName = (image: CatalogImage) => {
  */
 export function EmulatorCatalogDialog({ onClose, onChanged }: { onClose: () => void; onChanged: () => void }) {
   const can = useAccess();
+  const [tab, setTab] = useState<'google' | 'apksim'>('google');
   const { notify, notifyError } = useNotifications();
   const [prewarmJobs, setPrewarmJobs] = useState<ImagePrewarmJob[]>([]);
   const [catalog, setCatalog] = useState<ImageCatalog | null>(null);
@@ -261,10 +263,25 @@ export function EmulatorCatalogDialog({ onClose, onChanged }: { onClose: () => v
   return <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && (!busy || loading)) onClose(); }}>
     <div className="modal emulator-catalog" ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="emulator-catalog-heading">
       <div className="modal-top"><div><h2 id="emulator-catalog-heading">{t('ui.fc2f4f308632')}</h2>
-        <p className="modal-description">{t('catalog.description')}</p></div>
+        <p className="modal-description">{tab === 'google' ? t('catalog.description') : t('apksim.localOnly')}</p></div>
         <button type="button" className="icon-button" aria-label={t('ui.a7a4033657e8')} onClick={onClose} disabled={busy && !loading}><Icon name="close" size={19}/></button></div>
 
-      <div className="emulator-catalog-body" aria-busy={loading}>
+      <div className="emulator-catalog-tabs" role="tablist" aria-labelledby="emulator-catalog-heading">
+        {(['google', 'apksim'] as const).map(item => <button key={item} type="button" role="tab"
+          id={'catalog-tab-' + item} aria-controls={'catalog-panel-' + item} aria-selected={tab === item}
+          tabIndex={tab === item ? 0 : -1} onClick={() => setTab(item)}
+          onKeyDown={event => {
+            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+            event.preventDefault();
+            const next = event.key === 'Home' ? 'google' : event.key === 'End' ? 'apksim' : item === 'google' ? 'apksim' : 'google';
+            setTab(next);
+            document.getElementById('catalog-tab-' + next)?.focus();
+          }}>{item === 'google' ? t('apksim.googleTab') : t('apksim.product')}</button>)}
+      </div>
+      <div id="catalog-panel-apksim" role="tabpanel" aria-labelledby="catalog-tab-apksim" className="emulator-apksim-body" hidden={tab !== 'apksim'}>
+        {tab === 'apksim' && <ApksimBuildPanel canBuild={can('images.build')}/>}
+      </div>
+      <div id="catalog-panel-google" role="tabpanel" aria-labelledby="catalog-tab-google" className="emulator-catalog-body" aria-busy={loading} hidden={tab !== 'google'}>
         {loading ? <CatalogLoading /> : !catalog && error ? <CatalogLoadFailure error={error} onRetry={() => { setLoading(true); void load(); }} /> : <>
         <details className="emulator-catalog-settings" open={settingsOpen} onToggle={event => setSettingsOpen((event.currentTarget as HTMLDetailsElement).open)}>
           <summary>
@@ -377,10 +394,10 @@ export function EmulatorCatalogDialog({ onClose, onChanged }: { onClose: () => v
       </div>
 
       <div className="emulator-catalog-footer">
-        <span role="status" aria-live="polite">{loading ? t('catalog.loading') : !catalog && error ? t('catalog.failed') : buildSending ? t('ui.c792aacee413') : selected.size ? t('copy.EmulatorCatalogDialog.a4179242', { p0: selected.size }) : building ? t('ui.a559dbfa4ef0') : t('ui.25cb2b3deb7d')}</span>
+        <span role="status" aria-live="polite">{tab === 'apksim' ? t('apksim.localOnly') : loading ? t('catalog.loading') : !catalog && error ? t('catalog.failed') : buildSending ? t('ui.c792aacee413') : selected.size ? t('copy.EmulatorCatalogDialog.a4179242', { p0: selected.size }) : building ? t('ui.a559dbfa4ef0') : t('ui.25cb2b3deb7d')}</span>
         <div className="modal-actions">
           <button type="button" className="button outline" onClick={onClose} disabled={busy && !loading}>{t('ui.a7a4033657e8')}</button>
-          {!loading && catalog && <button type="button" className="button primary emulator-catalog-build" disabled={!can('images.build') || busy || !ready || !selected.size} aria-busy={buildSending} onClick={() => void build()}>{buildSending ? <><span className="mini-spinner" aria-hidden="true"/>{t('ui.b9516a6281a2')}</> : <>{t('ui.c26ebde0601b')}{selected.size ? ' (' + selected.size + ')' : ''}</>}</button>}
+          {tab === 'google' && !loading && catalog && <button type="button" className="button primary emulator-catalog-build" disabled={!can('images.build') || busy || !ready || !selected.size} aria-busy={buildSending} onClick={() => void build()}>{buildSending ? <><span className="mini-spinner" aria-hidden="true"/>{t('ui.b9516a6281a2')}</> : <>{t('ui.c26ebde0601b')}{selected.size ? ' (' + selected.size + ')' : ''}</>}</button>}
         </div>
       </div>
     </div>

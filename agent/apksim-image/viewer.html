@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Remote Device Farm · APKSim</title>
+<style>body{background:#121722;color:#edf2f7;font:16px system-ui;margin:1.2rem}form{display:flex;gap:.5rem;flex-wrap:wrap}input,button{padding:.45rem .7rem;font:inherit}img{margin-top:1rem;display:block;max-height:75vh;max-width:100%;width:auto;touch-action:none;user-select:none}#hint{color:#acbee0}</style>
+<h1>APKSim</h1>
+<form id="connect"><input name="token" type="password" placeholder="Токен аренды" required autocomplete="off"><button>Подключиться</button></form>
+<p id="hint" role="status">Введите токен. APK должен быть запущен через ADB.</p>
+<img id="frame" alt="Экран приложения" draggable="false" hidden>
+<script>
+const form=document.querySelector('#connect'),hint=document.querySelector('#hint'),img=document.querySelector('#frame');
+let token='', generation=0, url=null, start=null, busy=false;
+function options(){return {headers:{Authorization:'Bearer '+token},cache:'no-store',signal:AbortSignal.timeout(6000)}}
+form.addEventListener('submit',async e=>{
+ e.preventDefault();token=form.elements.token.value;form.reset();const epoch=++generation;
+ img.hidden=true;
+ while(epoch===generation){
+  if(!busy)try{
+   const r=await fetch('/v1/frame.png',options());
+   if(epoch!==generation)return;
+   if(r.status===401){hint.textContent='Токен не принят.';break}
+   if(r.ok){const next=URL.createObjectURL(await r.blob());if(epoch!==generation){URL.revokeObjectURL(next);return}const old=url;url=next;img.src=next;img.hidden=false;if(old)URL.revokeObjectURL(old);hint.textContent='Нажмите или проведите по экрану.'}
+   else if(r.status!==429)hint.textContent='Кадр недоступен. Проверьте, что приложение запущено.';
+  }catch{if(epoch===generation)hint.textContent='Связь с APKSim прервана.'}
+  await new Promise(r=>setTimeout(r,350));
+ }
+});
+function point(e){const r=img.getBoundingClientRect();return {x:Math.min(img.naturalWidth-1,Math.max(0,Math.floor((e.clientX-r.left)*img.naturalWidth/r.width))),y:Math.min(img.naturalHeight-1,Math.max(0,Math.floor((e.clientY-r.top)*img.naturalHeight/r.height)))}}
+img.addEventListener('pointerdown',e=>{if(!e.isPrimary||e.button!==0||busy||!img.naturalWidth)return;start=point(e);img.setPointerCapture(e.pointerId)});
+img.addEventListener('pointercancel',()=>start=null);
+img.addEventListener('pointerup',async e=>{
+ if(!e.isPrimary||!start||busy)return;
+ const from=start,to=point(e);start=null;
+ const op=Math.hypot(to.x-from.x,to.y-from.y)<12?{op:'tap',...to}:{op:'swipe',x1:from.x,y1:from.y,x2:to.x,y2:to.y};
+ const init=options();init.headers['Content-Type']='application/json';
+ busy=true;
+ try{await fetch('/v1/input',{...init,method:'POST',body:JSON.stringify(op)})}catch{}finally{busy=false}
+});
+</script>
+</html>

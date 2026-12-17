@@ -77,3 +77,9 @@ GPU выбирается **при запуске**, по возможностя�
 Новые сборки до публикации проверяют загрузку Android, ADB-авторизацию и все сгенерированные форм-факторы. Для стороннего образа такую проверку выполняет администратор отдельно. Digest не подтверждает надёжность автора образа: ограничивайте источники через `AGENT_ALLOWED_IMAGE_PREFIXES`.
 
 Каждая сессия получает отдельный контейнер и writable layer. После завершения контейнер и его анонимные тома удаляются; слот не освобождается при неподтверждённой очистке. Физические устройства возвращаются в выдачу только после полной проверенной очистки.
+
+## APKSim preview: local image only
+
+In the Google image catalog dialog, open **APKSim**, review the Android SDK terms and choose **Build locally**. It builds the fixed **Android API 37.0, x86_64** preview on the designated Linux x86_64 image-builder node. No AVD catalog access is needed. The fixed build recipe downloads and verifies Google's tooling on that node, and the same resource-bounded worker used for AVD prevents concurrent builds.
+
+The result is a tagged Docker image on that node only. The tab verifies the recipe label, architecture and local image ID. It does not publish to any registry, provision a device profile or launch an APKSim session. A ready image is not evidence that a session or live screen works; APKSim is not interchangeable with AVD and is not launched using stock scrcpy.

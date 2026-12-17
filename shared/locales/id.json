@@ -3812,5 +3812,18 @@
   "session.workspace.saveLayout": "Simpan tata letak",
   "session.workspace.saveLayoutForEmulators": "Simpan tata letak untuk emulator baru",
   "session.workspace.layoutSaved": "Tata letak disimpan untuk emulator baru.",
-  "session.workspace.layoutSaveFailed": "Tata letak tidak dapat disimpan."
+  "session.workspace.layoutSaveFailed": "Tata letak tidak dapat disimpan.",
+  "apksim.description": "Buat image Linux APKSim dengan versi tetap. Alat Google diunduh dan diverifikasi.",
+  "apksim.localOnly": "Hanya image lokal. Tidak ada unggahan ke registri atau profil perangkat.",
+  "apksim.termsRequired": "Saya menerima persyaratan Android SDK.",
+  "apksim.termsLink": "Persyaratan Android SDK",
+  "apksim.buildLocal": "Buat secara lokal",
+  "apksim.idle": "Siap dibuat",
+  "apksim.ready": "Image lokal terverifikasi",
+  "apksim.failed": "APKSim gagal dibuat.",
+  "apksim.unsupported": "Diperlukan node build Linux x86_64.",
+  "apksim.unavailable": "Status APKSim tidak tersedia. Periksa agen build.",
+  "apksim.product": "APKSim",
+  "apksim.api": "Android API 37.0 · x86_64",
+  "apksim.googleTab": "Google AVD"
 }

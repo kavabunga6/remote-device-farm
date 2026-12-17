@@ -3812,5 +3812,18 @@
   "session.workspace.saveLayout": "लेआउट सहेजें",
   "session.workspace.saveLayoutForEmulators": "नए एमुलेटर के लिए लेआउट सहेजें",
   "session.workspace.layoutSaved": "नए एमुलेटर के लिए लेआउट सहेज दिया गया।",
-  "session.workspace.layoutSaveFailed": "लेआउट सहेजा नहीं जा सका।"
+  "session.workspace.layoutSaveFailed": "लेआउट सहेजा नहीं जा सका।",
+  "apksim.description": "APKSim की निश्चित संस्करण वाली Linux इमेज बनाएँ। Google के टूल डाउनलोड और सत्यापित किए जाते हैं।",
+  "apksim.localOnly": "केवल स्थानीय इमेज। रजिस्ट्री अपलोड या डिवाइस प्रोफ़ाइल नहीं।",
+  "apksim.termsRequired": "मैं Android SDK की शर्तें स्वीकार करता हूँ।",
+  "apksim.termsLink": "Android SDK की शर्तें",
+  "apksim.buildLocal": "स्थानीय रूप से बनाएँ",
+  "apksim.idle": "बिल्ड के लिए तैयार",
+  "apksim.ready": "स्थानीय इमेज सत्यापित",
+  "apksim.failed": "APKSim बिल्ड विफल रहा।",
+  "apksim.unsupported": "Linux x86_64 बिल्ड नोड आवश्यक है।",
+  "apksim.unavailable": "APKSim की स्थिति उपलब्ध नहीं है। बिल्ड एजेंट जाँचें।",
+  "apksim.product": "APKSim",
+  "apksim.api": "Android API 37.0 · x86_64",
+  "apksim.googleTab": "Google AVD"
 }

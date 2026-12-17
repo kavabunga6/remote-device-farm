@@ -3812,5 +3812,18 @@
   "session.workspace.saveLayout": "Salvar disposição",
   "session.workspace.saveLayoutForEmulators": "Salvar a disposição para novos emuladores",
   "session.workspace.layoutSaved": "Disposição salva para novos emuladores.",
-  "session.workspace.layoutSaveFailed": "Não foi possível salvar a disposição."
+  "session.workspace.layoutSaveFailed": "Não foi possível salvar a disposição.",
+  "apksim.description": "Cria a imagem Linux do APKSim em uma versão fixa. As ferramentas do Google são baixadas e verificadas.",
+  "apksim.localOnly": "Somente imagem local. Sem envio ao registro ou criação de perfil.",
+  "apksim.termsRequired": "Aceito os termos do SDK do Android.",
+  "apksim.termsLink": "Termos do SDK do Android",
+  "apksim.buildLocal": "Compilar localmente",
+  "apksim.idle": "Pronto para compilar",
+  "apksim.ready": "Imagem local verificada",
+  "apksim.failed": "Falha ao compilar o APKSim.",
+  "apksim.unsupported": "É necessário um nó de compilação Linux x86_64.",
+  "apksim.unavailable": "Status do APKSim indisponível. Verifique o agente de compilação.",
+  "apksim.product": "APKSim",
+  "apksim.api": "Android API 37.0 · x86_64",
+  "apksim.googleTab": "Google AVD"
 }

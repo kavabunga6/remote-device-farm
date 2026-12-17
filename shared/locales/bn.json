@@ -3812,5 +3812,18 @@
   "session.workspace.saveLayout": "বিন্যাস সংরক্ষণ করুন",
   "session.workspace.saveLayoutForEmulators": "নতুন এমুলেটরের জন্য বিন্যাস সংরক্ষণ করুন",
   "session.workspace.layoutSaved": "নতুন এমুলেটরের জন্য বিন্যাস সংরক্ষিত হয়েছে।",
-  "session.workspace.layoutSaveFailed": "বিন্যাস সংরক্ষণ করা যায়নি।"
+  "session.workspace.layoutSaveFailed": "বিন্যাস সংরক্ষণ করা যায়নি।",
+  "apksim.description": "APKSim-এর নির্দিষ্ট সংস্করণের Linux ইমেজ তৈরি করুন। Google টুল ডাউনলোড ও যাচাই করা হয়।",
+  "apksim.localOnly": "শুধু স্থানীয় ইমেজ। রেজিস্ট্রিতে আপলোড বা ডিভাইস প্রোফাইল তৈরি হবে না।",
+  "apksim.termsRequired": "আমি Android SDK-এর শর্ত মেনে নিচ্ছি।",
+  "apksim.termsLink": "Android SDK-এর শর্ত",
+  "apksim.buildLocal": "স্থানীয়ভাবে তৈরি করুন",
+  "apksim.idle": "তৈরির জন্য প্রস্তুত",
+  "apksim.ready": "স্থানীয় ইমেজ যাচাই হয়েছে",
+  "apksim.failed": "APKSim তৈরি করা যায়নি।",
+  "apksim.unsupported": "Linux x86_64 বিল্ড নোড প্রয়োজন।",
+  "apksim.unavailable": "APKSim-এর অবস্থা পাওয়া যাচ্ছে না। বিল্ড এজেন্ট পরীক্ষা করুন।",
+  "apksim.product": "APKSim",
+  "apksim.api": "Android API 37.0 · x86_64",
+  "apksim.googleTab": "Google AVD"
 }

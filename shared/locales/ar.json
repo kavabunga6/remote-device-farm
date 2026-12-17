@@ -3812,5 +3812,18 @@
   "session.workspace.saveLayout": "حفظ التخطيط",
   "session.workspace.saveLayoutForEmulators": "حفظ التخطيط للمحاكيات الجديدة",
   "session.workspace.layoutSaved": "تم حفظ التخطيط للمحاكيات الجديدة.",
-  "session.workspace.layoutSaveFailed": "تعذّر حفظ التخطيط."
+  "session.workspace.layoutSaveFailed": "تعذّر حفظ التخطيط.",
+  "apksim.description": "أنشئ صورة Linux ثابتة الإصدار لـ APKSim. تُنزّل أدوات Google ويُتحقق منها.",
+  "apksim.localOnly": "صورة محلية فقط. لا رفع إلى السجل ولا إنشاء ملف جهاز.",
+  "apksim.termsRequired": "أوافق على شروط Android SDK.",
+  "apksim.termsLink": "شروط Android SDK",
+  "apksim.buildLocal": "إنشاء محلي",
+  "apksim.idle": "جاهز للإنشاء",
+  "apksim.ready": "تم التحقق من الصورة المحلية",
+  "apksim.failed": "تعذّر إنشاء APKSim.",
+  "apksim.unsupported": "يلزم استخدام عقدة بناء Linux x86_64.",
+  "apksim.unavailable": "حالة APKSim غير متاحة. تحقق من وكيل البناء.",
+  "apksim.product": "APKSim",
+  "apksim.api": "Android API 37.0 · x86_64",
+  "apksim.googleTab": "Google AVD"
 }

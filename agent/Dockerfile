@@ -37,6 +37,7 @@ COPY src ./src
 COPY licenses /usr/share/doc/remote-device-farm
 # Fixed build context of farm emulator images (built on the image builder node, see deploy/emulator/README.md).
 COPY emulator-image ./emulator-image
+COPY apksim-image ./apksim-image
 # Legacy maintenance tools; rental cleanup requires an explicit full reset/reprovision script.
 COPY scripts /opt/rdf
 RUN chown -R 0:0 /opt/rdf && chmod 0755 /opt/rdf /opt/rdf/reset-android.sh

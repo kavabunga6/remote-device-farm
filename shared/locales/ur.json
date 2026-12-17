@@ -3812,5 +3812,18 @@
   "session.workspace.saveLayout": "ترتیب محفوظ کریں",
   "session.workspace.saveLayoutForEmulators": "نئے ایمولیٹرز کے لیے ترتیب محفوظ کریں",
   "session.workspace.layoutSaved": "نئے ایمولیٹرز کے لیے ترتیب محفوظ ہو گئی۔",
-  "session.workspace.layoutSaveFailed": "ترتیب محفوظ نہیں ہو سکی۔"
+  "session.workspace.layoutSaveFailed": "ترتیب محفوظ نہیں ہو سکی۔",
+  "apksim.description": "APKSim کی ایک مقررہ ورژن والی Linux امیج بنائیں۔ Google ٹولز ڈاؤن لوڈ کر کے ان کی تصدیق کی جاتی ہے۔",
+  "apksim.localOnly": "صرف مقامی امیج۔ رجسٹری پر اپ لوڈ یا ڈیوائس پروفائل نہیں بنایا جائے گا۔",
+  "apksim.termsRequired": "میں Android SDK کی شرائط قبول کرتا ہوں۔",
+  "apksim.termsLink": "Android SDK کی شرائط",
+  "apksim.buildLocal": "مقامی طور پر بنائیں",
+  "apksim.idle": "بنانے کے لیے تیار",
+  "apksim.ready": "مقامی امیج کی تصدیق ہو گئی",
+  "apksim.failed": "APKSim نہیں بن سکا۔",
+  "apksim.unsupported": "Linux x86_64 بلڈ نوڈ درکار ہے۔",
+  "apksim.unavailable": "APKSim کی حالت دستیاب نہیں۔ بلڈ ایجنٹ چیک کریں۔",
+  "apksim.product": "APKSim",
+  "apksim.api": "Android API 37.0 · x86_64",
+  "apksim.googleTab": "Google AVD"
 }
