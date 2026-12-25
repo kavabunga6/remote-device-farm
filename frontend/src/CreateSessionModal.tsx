@@ -182,7 +182,7 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
   const [connectionOpen, setConnectionOpen] = useState(!canEditLaunch);
   const [count, setCount] = useState(1);
   const queueBatches = useRef(new Map<string, { keys: string[]; accepted: number }>());
-  const queueInput = { profileId, hostId: hostId || null, gpuMode, adbKeyId: adbKeyId || null, launchOptions };
+  const queueInput = { profileId, saveOnStop: true, hostId: hostId || null, gpuMode, adbKeyId: adbKeyId || null, launchOptions };
   const queueFingerprint = JSON.stringify(queueInput);
   const queueMode = queueCompatible || queueBatches.current.has(queueFingerprint);
   const joinQueue = async () => {

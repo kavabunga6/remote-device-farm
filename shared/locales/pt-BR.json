@@ -3857,5 +3857,19 @@
   "nodes.pool.states": "Offline: {offline} · Desativados: {disabled} · Total: {total}",
   "nodes.pool.freeOfTotal": "Livres / total",
   "nodes.pool.gpuNodes": "Nós com GPU",
-  "nodes.pool.gpuReady": "Prontos para sessões com GPU: {count}"
+  "nodes.pool.gpuReady": "Prontos para sessões com GPU: {count}",
+  "vd.choice": "Escolher ao encerrar a sessão",
+  "vd.save": "Salvar dispositivo",
+  "vd.saveAll": "Salvar dispositivos e encerrar todas as sessões",
+  "vd.discard": "Encerrar e excluir dados",
+  "vd.erase": "Excluir dados",
+  "vd.wipe": "Excluir todos os aplicativos, arquivos e configurações permanentemente?",
+  "vd.hint": "Salve o dispositivo para manter os aplicativos, arquivos e configurações. Ele aparecerá em “Telefones virtuais”.",
+  "vd.keep": "O dispositivo e seus dados permanecerão em “Telefones virtuais”.",
+  "vd.bulk": "Você pode salvar {p0} de {p1} dispositivos.",
+  "vd.decisionConflict": "O desligamento já começou. Atualize a lista de sessões.",
+  "vd.invalidDecision": "Não foi possível confirmar sua escolha para esta sessão.",
+  "vd.bulkTitle": "Encerrar todas as sessões?",
+  "vd.bulkLoss": "Encerrar todas as sessões apagará os dados dos outros emuladores temporários.",
+  "vd.recreate": "O telefone salvo será mantido. Iniciar um novo?"
 }

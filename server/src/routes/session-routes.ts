@@ -13,6 +13,7 @@ import { revalidateRequestAuth } from '../server-context.js';
 import { ApiError, boundedString, inputParams, isUuid, route, sessionJson } from '../http-common.js';
 import { withDeadlines } from '../session-lifecycle.js';
 import { parseRequestedGpuMode } from '../profile-launch.js';
+import { saveOnStop, stopWithData } from '../session-disk.js';
 import { createSession } from '../session-create.js';
 import { createDeviceSession, parseDeviceKind } from '../device-session.js';
 import { accessibleSession } from '../session-access.js';
@@ -87,14 +88,21 @@ export function registerSessionRoutes(app: Express, context: ServerContext): voi
     const requestedAdbKeyId = req.body?.adbKeyId === undefined ? undefined : parseSessionAdbKeyId(req.body.adbKeyId);
     const rawLabel = req.body?.label;
     const label = typeof rawLabel === 'string' ? rawLabel.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 60) || null : null;
-    const id = await createSession(context, current(res).user, { hostId, profileId, gpuMode, launchOptions, adbKeyId: requestedAdbKeyId, label, leaseTtlSeconds });
+    const id = await createSession(context, current(res).user, { hostId, profileId, gpuMode, launchOptions, adbKeyId: requestedAdbKeyId, label, leaseTtlSeconds, saveOnStop: saveOnStop(req.body?.saveOnStop) });
     res.status(202).json({ session: await ownedSession(id, current(res)) });
   }));
 
   async function stopSession(req: Request, res: Response, force: boolean): Promise<void> {
-    const context = current(res);
-    if (force && !hasPermission(context.user, 'sessions.manageAll')) throw new ApiError(403, 'forbidden', uiMessage('ui.031cc7a3ec82', {}, 'en'));
-    const session = await ownedSession(req.params.id!, context);
+    const auth = current(res);
+    if (force && !hasPermission(auth.user, 'sessions.manageAll')) throw new ApiError(403, 'forbidden', uiMessage('ui.031cc7a3ec82', {}, 'en'));
+    const session = await ownedSession(req.params.id!, auth);
+    const hasBody = Boolean(req.get('transfer-encoding')) || Number(req.get('content-length')) > 0;
+    if (!force && hasBody && !req.is('application/json')) {
+      throw new ApiError(415, 'invalid_disk_decision', uiMessage('vd.invalidDecision'));
+    }
+    const decision = !force && req.body != null &&
+      (typeof req.body !== 'object' || Array.isArray(req.body) || Object.keys(req.body).length > 0);
+    if (decision) await stopWithData(context, session, auth.user, req.body);
     if (['stopped', 'failed'].includes(session.state)) {
       await hub.releaseSession(session.id);
       res.json({ ok: true, id: session.id, released: true });
@@ -102,7 +110,7 @@ export function registerSessionRoutes(app: Express, context: ServerContext): voi
     }
     // Persist acceptance before responding. A process restart or disconnected
     // agent can recover this request from the stopping row on hello/heartbeat.
-    await pool.query(`UPDATE sessions SET state='stopping' WHERE id=$1 AND state IN ('starting','running')`, [session.id]);
+    if (!decision) await pool.query(`UPDATE sessions SET state='stopping' WHERE id=$1 AND state IN ('starting','running')`, [session.id]);
     hub.stopSession(session.hostId, session.id, force || session.state === 'starting');
     res.status(202).json({ ok: true, id: session.id, accepted: true, released: false });
   }

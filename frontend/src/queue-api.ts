@@ -46,7 +46,7 @@ export const EVENT_LABELS: Record<NotificationKind, string> = {
 
 export const queueApi = {
   list: (signal?: AbortSignal) => apiRequest<{ entries: QueueEntry[]; maxEntries: number }>('/queue', { signal }),
-  join: (input: { profileId: string; hostId?: string | null; label?: string; gpuMode?: 'software' | 'nvidia'; diskGb?: number; sdcardGb?: number; adbKeyId?: string | null; launchOptions?: SessionLaunchOptions }, requestKey?: string) =>
+  join: (input: { profileId: string; saveOnStop?: boolean; hostId?: string | null; label?: string; gpuMode?: 'software' | 'nvidia'; diskGb?: number; sdcardGb?: number; adbKeyId?: string | null; launchOptions?: SessionLaunchOptions }, requestKey?: string) =>
     apiRequest<{ id: string; expiresAt: string }>('/queue', { method: 'POST', body: jsonBody(input),
       ...(requestKey ? { headers: { 'Idempotency-Key': requestKey } } : {}) }),
   leave: (id: string) => apiRequest<void>(`/queue/${encodeURIComponent(id)}`, { method: 'DELETE' }),

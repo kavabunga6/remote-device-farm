@@ -6,6 +6,7 @@ import { profileOptionLabel } from './profile-catalog';
 import { t } from './i18n';
 import { requestKey } from './request-key';
 import { Icon } from './icons';
+import { SessionConfirmDialog } from './SessionConfirmDialog';
 import './VirtualDevices.css';
 
 const stateLabels = {
@@ -30,14 +31,13 @@ function CreatePhone({ hosts, profiles, busy, onCreate, cancel }: FormProps) {
   const [profileId, setProfile] = useState(phones[0]?.id ?? '');
   const [model, setModel] = useState<string>();
   const [hostId, setHost] = useState('');
-  const [persistent, setPersistent] = useState(false);
   const profile = phones.find(item => item.id === profileId);
   const last = useRef<{ body: string; key: string } | null>(null);
   const nodes = hosts.filter(host => !model || host.androidHardwareModels);
   const compatible = (!hostId || nodes.some(item => item.id === hostId)) && (!model || nodes.length > 0);
   return <form className="vd-form" onSubmit={event => {
     event.preventDefault();
-    const body = { name: name.trim(), profileId, hostId: hostId || null, model, persistent };
+    const body = { name: name.trim(), profileId, hostId: hostId || null, model };
     const signature = JSON.stringify(body);
     if (last.current?.body !== signature) last.current = { body: signature, key: requestKey() };
     onCreate(body, last.current.key);
@@ -58,22 +58,19 @@ function CreatePhone({ hosts, profiles, busy, onCreate, cancel }: FormProps) {
         if (value && !hosts.find(host => host.id === hostId)?.androidHardwareModels) setHost('');
       }} />}
       <label><span>{t('ui.e77a383ee52d')}</span>
-        <select required={persistent} value={hostId} onChange={event => setHost(event.target.value)}>
-          <option value="">{t(persistent ? 'ui.556a85dee7b9' : 'vd.any')}</option>
+        <select value={hostId} onChange={event => setHost(event.target.value)}>
+          <option value="">{t('vd.any')}</option>
           {nodes.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
       </label>
     </fieldset>
     <div className="vd-actions">
-      <label className="vd-disk"><input type="checkbox" checked={persistent} disabled={busy}
-        onChange={event => setPersistent(event.target.checked)} />{t('vd.disk')}</label>
+      {!compatible && <small role="alert">{t('vd.incompatible')}</small>}
       <div className="vd-buttons">
         <button type="button" className="button outline small" disabled={busy} onClick={cancel}>{t('ui.8fbe9b75cbdf')}</button>
-        <button className="button primary small" disabled={busy || !profile || !name.trim() || !compatible ||
-          (persistent && !hostId)}>{t('vd.create')}</button>
+        <button className="button primary small" disabled={busy || !profile || !name.trim() || !compatible}>{t('vd.create')}</button>
       </div>
     </div>
-    {(!persistent || !compatible) && <small>{t(compatible ? 'vd.clean' : 'vd.incompatible')}</small>}
   </form>;
 }
 
@@ -83,6 +80,7 @@ export function VirtualDevices({ hosts, profiles, onRefresh }: Pick<FormProps, '
   const [busy, setBusy] = useState(false);
   const [creating, setCreating] = useState(false);
   const [confirm, setConfirm] = useState<string>();
+  const [stopping, setStopping] = useState<VirtualDevice>();
   const [error, setError] = useState('');
   const [readError, setReadError] = useState('');
   const active = useRef<AbortController | null>(null);
@@ -108,6 +106,7 @@ export function VirtualDevices({ hosts, profiles, onRefresh }: Pick<FormProps, '
     try {
       await task();
       setConfirm(undefined);
+      setStopping(undefined);
       setCreating(false);
       onRefresh();
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
@@ -122,7 +121,12 @@ export function VirtualDevices({ hosts, profiles, onRefresh }: Pick<FormProps, '
     </div>
     {creating && <CreatePhone hosts={hosts} profiles={profiles} busy={busy} cancel={() => { setCreating(false); setError(''); }}
       onCreate={(body, key) => void perform(() => api.createPhone(body, key))} />}
-    {(error || readError) && <p role="alert" className="inline-error">{error || readError}</p>}
+    {!stopping && (error || readError) && <p role="alert" className="inline-error">{error || readError}</p>}
+    {stopping?.sessionId && <SessionConfirmDialog key={stopping.sessionId} busy={busy} error={error}
+      context={{ id: stopping.sessionId, profile: stopping.name, host: hosts.find(host => host.id === stopping.hostId)?.name }}
+      canSave={Boolean(stopping.diskMode)} saved={stopping.persistent}
+      onClose={() => { setStopping(undefined); setError(''); }}
+      onConfirm={action => void perform(() => api.releaseSession(stopping.sessionId!, action))} />}
     {items.map(item => {
       const off = item.state === 'off';
       const removing = confirm === item.id;
@@ -130,7 +134,7 @@ export function VirtualDevices({ hosts, profiles, onRefresh }: Pick<FormProps, '
       return <article className="vd-row" key={item.id}>
         <div className="vd-title">
           <strong>{item.name}</strong>
-          <small>{[item.profileName, item.model, item.persistent ? t('vd.saved') : t('vd.clean')].filter(Boolean).join(' · ')}</small>
+          <small>{[item.profileName, item.model, item.diskMode === 'temporary' ? t('vd.choice') : item.persistent ? t('vd.saved') : item.state === 'running' && t('vd.clean')].filter(Boolean).join(' · ')}</small>
           {item.adbAddress && item.state === 'running' && allowed('sessions.adb') && <AdbAddress address={item.adbAddress} />}
         </div>
         <span className="vd-state" data-state={item.state}>
@@ -141,8 +145,11 @@ export function VirtualDevices({ hosts, profiles, onRefresh }: Pick<FormProps, '
           {item.state === 'running' && item.sessionId && <a className="button outline small" href={'#/session/' + item.sessionId}>{t('ui.ea1f40824607')}</a>}
           {off && !removing && allowed('sessions.create') && <button className="button outline small" disabled={busy || creating}
             onClick={() => void perform(() => api.phoneAction(item.id, 'start'))}>{t('ui.c9d2fdd1623c')}</button>}
-          {!deletable && allowed('sessions.stop') && <button className="button danger small" disabled={busy || creating || item.state === 'stopping'}
-            onClick={() => void perform(() => api.phoneAction(item.id, 'stop'))}>{t('ui.3396400da0c4')}</button>}
+          {!deletable && allowed('sessions.stop') && <button className="button danger small" disabled={busy || creating || item.state === 'stopping' || (item.state === 'running' && !item.sessionId)}
+            onClick={() => {
+              if (item.state === 'running') { setError(''); setStopping(item); }
+              else void perform(() => api.phoneAction(item.id, 'stop', item.requestId));
+            }}>{t('ui.3396400da0c4')}</button>}
           {deletable && allowed('sessions.stop') && <>
             {removing && <button className="button outline small" disabled={busy} onClick={() => setConfirm(undefined)}>{t('ui.8fbe9b75cbdf')}</button>}
             <button className="button small danger" disabled={busy || creating}

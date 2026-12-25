@@ -21,10 +21,10 @@ export type DispatcherDeps = {
   config: Pick<Config, 'queueTtlMinutes' | 'maxSessionsPerUser'> & Partial<Config>;
   policy: LifecyclePolicy;
   // Injected in tests.
-  create?: (user: { id: string; role: string }, input: { hostId: string; profileId: string; launchOptions?: LaunchOptions; gpuMode?: GpuMode; adbKeyId?: string | null; leaseTtlSeconds?: number; label?: string | null; sessionId: string; virtualDeviceId?: string }) => Promise<string>;
+  create?: (user: { id: string; role: string }, input: { hostId: string; profileId: string; launchOptions?: LaunchOptions; gpuMode?: GpuMode; adbKeyId?: string | null; leaseTtlSeconds?: number; label?: string | null; sessionId: string; virtualDeviceId?: string; saveOnStop?: boolean }) => Promise<string>;
 };
 
-type WaitingEntry = { id: string; virtualDeviceId?: string; userId: string; role: string; username: string; profileId: string; launchOptions?: LaunchOptions; gpuMode?: GpuMode; adbKeyId?: string | null; leaseTtlSeconds?: number; hostId: string | null; label: string | null };
+type WaitingEntry = { id: string; saveOnStop?: boolean; virtualDeviceId?: string; userId: string; role: string; username: string; profileId: string; launchOptions?: LaunchOptions; gpuMode?: GpuMode; adbKeyId?: string | null; leaseTtlSeconds?: number; hostId: string | null; label: string | null };
 
 // Number of earlier waiting entries that compete for the same slots, plus one.
 // Slots belong to hosts, so entries compete when either accepts any host or both name the same host.
@@ -143,6 +143,7 @@ type QueueCursor = { id: string; created: string };
 function waitingEntry(row: Record<string, unknown>): WaitingEntry {
   return {
     id: String(row.id), userId: String(row.user_id), role: String(row.role), username: String(row.username),
+    ...(row.save_on_stop ? { saveOnStop: true } : {}),
     ...(row.virtual_device_id ? { virtualDeviceId: String(row.virtual_device_id) } : {}),
     profileId: String(row.profile_id), hostId: row.host_id ? String(row.host_id) : null,
     label: row.label ? String(row.label) : null,
@@ -187,7 +188,8 @@ async function createQueuedSession(pool: Pool, create: NonNullable<DispatcherDep
   if (!claim.rowCount) throw new ApiError(409, 'queue_entry_gone', uiMessage('ui.a575eeaa6cc5', {}, 'en'));
   try {
     return await create({ id: entry.userId, role: entry.role },
-      { hostId, profileId: entry.profileId, launchOptions: entry.launchOptions, gpuMode: entry.gpuMode, adbKeyId: entry.adbKeyId, leaseTtlSeconds: entry.leaseTtlSeconds, label: entry.label, sessionId: entry.id, ...(entry.virtualDeviceId ? { virtualDeviceId: entry.virtualDeviceId } : {}) });
+      { hostId, profileId: entry.profileId, launchOptions: entry.launchOptions, gpuMode: entry.gpuMode, adbKeyId: entry.adbKeyId, leaseTtlSeconds: entry.leaseTtlSeconds, label: entry.label, sessionId: entry.id,
+        ...(entry.saveOnStop ? { saveOnStop: true } : {}), ...(entry.virtualDeviceId ? { virtualDeviceId: entry.virtualDeviceId } : {}) });
   } catch (error) {
     // A synchronous error after the session transaction committed must not free this claim.
     const existing = await pool.query('SELECT id FROM sessions WHERE id=$1 UNION ALL SELECT session_id AS id FROM rental_history WHERE session_id=$1', [entry.id]);

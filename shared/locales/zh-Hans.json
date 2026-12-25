@@ -3857,5 +3857,19 @@
   "nodes.pool.states": "离线：{offline} · 已禁用：{disabled} · 总计：{total}",
   "nodes.pool.freeOfTotal": "空闲 / 总数",
   "nodes.pool.gpuNodes": "配备 GPU 的节点",
-  "nodes.pool.gpuReady": "可运行 GPU 会话的节点：{count}"
+  "nodes.pool.gpuReady": "可运行 GPU 会话的节点：{count}",
+  "vd.choice": "结束会话时选择",
+  "vd.save": "保存设备",
+  "vd.saveAll": "保存设备并结束所有会话",
+  "vd.discard": "结束并删除数据",
+  "vd.erase": "删除数据",
+  "vd.wipe": "要永久删除所有应用、文件和设置吗？",
+  "vd.hint": "保存设备即可保留应用、文件和设置。设备将显示在“虚拟手机”中。",
+  "vd.keep": "设备及其数据将保留在“虚拟手机”中。",
+  "vd.bulk": "可保存 {p1} 台设备中的 {p0} 台。",
+  "vd.decisionConflict": "设备正在关机。请刷新会话列表。",
+  "vd.invalidDecision": "无法确认你对此会话的选择。",
+  "vd.bulkTitle": "结束所有会话？",
+  "vd.bulkLoss": "结束所有会话将清除其他临时模拟器上的数据。",
+  "vd.recreate": "已保存的手机将保留。要启动新手机吗？"
 }

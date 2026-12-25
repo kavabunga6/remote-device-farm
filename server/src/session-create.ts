@@ -1,3 +1,4 @@
+import { probeSessionDisk, reserveSessionDisk } from './session-disk.js';
 import { lockDeviceLaunch } from './virtual-device-launch.js';
 import { normalizeProviderStatuses, normalizeDeviceMetadata } from './generated/device-contract.js';
 import { assertPermission, roleForUser } from './permissions.js';
@@ -38,6 +39,7 @@ export type NewSession = {
   // Internal queue idempotency key; never taken from a request body.
   sessionId?: string;
   virtualDeviceId?: string;
+  saveOnStop?: boolean;
 };
 
 // Reserves a slot and starts the emulator. Returns once the session row exists in state "starting";
@@ -65,13 +67,16 @@ export async function createSession(
     }
   }
   if (!hub.hasAgent(hostId)) throw new ApiError(503, 'agent_offline', uiMessage('ui.75aecf4c8ac3', {}, 'en'));
+  let offerSave = input.saveOnStop === true;
   if (input.virtualDeviceId) {
     const { rows } = await pool.query(
       'SELECT pinned_image FROM virtual_devices WHERE id=$1 AND request_id=$2', [input.virtualDeviceId, id]);
+    if (rows[0]?.pinned_image) offerSave = false;
     if (rows[0]?.pinned_image && await hub.requireDiskAgent(hostId) !== rows[0].pinned_image.split('@')[0]) {
       throw new ApiError(409, 'virtual_device_conflict', uiMessage('vd.incompatible'));
     }
   }
+  const candidate = offerSave ? await probeSessionDisk(context, profileId, hostId) : undefined;
   const profile = await transaction(pool, async client => {
     await assertUserActive(client, user.id);
     const role = await roleForUser(client, user.id);
@@ -81,7 +86,7 @@ export async function createSession(
     assertLaunchOptionsAccess(requestedLaunchOptions, user);
     // One lock per user keeps two parallel requests from slipping past the limit.
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['sessions:' + user.id]);
-    const disk = input.virtualDeviceId
+    const existingDisk = input.virtualDeviceId
       ? await lockDeviceLaunch(client, input.virtualDeviceId, id, user.id, profileId, hostId) : undefined;
     const limit = await sessionLimitFor(client, user, config);
     if (limit > 0) {
@@ -113,7 +118,6 @@ export async function createSession(
     const launchOptions = resolveLaunchOptions(profileResult.rows[0], requestedLaunchOptions, user);
     assertHostLaunchOptions(launchOptions, host.rows[0].metrics ?? {});
     const launch = resolveProfileLaunch({ ...profileResult.rows[0], memory_mb: launchOptions.memoryMb }, requestedGpuMode);
-    if (disk) launch.image = disk.image;
     const gpuBackend = launch.gpuMode === 'nvidia' ? hostGpuBackend(host.rows[0].metrics) : null;
     if (launch.gpuMode === 'nvidia' && !gpuBackend) {
       throw new ApiError(409, 'gpu_unavailable', uiMessage('ui.f6db63e49d3b', {}, 'en'));
@@ -147,10 +151,19 @@ export async function createSession(
       ? (preferred?.rows[0]?.default_adb_key_id as string | undefined) ?? null
       : input.adbKeyId;
     const selectedKey = await selectedAdbKey(client, user.id, adbKeyId);
+    const disk = existingDisk ?? (candidate ? await reserveSessionDisk(client, candidate, {
+      sessionId: id, ownerId: user.id, hostId, profile: profileResult.rows[0], options: launchOptions,
+      deviceId: input.virtualDeviceId, label: input.label,
+    }) : undefined);
+    if (disk) launch.image = disk.image;
     await client.query(
       `INSERT INTO sessions(id,owner_user_id,host_id,profile_id,adb_key_id,label,gpu_mode,launch_image,launch_memory_mb,launch_options,launch_disk_gb,launch_sdcard_gb,startup_deadline_at,startup_progress,state) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$12,$13,$14,now()+make_interval(secs => $10::integer),$11,'starting')`,
       [id, user.id, hostId, profileId, adbKeyId, input.label ?? null, launch.gpuMode, launch.image, launch.memoryMb, timeoutMs / 1000, { stage: 'checking_image', updatedAt: new Date().toISOString() }, launchOptions, launchOptions.diskGb, launchOptions.sdCardMb / 1024],
     );
+    if (disk) {
+      const mode = existingDisk ? 'saved' : input.virtualDeviceId ? 'temporary' : 'new';
+      await client.query('UPDATE sessions SET disk_mode=$2 WHERE id=$1', [id, mode]);
+    }
     await initializeSessionLease(client, id, leaseTtlSeconds);
     await client.query(`UPDATE host_slots SET session_id=$3 WHERE host_id=$1 AND slot_index=$2`, [hostId, slot.rows[0].slot_index, id]);
     if (config.adbPorts && selectedKey) {

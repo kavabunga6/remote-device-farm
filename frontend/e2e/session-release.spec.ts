@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openDeviceActions } from './device-workspace';
 
 const sessionId = 'cbd55091-aaaa-bbbb-cccc-000000000001';
 const session = {
@@ -8,7 +9,7 @@ const session = {
   idleExpiresAt: '2099-01-01T00:00:00Z', expiresAt: '2099-01-01T00:00:00Z',
 };
 
-type SessionIdentity = { label?: string | null; profileName?: string; profileId?: string };
+type SessionIdentity = { label?: string | null; profileName?: string; profileId?: string; diskMode?: 'temporary' | 'saved' };
 
 async function fixture(page: Page, options: {
   failFirst?: boolean; identity?: SessionIdentity; inventoryIdentity?: SessionIdentity;
@@ -16,10 +17,12 @@ async function fixture(page: Page, options: {
 } = {}) {
   const device = { ...session, ...options.identity };
   const inventoryDevice = { ...device, ...options.inventoryIdentity };
+  const bodies: unknown[] = [];
   let accepted = false, requests = 0, blockedInventoryReads = 0;
   let finishInventory!: () => void;
   const inventoryGate = new Promise<void>(resolve => { finishInventory = resolve; });
   const release = async (route: Parameters<Parameters<Page['route']>[1]>[0]) => {
+    bodies.push(route.request().postDataJSON());
     requests++;
     if (options.failFirst && requests === 1) {
       await route.fulfill({ status: 503, json: { error: { code: 'stop_unavailable', message: 'Не удалось принять запрос остановки. Повторите попытку.' } } });
@@ -40,7 +43,7 @@ async function fixture(page: Page, options: {
   });
   await page.goto('/#/session/' + sessionId);
   await expect(page.getByRole('button', { name: 'Завершить сессию', exact: true })).toBeEnabled();
-  return { requests: () => requests, blockedInventoryReads: () => blockedInventoryReads, finishInventory };
+  return { bodies, requests: () => requests, blockedInventoryReads: () => blockedInventoryReads, finishInventory };
 }
 
 async function confirmStop(page: Page, force = false) {
@@ -140,3 +143,62 @@ for (const scenario of [
     } finally { state.finishInventory(); }
   });
 }
+
+for (const diskMode of ['temporary', 'saved'] as const) {
+  test(`save a ${diskMode} device from the session page after a failed stop`, async ({ page }) => {
+    const state = await fixture(page, { identity: { diskMode }, failFirst: true, emptyInventory: true });
+    try {
+      await openDeviceActions(page);
+      await page.getByRole('button', { name: 'Пересоздать', exact: true }).click();
+      const recreate = page.locator('.recreate-confirm');
+      await expect(recreate).toContainText(diskMode === 'saved' ? 'Телефон сохранится. Запустить новый?' : 'Данные удалятся. Пересоздать?');
+      await recreate.getByRole('button', { name: 'Отмена' }).click();
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: 'Завершить сессию', exact: true }).click();
+      const dialog = page.getByRole('alertdialog');
+      const save = dialog.getByRole('button', { name: 'Сохранить устройство' });
+      await save.click();
+      await expect(dialog.getByRole('alert')).toBeVisible();
+      await save.click();
+      await expect(page).toHaveURL(/#\/overview$/);
+      const expected = { confirmId: sessionId, dataAction: 'save' };
+      expect(state.bodies).toEqual([expected, expected]);
+      await expect(page.locator('.notification-message')).toContainText('Виртуальные телефоны');
+    } finally { state.finishInventory(); }
+  });
+}
+
+test('dashboard deletion is cancellable and requires confirmation for the selected session', async ({ page }) => {
+  const state = await fixture(page, { identity: { diskMode: 'saved' } });
+  try {
+    await page.goto('/#/overview');
+    const card = page.locator('.overview-sessions .session-card').first();
+    const dialog = page.getByRole('alertdialog');
+    for (const confirm of [false, true]) {
+      await card.locator('.session-card-release').click();
+      await dialog.getByRole('button', { name: 'Завершить и удалить данные' }).click();
+      expect(state.requests()).toBe(0);
+      if (confirm) await dialog.getByRole('button', { name: 'Удалить данные', exact: true }).click();
+      else await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+    }
+    expect(state.bodies).toEqual([{ confirmId: sessionId, dataAction: 'discard' }]);
+  } finally { state.finishInventory(); }
+});
+
+test('cancelling startup must not stop a session that already became ready', async ({ page }) => {
+  await page.route('**/api/sessions', route => route.fulfill({ json: {
+    sessions: [{ ...session, state: 'starting', diskMode: 'temporary' }],
+  } }));
+  await page.route('**/api/sessions/' + sessionId, route => {
+    expect(route.request().method()).toBe('DELETE');
+    expect(route.request().postDataJSON()).toEqual({ expectedState: 'starting' });
+    return route.fulfill({ status: 409, json: { error: { code: 'session_changed', message: 'Session is running' } } });
+  });
+  await page.goto('/#/overview');
+  await page.locator('.overview-sessions .session-card-release').first().click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog.getByRole('button', { name: 'Сохранить устройство' })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Завершить сессию', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+});

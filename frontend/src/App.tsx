@@ -6,7 +6,7 @@ import { LogoutDialog } from './LogoutDialog';
 import { getLanguage, getLocale, localizeText, t } from './i18n';
 import { requestKey } from './request-key';
 import { useInterfaceLanguage } from './LanguageControl';
-import type { SessionLaunchOptions } from './api';
+import type { DataAction, SessionLaunchOptions } from './api';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessProvider, useAccess, can, roleLabel } from './permissions';
 import { sectionPermission } from './admin-navigation';
@@ -38,7 +38,7 @@ import { RentDeviceModal } from './RentDeviceModal';
 import { rentableDevices } from './devices';
 import './Devices.css';
 import { useNotifications } from './notifications';
-import { SessionConfirmDialog } from './SessionConfirmDialog';
+import { canChooseData, SessionConfirmDialog } from './SessionConfirmDialog';
 
 import { navigate, routeFromHash, routeTitle, type Route, type Page } from './app-routes';
 
@@ -72,6 +72,10 @@ function EmptyState({ icon, title, detail }: { icon: 'phone' | 'server'; title: 
   return <div className="empty-state"><div className="empty-icon"><Icon name={icon} size={27} /></div><h3>{title}</h3><p>{detail}</p></div>;
 }
 
+function expectedStopState(session?: DeviceSession): 'starting' | undefined {
+  return session?.status === 'starting' && session.diskMode ? session.status : undefined;
+}
+
 function SessionCard({ session, host, profile, onRelease, onRepeat, busy, canManage }: {
   session: DeviceSession; host?: Host; profile?: Profile; canManage?: boolean; onRelease: () => void; onRepeat?: () => void; busy: boolean;
 }) {
@@ -101,21 +105,29 @@ function SessionCard({ session, host, profile, onRelease, onRepeat, busy, canMan
 function Dashboard({ user, sessionLimitValue, hosts, profiles, adminProfiles, sessions, page, adminSection = 'sessions', loading, error, allowLocalUsers, onRefresh, onCreate, onRent, onOpen, onRelease, onKill, onReleaseAll }: {
   user: User; sessionLimitValue: number; hosts: Host[]; profiles: Profile[]; adminProfiles: Profile[]; sessions: DeviceSession[]; page: Page; adminSection?: AdminSection; loading: boolean; error: string; allowLocalUsers: boolean;
   onRefresh: () => void; onCreate: () => void; onRent: () => void; onOpen: (id: string) => void; onRelease: (id: string) => void; onKill: (id: string) => void;
-  onReleaseAll: (sessions: DeviceSession[]) => Promise<boolean>;
+  onReleaseAll: (sessions: DeviceSession[], action?: DataAction) => Promise<boolean>;
 }) {
   const canViewDiagnostics = can(user, 'logs.view');
   const shownHosts = can(user, 'nodes.view') ? hosts : hosts.filter(host => host.status === 'online' && !host.disabled);
-  const [bulkConfirm, setBulkConfirm] = useState(false);
+  const [bulkTargets, setBulkTargets] = useState<Set<string>>(() => new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkError, setBulkError] = useState('');
   const hostMap = useMemo(() => new Map(hosts.map(host => [host.id, host])), [hosts, getLanguage()]);
   const profileMap = useMemo(() => new Map(profiles.map(profile => [profile.id, profile])), [profiles, getLanguage()]);
   const mine = sessions.filter(session => session.ownerId === user.id || !session.ownerId);
   const releasable = mine.filter(session => session.status !== 'stopped' && session.status !== 'stopping');
-  const releaseAll = async () => {
-    if (bulkBusy) return;
+  // Keep the original set fixed while inventory updates. A later launch must never
+  // be included in an already open confirmation or in a retry.
+  const targets = releasable.filter(session => bulkTargets.has(session.id));
+  const savable = targets.filter(session => canChooseData(session, user.id)).length;
+  const releaseAll = async (action?: DataAction) => {
+    if (bulkBusy || !targets.length || (savable > 0 && !action)) return;
     setBulkBusy(true);
-    try { if (await onReleaseAll(releasable)) setBulkConfirm(false); }
-    finally { setBulkBusy(false); }
+    setBulkError('');
+    try {
+      if (await onReleaseAll(targets, action)) setBulkTargets(new Set());
+      else setBulkError(t('sessions.bulkReleaseFailed'));
+    } finally { setBulkBusy(false); }
   };
   const sessionLimit = user.role === 'admin' ? 0 : sessionLimitValue;
   const limitReached = sessionLimit > 0 && sessions.filter(session => session.ownerId === user.id).length >= sessionLimit;
@@ -141,11 +153,14 @@ function Dashboard({ user, sessionLimitValue, hosts, profiles, adminProfiles, se
             {(sessionLimit > 0 || active > 0) && <p>{sessionLimit > 0 ? t('ui.9e006a0af9d2', { p0: active, p1: Math.min(mine.length, sessionLimit), p2: sessionLimit }) : t('ui.aecfbbbf7591', { p0: active })}</p>}
           </div>
           {can(user, 'sessions.stop') && releasable.length > 1 && <div className="bulk-actions">
-            {bulkConfirm ? <>
-              <span><TranslatedText message="copy.App.ddde06cc" values={{ p0: releasable.length }} /></span>
+            {targets.length && !savable ? <>
+              <span><TranslatedText message="copy.App.ddde06cc" values={{ p0: targets.length }} /></span>
               <button type="button" className="text-button danger" disabled={bulkBusy} onClick={() => void releaseAll()}>{bulkBusy ? t('ui.e85da2d59b06') : t('ui.48d417de363d')}</button>
-              <button type="button" className="text-button" disabled={bulkBusy} onClick={() => setBulkConfirm(false)}>{t('ui.8fbe9b75cbdf')}</button>
-            </> : <button type="button" className="text-button danger" onClick={() => setBulkConfirm(true)}>{t('ui.2e0dabca3682')}{releasable.length})</button>}
+              <button type="button" className="text-button" disabled={bulkBusy} onClick={() => setBulkTargets(new Set())}>{t('ui.8fbe9b75cbdf')}</button>
+            </> : <button type="button" className="text-button danger" onClick={() => {
+              setBulkError('');
+              setBulkTargets(new Set(releasable.map(session => session.id)));
+            }}>{t('ui.2e0dabca3682')}{releasable.length})</button>}
           </div>}
         </div>
         {loading && !mine.length ? <div className="loading-box">{t('ui.f416ed081b69')}</div> : mine.length ? <div className="session-grid">
@@ -161,6 +176,10 @@ function Dashboard({ user, sessionLimitValue, hosts, profiles, adminProfiles, se
           </article>
         </div>}
       </section>
+      {savable > 0 && <SessionConfirmDialog
+        key={targets.map(session => [session.id, session.status, session.diskMode].join('/')).join(',')}
+        bulk={{ count: targets.length, savable }} busy={bulkBusy} error={bulkError}
+        onClose={() => setBulkTargets(new Set())} onConfirm={action => void releaseAll(action)} />}
       <VirtualDevices key={user.id} hosts={hosts} profiles={profiles} onRefresh={onRefresh} />
       <div className="overview-collaboration"><QueueWidget /><SharedWithMe /></div>
     </div>}
@@ -426,7 +445,7 @@ export default function App() {
           queueTotal = count - started;
           try {
             for (let position = started; position < count; position++) {
-              await queueApi.join({ hostId, profileId, adbKeyId, gpuMode, ...storage, launchOptions }, queueKeys[position]);
+              await queueApi.join({ hostId, profileId, saveOnStop: true, adbKeyId, gpuMode, ...storage, launchOptions }, queueKeys[position]);
               queued++;
             }
           } catch (queueError) { failure = displayError(queueError); }
@@ -444,13 +463,14 @@ export default function App() {
     await loadInventory(); navigate({ page: 'overview' });
   };
 
-  const releaseAllSessions = async (targets: DeviceSession[]): Promise<boolean> => {
+  const releaseAllSessions = async (targets: DeviceSession[], action?: DataAction): Promise<boolean> => {
     if (releaseAllPending.current || !targets.length) return false;
     releaseAllPending.current = true;
     const key = 'sessions.bulkRelease';
     notify({ kind: 'info', pending: true, title: t('sessions.bulkReleasePending'), key });
     try {
-      const results = await Promise.allSettled(targets.map(session => api.releaseSession(session.id)));
+      const results = await Promise.allSettled(targets.map(session =>
+        api.releaseSession(session.id, user && canChooseData(session, user.id) ? action : undefined, expectedStopState(session))));
       const accepted = new Map<string, boolean>();
       const failed: string[] = [];
       results.forEach((result, index) => {
@@ -462,14 +482,15 @@ export default function App() {
       setSessions(items => items.flatMap(session => !accepted.has(session.id) ? [session]
         : accepted.get(session.id) ? [] : [{ ...session, status: 'stopping' as const }]));
       notify({ kind: failed.length ? 'error' : 'info', title: t(failed.length ? 'sessions.bulkReleaseFailed' : 'sessions.bulkReleaseAccepted'),
-        message: failed.length ? t('sessions.bulkReleaseSummary', { p0: accepted.size, p1: failed.length }) : t('sessions.bulkReleaseCleanup', { p0: accepted.size }),
+        message: failed.length ? t('sessions.bulkReleaseSummary', { p0: accepted.size, p1: failed.length })
+          : action === 'save' ? undefined : t('sessions.bulkReleaseCleanup', { p0: accepted.size }),
         ...(failed.length ? { details: failed.join('\n') } : {}), key });
       void loadInventory();
       return failed.length === 0;
     } finally { releaseAllPending.current = false; }
   };
 
-  const confirmAction = async () => {
+  const confirmAction = async (dataAction?: DataAction) => {
     if (!confirm || confirmBusy) return;
     const action = confirm;
     const session = action.session ?? sessions.find(item => item.id === action.id);
@@ -479,7 +500,7 @@ export default function App() {
     try {
       const result = action.kind === 'kill'
         ? await api.killSession(action.id)
-        : await api.releaseSession(action.id);
+        : await api.releaseSession(action.id, dataAction, expectedStopState(session));
       // Acceptance is durable on the server. Leave immediately; neither device
       // cleanup nor a slow inventory refresh should hold the user on this page.
       inventoryRequest.current += 1;
@@ -489,7 +510,10 @@ export default function App() {
       setConfirm(null);
       const currentRoute = routeFromHash();
       if (currentRoute.page === 'session' && currentRoute.id === action.id) navigate({ page: 'overview' });
-      notify(result.released
+      const keeping = dataAction === 'save' || (!dataAction && session?.diskMode === 'saved');
+      notify(keeping
+        ? { kind: 'info', title: t(result.released ? 'ui.81c7e64d3d07' : 'ui.a5d1f400c97e'), message: identity + '. ' + t('vd.keep') }
+        : result.released
         ? { kind: 'info', title: t('ui.81c7e64d3d07'), message: t('ui.b3d7e4123e9b', { p0: identity }) }
         : { kind: 'info', title: t('ui.a5d1f400c97e'), message: t('ui.baf3714c873c', { p0: identity }) });
       void loadInventory();
@@ -528,7 +552,7 @@ export default function App() {
   if (!user) return <Login config={config} onLogin={next => { inventoryRequest.current += 1; setInventoryLoading(true); selectAccount(next); }} />;
 
   const confirmedSession = confirm ? confirm.session ?? sessions.find(session => session.id === confirm.id) : undefined;
-  const confirmContext = confirm ? { id: confirm.id, profile: confirmedSession?.profileName || profiles.find(profile => profile.id === confirmedSession?.profileId)?.name || t('ui.85e2179937ff'), owner: confirmedSession?.ownerName || confirmedSession?.ownerId, host: confirmedSession?.hostName || hosts.find(host => host.id === confirmedSession?.hostId)?.name || confirmedSession?.hostId } : null;
+  const confirmContext = confirm ? { id: confirm.id, profile: confirmedSession?.label || confirmedSession?.profileName || profiles.find(profile => profile.id === confirmedSession?.profileId)?.name || t('ui.85e2179937ff'), owner: confirmedSession?.ownerName || confirmedSession?.ownerId, host: confirmedSession?.hostName || hosts.find(host => host.id === confirmedSession?.hostId)?.name || confirmedSession?.hostId } : null;
   const currentPage: Page = allowedRoute.page === 'session' || allowedRoute.page === 'shared' ? 'overview' : allowedRoute.page;
   return <AccessProvider user={user}><div className="app-shell">
     <aside className={`sidebar ${mobileNav ? 'mobile-open' : ''}`} data-compact={compactSidebar || undefined}>
@@ -554,6 +578,8 @@ export default function App() {
     {logoutOpen && <LogoutDialog onClose={() => setLogoutOpen(false)} onConfirm={logout} />}
     {modal === 'rent' && <RentDeviceModal devices={rentableDevices(hosts)} onClose={() => setModal(null)} onRented={session => { setModal(null); setToast(t('ui.b4976e1c20a1')); void loadInventory(); navigate({ page: 'session', id: session.id }); }} />}
     {modal === 'create' && <FeatureBoundary onClose={() => setModal(null)} title={t('ui.f7556fd66224')}><Suspense fallback={<LoadingDialog onClose={() => setModal(null)} title={t('ui.f7556fd66224')}/>}><CreateSessionModal userId={user.id} canConfigureContainer={can(user, 'sessions.configure')} hosts={hosts} profiles={profiles} allowedProfileIds={user.role === 'admin' ? null : myLimits?.allowedProfileIds ?? null} onClose={() => setModal(null)} onCreate={createSession} onQueued={() => { setModal(null); setToast(t('ui.a17fda82f223')); }} /></Suspense></FeatureBoundary>}
-    {confirm && confirmContext && <SessionConfirmDialog error={confirmError} context={confirmContext} title={confirm.kind === 'kill' ? t('ui.3daad319d271') : t('ui.8de2e3939c0b')} detail={t('ui.a7303f8af6d3')} action={confirm.kind === 'kill' ? t('ui.064a949b1b2a') : t('ui.73cf3a18cd74')} danger busy={confirmBusy} onClose={() => setConfirm(null)} onConfirm={() => void confirmAction()} />}
+    {confirm && confirmContext && <SessionConfirmDialog key={[confirm.id, confirmedSession?.status, confirmedSession?.diskMode].join('/')} error={confirmError} context={confirmContext}
+      canSave={canChooseData(confirmedSession, user.id)} saved={confirmedSession?.diskMode === 'saved'} force={confirm.kind === 'kill'}
+      busy={confirmBusy} onClose={() => setConfirm(null)} onConfirm={action => void confirmAction(action)} />}
   </div></AccessProvider>;
 }

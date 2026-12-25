@@ -69,6 +69,7 @@ export async function migrate(pool: Pool): Promise<void> {
     { version: 57, file: '057_rental_timeout_reason.sql' },
     { version: 67, file: '067_virtual_devices.sql' },
     { version: 68, file: '068_node_capacity.sql' },
+    { version: 69, file: '069_save_on_stop.sql' },
   ] as const;
   const client = await pool.connect();
   try {

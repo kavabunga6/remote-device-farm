@@ -1,11 +1,12 @@
 import type { Express, Request } from 'express';
-import { ApiError, isUuid, route } from '../http-common.js';
+import { ApiError, diskMode, isUuid, route } from '../http-common.js';
 import { uiMessage } from '../messages.js';
 import type { QueueDispatcher } from '../queue-dispatcher.js';
 import type { ServerContext } from '../server-context.js';
 import type { User } from '../auth.js';
 import { assertPermission } from '../permissions.js';
 import { sessionAddresses } from '../session-address.js';
+import { saveOnStop } from '../session-disk.js';
 import { createDevice, deleteDevice, missingDevice, startDevice, stopDevice } from '../virtual-devices.js';
 
 function deviceId(req: Request) {
@@ -26,19 +27,20 @@ async function devices(context: ServerContext, user: User, id?: string) {
   const { rows } = await context.pool.query(
     `SELECT d.*,p.name AS profile_name,p.android_version,
        CASE WHEN b.failed_request=d.request_id THEN 'start_failed' ELSE q.error_code END AS error_code,q.state AS queue_state,s.id AS session_id,
-       s.host_id AS active_host,CASE WHEN d.deleting THEN 'deleting'
+       s.host_id AS active_host,s.disk_mode,CASE WHEN d.deleting THEN 'deleting'
         WHEN s.id IS NOT NULL THEN s.state WHEN q.state='waiting' THEN 'queued'
         WHEN q.state='assigned' AND q.resolved_at IS NULL THEN 'starting' ELSE 'off' END AS state
      FROM virtual_devices d JOIN profiles p ON p.id=d.profile_id
      LEFT JOIN virtual_device_boots b ON b.device_id=d.id
      LEFT JOIN queue_entries q ON q.id=d.request_id
      LEFT JOIN sessions s ON s.id=d.request_id AND s.owner_user_id=d.owner_user_id
-     WHERE d.owner_user_id=$1 AND ($2::uuid IS NULL OR d.id=$2) ORDER BY d.created_at,d.id`, [user.id, id ?? null]);
+     WHERE d.owner_user_id=$1 AND s.disk_mode IS DISTINCT FROM 'new' AND ($2::uuid IS NULL OR d.id=$2) ORDER BY d.created_at,d.id`, [user.id, id ?? null]);
   if (id && !rows.length) throw missingDevice();
   const addresses = await sessionAddresses(context, user, rows.filter(row => row.state === 'running').map(row => row.session_id));
   return rows.map(row => ({
     id: row.id, name: row.name, profileId: row.profile_id, profileName: row.profile_name, androidVersion: row.android_version,
-    hostId: row.active_host ?? row.host_id, persistent: Boolean(row.pinned_image), model: row.launch_options.model ?? null,
+    hostId: row.active_host ?? row.host_id, persistent: Boolean(row.pinned_image) && row.disk_mode !== 'temporary',
+    diskMode: diskMode(row.disk_mode), model: row.launch_options.model ?? null,
     state: row.state, sessionId: row.session_id, requestId: row.request_id, queueState: row.queue_state, errorCode: row.error_code,
     ...(addresses.has(row.session_id) ? { adbAddress: addresses.get(row.session_id) } : {}),
   }));
@@ -63,7 +65,7 @@ export function registerVirtualDeviceRoutes(app: Express, context: ServerContext
     const { user } = current(res);
     assertPermission(user, 'sessions.view');
     const id = deviceId(req);
-    await startDevice(context, user, id, requestKey(req));
+    await startDevice(context, user, id, requestKey(req), saveOnStop(req.body?.saveOnStop));
     queue?.trigger();
     res.status(202).json((await devices(context, user, id))[0]);
   }));
@@ -71,7 +73,7 @@ export function registerVirtualDeviceRoutes(app: Express, context: ServerContext
     const { user } = current(res);
     assertPermission(user, 'sessions.view');
     const id = deviceId(req);
-    await stopDevice(context, user, id);
+    await stopDevice(context, user, id, req.body?.expectedRequestId);
     res.status(202).json((await devices(context, user, id))[0]);
   }));
   app.delete('/api/virtual-devices/:id', requireAuth, route(async (req, res) => {

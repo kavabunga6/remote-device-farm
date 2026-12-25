@@ -29,20 +29,33 @@ for (const theme of ['light', 'dark']) {
 
     const id = '11111111-1111-4111-8111-111111111111';
     let state = 'new';
+    let saved = false;
+    const sessionId = '22222222-2222-4222-8222-222222222222';
+    const decisions: unknown[] = [];
+    await page.route('**/api/sessions/' + sessionId, async route => {
+      const request = route.request();
+      expect(request.method()).toBe('DELETE');
+      const body = request.postDataJSON();
+      decisions.push(body);
+      saved = body.dataAction === 'save';
+      state = 'off';
+      return route.fulfill({ status: 202, json: { ok: true, released: false } });
+    });
     await page.route('**/api/virtual-devices**', async route => {
       const request = route.request();
-      const item = () => ({ ...phone, id, name: 'QA Android', profileName: phone.name, state, persistent: true,
-        ...(state === 'running' ? { sessionId: id, adbAddress: 'farm.test:8511' } : {}) });
+      const item = () => ({ ...phone, id, name: 'QA Android', profileName: phone.name, state, persistent: saved,
+        ...(state === 'running' ? { sessionId, diskMode: saved ? 'saved' : 'temporary', adbAddress: 'farm.test:8511' } : {}) });
       if (request.method() === 'GET') return route.fulfill({ json: { devices: state === 'new' ? [] : [item()] } });
       if (request.method() === 'DELETE') {
         expect(request.postDataJSON()).toEqual({ confirmId: id });
         state = 'new';
         return route.fulfill({ json: { ok: true } });
       }
-      if (request.url().endsWith('/start')) state = 'running';
-      else if (request.url().endsWith('/stop')) state = 'off';
-      else {
-        expect(request.postDataJSON()).toMatchObject({ name: 'QA Android', profileId: 'phone', model: 'phone-qhd', persistent: true, hostId: 'h1' });
+      if (request.url().endsWith('/start')) {
+        expect(request.postDataJSON()).toEqual({ saveOnStop: true });
+        state = 'running';
+      } else {
+        expect(request.postDataJSON()).toEqual({ name: 'QA Android', profileId: 'phone', model: 'phone-qhd', hostId: theme === 'dark' ? 'h1' : null });
         state = 'off';
       }
       return route.fulfill({ json: item() });
@@ -52,10 +65,10 @@ for (const theme of ['light', 'dark']) {
     await panel.locator('.vd-heading button').click();
     await panel.locator('fieldset input').fill('QA Android');
     await panel.locator('.hardware-model-picker select').selectOption('phone-qhd');
-    await panel.getByRole('checkbox').check();
+    await expect(panel.getByRole('checkbox')).toHaveCount(0);
     const submit = panel.locator('.vd-form button.primary');
-    await expect(submit).toBeDisabled();
-    await panel.locator('fieldset select').last().selectOption('h1');
+    await expect(submit).toBeEnabled();
+    if (theme === 'dark') await panel.locator('fieldset select').last().selectOption('h1');
     async function checkLayout(view: string) {
       for (const width of [1440, 900, 390]) {
         await page.setViewportSize({ width, height: 950 });
@@ -78,11 +91,46 @@ for (const theme of ['light', 'dark']) {
     await panel.getByRole('button', { name: 'Запустить' }).click();
     await expect(panel.getByText('adb connect farm.test:8511')).toBeVisible();
     await checkLayout('running');
-    await panel.getByRole('button', { name: 'Остановить' }).click();
+    const stop = panel.getByRole('button', { name: 'Остановить' });
+    const dialog = page.getByRole('alertdialog');
+    await stop.click();
+    await dialog.getByRole('button', { name: 'Отмена' }).click();
+    expect(decisions).toEqual([]);
+    await stop.click();
+    await dialog.getByRole('button', { name: 'Сохранить устройство' }).click();
     await expect(panel.locator('code')).toHaveCount(0);
+    expect(decisions).toEqual([{ dataAction: 'save', confirmId: sessionId }]);
+    await panel.getByRole('button', { name: 'Запустить' }).click();
+    await stop.click();
+    await dialog.getByRole('button', { name: 'Завершить и удалить данные' }).click();
+    await expect(dialog).toContainText('без возможности восстановления');
+    expect(decisions).toHaveLength(1);
+    await dialog.getByRole('button', { name: 'Удалить данные', exact: true }).click();
+    await expect(panel.locator('code')).toHaveCount(0);
+    expect(decisions[1]).toEqual({ dataAction: 'discard', confirmId: sessionId });
     await panel.getByRole('button', { name: 'Удалить' }).click();
     await expect(panel.locator('.vd-warning')).toBeVisible();
     await panel.getByRole('button', { name: 'Удалить' }).click();
     await expect(panel.locator('.vd-row')).toHaveCount(0);
+  });
+}
+
+for (const state of ['queued', 'starting']) {
+  test('cancel only the displayed virtual phone request while ' + state, async ({ page }) => {
+    const id = '11111111-1111-4111-8111-111111111111';
+    const requestId = '33333333-3333-4333-8333-333333333333';
+    let body: unknown;
+    await page.route('**/api/virtual-devices**', route => {
+      if (route.request().method() === 'GET') return route.fulfill({ json: {
+        devices: [{ id, requestId, state, name: 'QA', profileName: phone.name, persistent: false }],
+      } });
+      expect(route.request().url()).toMatch(/\/stop$/);
+      body = route.request().postDataJSON();
+      return route.fulfill({ status: 409, json: { error: { code: 'session_changed', message: 'Session is running' } } });
+    });
+    await page.goto('/');
+    await page.locator('.vd-panel').getByRole('button', { name: 'Остановить' }).click();
+    await expect(page.locator('.vd-panel [role="alert"]')).toBeVisible();
+    expect(body).toEqual({ expectedRequestId: requestId });
   });
 }

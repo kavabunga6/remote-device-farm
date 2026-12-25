@@ -3857,5 +3857,19 @@
   "nodes.pool.states": "Sin conexión: {offline} · Desactivados: {disabled} · Total: {total}",
   "nodes.pool.freeOfTotal": "Libres / total",
   "nodes.pool.gpuNodes": "Nodos con GPU",
-  "nodes.pool.gpuReady": "Listos para sesiones con GPU: {count}"
+  "nodes.pool.gpuReady": "Listos para sesiones con GPU: {count}",
+  "vd.choice": "Elegir al finalizar la sesión",
+  "vd.save": "Guardar dispositivo",
+  "vd.saveAll": "Guardar dispositivos y finalizar todas las sesiones",
+  "vd.discard": "Finalizar y eliminar datos",
+  "vd.erase": "Eliminar datos",
+  "vd.wipe": "¿Eliminar de forma permanente todas las aplicaciones, los archivos y los ajustes?",
+  "vd.hint": "Guarda el dispositivo para conservar las aplicaciones, los archivos y los ajustes. Aparecerá en «Teléfonos virtuales».",
+  "vd.keep": "El dispositivo y sus datos permanecerán en «Teléfonos virtuales».",
+  "vd.bulk": "Puedes guardar {p0} de {p1} dispositivos.",
+  "vd.decisionConflict": "El apagado ya ha comenzado. Actualiza la lista de sesiones.",
+  "vd.invalidDecision": "No se pudo confirmar tu elección para esta sesión.",
+  "vd.bulkTitle": "¿Finalizar todas las sesiones?",
+  "vd.bulkLoss": "Al finalizar todas las sesiones se borrarán los datos de los demás emuladores temporales.",
+  "vd.recreate": "Se conservará el teléfono guardado. ¿Iniciar uno nuevo?"
 }

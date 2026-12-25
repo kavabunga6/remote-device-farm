@@ -3857,5 +3857,19 @@
   "nodes.pool.states": "Offline: {offline} · Deaktiviert: {disabled} · Gesamt: {total}",
   "nodes.pool.freeOfTotal": "Frei / gesamt",
   "nodes.pool.gpuNodes": "Knoten mit GPU",
-  "nodes.pool.gpuReady": "Bereit für GPU-Sitzungen: {count}"
+  "nodes.pool.gpuReady": "Bereit für GPU-Sitzungen: {count}",
+  "vd.choice": "Beim Beenden auswählen",
+  "vd.save": "Gerät speichern",
+  "vd.saveAll": "Geräte speichern und alle Sitzungen beenden",
+  "vd.discard": "Beenden und Daten löschen",
+  "vd.erase": "Daten löschen",
+  "vd.wipe": "Alle Apps, Dateien und Einstellungen unwiderruflich löschen?",
+  "vd.hint": "Speichern Sie das Gerät, um Apps, Dateien und Einstellungen zu behalten. Es erscheint unter „Virtuelle Telefone“.",
+  "vd.keep": "Das Gerät und seine Daten bleiben unter „Virtuelle Telefone“ erhalten.",
+  "vd.bulk": "Sie können {p0} von {p1} Geräten speichern.",
+  "vd.decisionConflict": "Das Gerät wird bereits heruntergefahren. Aktualisieren Sie die Sitzungsliste.",
+  "vd.invalidDecision": "Ihre Auswahl für diese Sitzung konnte nicht bestätigt werden.",
+  "vd.bulkTitle": "Alle Sitzungen beenden?",
+  "vd.bulkLoss": "Wenn Sie alle Sitzungen beenden, werden die Daten der übrigen temporären Emulatoren gelöscht.",
+  "vd.recreate": "Das gespeicherte Telefon bleibt erhalten. Ein neues starten?"
 }

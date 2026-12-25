@@ -315,14 +315,19 @@ export interface ProfileImportResult {
   results: Array<{ id: string; name: string; action: 'create' | 'update' | 'skip' | 'invalid'; issues: Array<{ path: string; message: string }>; warnings: string[] }>;
 }
 
+export type DataAction = 'save' | 'discard';
+export type DiskMode = 'temporary' | 'saved';
+
 export interface VirtualDevice {
+  diskMode?: DiskMode;
   id: string; name: string; profileName: string; profileId: string; hostId: string | null;
-  model: string | null; persistent: boolean; sessionId: string | null; adbAddress?: string;
+  model: string | null; persistent: boolean; requestId?: string | null; sessionId: string | null; adbAddress?: string;
   state: 'off' | 'queued' | 'starting' | 'running' | 'stopping' | 'deleting';
   queueState: string | null; errorCode: string | null;
 }
 
 export interface DeviceSession {
+  diskMode?: DiskMode;
   adbAddress?: string;
   deviceType?: Profile['deviceType'];
   platform?: DevicePlatform;
@@ -512,11 +517,13 @@ function json(value: unknown): string {
 
 export const api = {
   phones: (signal: AbortSignal) => request<{ devices: VirtualDevice[] }>('/virtual-devices', { signal }),
-  createPhone: (body: { name: string; profileId: string; persistent: boolean; hostId: string | null; model?: string }, key: string) =>
+  createPhone: (body: { name: string; profileId: string; hostId: string | null; model?: string }, key: string) =>
     request<VirtualDevice>('/virtual-devices', { method: 'POST', headers: { 'Idempotency-Key': key }, body: json(body) }),
-  phoneAction: (id: string, action: 'start' | 'stop') => action === 'start'
-    ? request<VirtualDevice>('/virtual-devices/' + encodeURIComponent(id) + '/start', { method: 'POST' })
-    : request<VirtualDevice>('/virtual-devices/' + encodeURIComponent(id) + '/stop', { method: 'POST' }),
+  phoneAction: (id: string, action: 'start' | 'stop', expectedRequestId?: string | null) => action === 'start'
+    ? request<VirtualDevice>('/virtual-devices/' + encodeURIComponent(id) + '/start', { method: 'POST', body: json({ saveOnStop: true }) })
+    : request<VirtualDevice>('/virtual-devices/' + encodeURIComponent(id) + '/stop', {
+        method: 'POST', ...(expectedRequestId ? { body: json({ expectedRequestId }) } : {}),
+      }),
   deletePhone: (id: string) => request<{ ok: boolean }>('/virtual-devices/' + encodeURIComponent(id),
     { method: 'DELETE', body: json({ confirmId: id }), timeoutMs: 65_000 }),
   async navigationCounts(): Promise<NavigationCounts> {
@@ -563,7 +570,7 @@ export const api = {
     return { ...result.session, capabilities: sessionCapabilities(result.session.deviceKind ?? 'emulator', result.session.capabilities), status: result.session.state === 'failed' ? 'error' : result.session.state };
   },
   async createSession(hostId: string, profileId: string, adbKeyId: string | null = null, gpuMode?: 'software' | 'nvidia', storage: { diskGb?: number; sdcardGb?: number } = {}, launchOptions?: SessionLaunchOptions): Promise<DeviceSession> {
-    const result = await request<{ session: Omit<DeviceSession, 'status'> & { state: DeviceSession['status'] | 'failed' } }>('/sessions', { method: 'POST', body: json({ hostId, profileId, adbKeyId, gpuMode, ...storage, launchOptions }) });
+    const result = await request<{ session: Omit<DeviceSession, 'status'> & { state: DeviceSession['status'] | 'failed' } }>('/sessions', { method: 'POST', body: json({ hostId, profileId, adbKeyId, gpuMode, ...storage, launchOptions, saveOnStop: true }) });
     return { ...result.session, capabilities: sessionCapabilities(result.session.deviceKind ?? 'emulator', result.session.capabilities), status: result.session.state === 'failed' ? 'error' : result.session.state };
   },
   async rentDevice(hostId: string, deviceKind: DeviceKind, deviceId: string): Promise<DeviceSession> {
@@ -572,7 +579,10 @@ export const api = {
   },
   sanitizeDevice: (hostId: string, kind: DeviceKind, deviceId: string) =>
     request<{ clean: boolean }>('/admin/hosts/' + encodeURIComponent(hostId) + '/devices/sanitize', { method: 'POST', body: json({ kind, deviceId }) }),
-  releaseSession: (id: string) => request<{ ok: boolean; released?: boolean }>(`/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  releaseSession: (id: string, dataAction?: DataAction, expectedState?: 'starting') =>
+    request<{ ok: boolean; released?: boolean }>(`/sessions/${encodeURIComponent(id)}`, {
+      method: 'DELETE', body: dataAction ? json({ dataAction, confirmId: id }) : expectedState ? json({ expectedState }) : undefined,
+    }),
   killSession: (id: string) => request<{ ok: boolean; released?: boolean }>(`/sessions/${encodeURIComponent(id)}/kill`, { method: 'POST' }),
   async rotate(id: string, orientation: 'portrait' | 'landscape'): Promise<DeviceSession> {
     const result = await request<{ session: Omit<DeviceSession, 'status'> & { state: DeviceSession['status'] | 'failed' } }>(`/sessions/${encodeURIComponent(id)}/rotate`, { method: 'POST', body: json({ orientation }) });

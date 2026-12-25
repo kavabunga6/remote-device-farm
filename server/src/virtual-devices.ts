@@ -39,8 +39,8 @@ export async function createDevice(context: Context, user: User, body: Record<st
     if (key) {
       const prior = (await client.query('SELECT * FROM virtual_devices WHERE owner_user_id=$1 AND create_key=$2', [user.id, key])).rows[0];
       if (prior) {
-        if (prior.name !== name || prior.profile_id !== profileId || prior.host_id !== hostId ||
-            Boolean(prior.pinned_image) !== persistent || prior.launch_options.model !== options.model) {
+        if (prior.name !== name || prior.profile_id !== profileId || prior.initial_host_id !== hostId ||
+            prior.initial_persistent !== persistent || prior.launch_options.model !== options.model) {
           throw new ApiError(409, 'idempotency_conflict', uiMessage('ui.56a9d3126681', {}, 'en'));
         }
         return { id: String(prior.id), created: false };
@@ -52,8 +52,9 @@ export async function createDevice(context: Context, user: User, body: Record<st
     if (image && image.split('@')[0] !== repository) throw deviceConflict();
     const id = randomUUID();
     await client.query(
-      `INSERT INTO virtual_devices(id,owner_user_id,name,profile_id,host_id,launch_options,pinned_image,create_key)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, [id, user.id, name, profileId, hostId, options, image, key ?? null]);
+      `INSERT INTO virtual_devices(id,owner_user_id,name,profile_id,host_id,launch_options,pinned_image,create_key,
+          initial_host_id,initial_persistent,disk_id)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$5,$9,$10)`, [id, user.id, name, profileId, hostId, options, image, key ?? null, persistent, image ? id : null]);
     return { id, created: true };
   });
 }
@@ -72,7 +73,7 @@ async function lockRun(client: PoolClient, user: User, id: string) {
   return { device, session, pending };
 }
 
-export async function startDevice(context: Context, user: User, id: string, key?: string) {
+export async function startDevice(context: Context, user: User, id: string, key?: string, saveOnStop = false) {
   await transaction(context.pool, async client => {
     await assertUserActive(client, user.id);
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['queue:' + user.id]);
@@ -82,9 +83,9 @@ export async function startDevice(context: Context, user: User, id: string, key?
     if (device.deleting || session?.state === 'stopping') throw busy();
     if (key) {
       const prior = (await client.query(
-        'SELECT id FROM queue_entries WHERE virtual_device_id=$1 AND device_start_key=$2', [id, key])).rows[0];
+        'SELECT id,save_on_stop FROM queue_entries WHERE virtual_device_id=$1 AND device_start_key=$2', [id, key])).rows[0];
       if (prior) {
-        if (prior.id !== device.request_id) throw new ApiError(409, 'idempotency_conflict', uiMessage('ui.56a9d3126681', {}, 'en'));
+        if (prior.id !== device.request_id || prior.save_on_stop !== saveOnStop) throw new ApiError(409, 'idempotency_conflict', uiMessage('ui.56a9d3126681', {}, 'en'));
         return;
       }
     }
@@ -100,19 +101,23 @@ export async function startDevice(context: Context, user: User, id: string, key?
     const requestId = randomUUID();
     await client.query(
       `INSERT INTO queue_entries(id,user_id,profile_id,host_id,label,expires_at,gpu_mode,adb_key_id,
-         launch_options,disk_gb,sdcard_gb,virtual_device_id,device_start_key)
-       VALUES($1,$2,$3,$4,$5,now()+make_interval(mins=>$6::integer),$7,$8,$9,$10,$11,$12,$13)`,
+         launch_options,disk_gb,sdcard_gb,virtual_device_id,device_start_key,save_on_stop)
+       VALUES($1,$2,$3,$4,$5,now()+make_interval(mins=>$6::integer),$7,$8,$9,$10,$11,$12,$13,$14)`,
       [requestId, user.id, device.profile_id, device.host_id, device.name, context.config.queueTtlMinutes,
-        launch.gpuMode, adbKey, resolvedOptions, resolvedOptions.diskGb, resolvedOptions.sdCardMb / 1024, id, key ?? null]);
+        launch.gpuMode, adbKey, resolvedOptions, resolvedOptions.diskGb, resolvedOptions.sdCardMb / 1024, id, key ?? null, saveOnStop]);
     await client.query('UPDATE virtual_devices SET request_id=$2 WHERE id=$1', [id, requestId]);
   });
 }
 
-export async function stopDevice(context: Context, user: User, id: string) {
+export async function stopDevice(context: Context, user: User, id: string, expectedRequestId?: unknown) {
   const stop = await transaction(context.pool, async client => {
     const run = await lockRun(client, user, id);
     if (!run) throw missingDevice();
     const { device, session, pending } = run;
+    if (expectedRequestId !== undefined && (typeof expectedRequestId !== 'string' ||
+        expectedRequestId !== device.request_id || (session ? session.state !== 'starting' : !pending))) {
+      throw new ApiError(409, 'disk_decision_conflict', uiMessage('vd.decisionConflict'));
+    }
     if (session) {
       if (session.state === 'stopping') return;
       await client.query("UPDATE sessions SET state='stopping' WHERE id=$1", [session.id]);
@@ -138,11 +143,11 @@ export async function deleteDevice(context: Context, user: User, id: string, con
     // Commit the fence before calling the node. A lost acknowledgement must
     // never permit a new writer. Repeating the same DELETE reconciles it.
     await client.query('UPDATE virtual_devices SET deleting=true WHERE id=$1', [id]);
-    return { host: String(device.host_id), virtualDevice: diskIdentity(id, user.id, device.pinned_image) };
+    return { host: String(device.host_id), virtualDevice: diskIdentity(device.disk_id, user.id, device.pinned_image) };
   });
   if (!disk) return;
   const result = await context.hub.command(disk.host, disk.host, 'virtual-device-delete',
-    { virtualDevice: disk.virtualDevice, confirmId: id }, 60_000);
+    { virtualDevice: disk.virtualDevice, confirmId: disk.virtualDevice.id }, 60_000);
   if (result.deleted !== true) throw busy();
   await context.pool.query('DELETE FROM virtual_devices WHERE id=$1 AND owner_user_id=$2 AND deleting', [id, user.id]);
 }

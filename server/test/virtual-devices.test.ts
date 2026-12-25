@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import express from 'express';
@@ -20,7 +21,12 @@ import { runQueuePass } from '../src/queue-dispatcher.js';
 
 const OWNER = '11111111-1111-4111-8111-111111111111';
 const OTHER = '22222222-2222-4222-8222-222222222222';
-const digest = 'sha256:' + 'e'.repeat(64);
+const sha = (data: string) => 'sha256:' + createHash('sha256').update(data).digest('hex');
+const configBlob = JSON.stringify({ config: { Labels: { 'remote-device-farm.persistence': 'avd-v1', 'remote-device-farm.contract': 'emulator-v1' } } });
+const manifest = JSON.stringify({ schemaVersion: 2, layers: [], config: {
+  digest: sha(configBlob), size: Buffer.byteLength(configBlob), mediaType: 'application/vnd.oci.image.config.v1+json',
+} });
+const digest = sha(manifest);
 const image = 'farm.test/rdf-emulator@' + digest;
 const phone = { name: 'QA', profileId: 'android', hostId: 'node', persistent: true };
 async function fixture() {
@@ -43,7 +49,7 @@ async function fixture() {
   let actor = OWNER;
   const auth = { authenticate: async () => ({ user: { id: actor, username: actor, role: 'user' }, via: 'cookie' }) } as unknown as AuthService;
   const launches: Record<string, any>[] = [];
-  const controls = { online: true, acknowledge: false, stops: 0 };
+  const controls = { deleted: [] as string[], online: true, acknowledge: false, stops: 0 };
   const hub = new AgentHub(pool);
   hub.hasAgent = () => controls.online;
   hub.requireDiskAgent = async () => 'farm.test/rdf-emulator';
@@ -53,13 +59,19 @@ async function fixture() {
     if (action === 'start') { launches.push(params.profile as Record<string, any>); return new Promise(() => {}); }
     assert.equal(action, 'virtual-device-delete');
     assert.deepEqual(params.virtualDevice, { id: params.confirmId, ownerId: OWNER, imageDigest: digest });
+    controls.deleted.push(String(params.confirmId));
     return { deleted: controls.acknowledge };
   };
   const config = { queueTtlMinutes: 30, maxSessionsPerUser: 0, idleTimeoutMinutes: 0, maxSessionHours: 0,
     adbPorts: { host: 'farm.test', start: 8500, count: 32 } } as Config;
   const context = createServerContext(pool, config, auth, undefined, hub);
   const app = express(); app.use(express.json());
+  app.get('/v2/rdf-emulator/manifests/:digest', (_req, res) => {
+    res.set('Docker-Content-Digest', digest).type('application/vnd.oci.image.manifest.v1+json').send(manifest);
+  });
+  app.get('/v2/rdf-emulator/blobs/:digest', (_req, res) => { res.send(configBlob); });
   registerSessionRoutes(app, context);
+  registerQueueRoutes(app, context, { startDispatcher: false });
   registerAdminRoutes(app, context);
   registerVirtualDeviceRoutes(app, context, null);
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
@@ -67,10 +79,12 @@ async function fixture() {
   });
   const server = createServer(app); server.listen(0, '127.0.0.1'); await once(server, 'listening');
   const address = server.address(); assert.ok(address && typeof address === 'object');
-  const request = async (path = '', method = 'GET', body?: unknown, expected = 200, key?: string) => {
+  config.internalRegistryUrl = 'http://127.0.0.1:' + address.port;
+  const request = async (path = '', method = 'GET', body?: unknown, expected: number | number[] = 200, key?: string, type = 'application/json') => {
     const response = await fetch('http://127.0.0.1:' + address.port + '/api/' + (path.startsWith('!') ? path.slice(1) : 'virtual-devices' + path),
-      { method, headers: { 'content-type': 'application/json', ...(key ? { 'Idempotency-Key': key } : {}) }, body: JSON.stringify(body) });
+      { method, headers: { 'content-type': type, ...(key ? { 'Idempotency-Key': key } : {}) }, body: JSON.stringify(body) });
     const data = await response.json();
+    if (Array.isArray(expected)) { assert.ok(expected.includes(response.status)); return response.status; }
     assert.equal(response.status, expected, method + ' ' + path + ' ' + JSON.stringify(data));
     return data;
   };
@@ -188,5 +202,171 @@ test('generated power and recovery sequences never allocate two sessions or rele
       assert.ok(f.launches.every(launch => !launch.virtualDevice));
     }
     assert.ok(f.launches.length > 0);
+  } finally { await f.close(); }
+});
+
+const interactive = { profileId: phone.profileId, hostId: phone.hostId, saveOnStop: true };
+const decide = (id: string, dataAction: string) => ({ dataAction, confirmId: id });
+
+test('save from ordinary session, keep through relaunch, erase only on an explicit owner decision', async () => {
+  const f = await fixture();
+  const { db, request, context, controls } = f;
+  try {
+    await request('!sessions', 'POST', { ...interactive, saveOnStop: 'false' }, 400);
+    const { session } = await request('!sessions', 'POST', { ...interactive, label: 'My QA phone' }, 202);
+    const sid = session.id;
+    assert.equal(session.diskMode, 'temporary');
+    assert.deepEqual((await request()).devices, []);
+    const stop = '!sessions/' + sid;
+    await request(stop, 'DELETE', decide(sid, 'save'), 409);
+    await db.query("UPDATE sessions SET state='running' WHERE id=$1", [sid]);
+    await request(stop, 'DELETE', { expectedState: 'starting' }, 409);
+    await request(stop, 'DELETE', decide(sid, 'save'), 415, undefined, 'text/plain');
+    const disk = f.launches.at(-1)?.virtualDevice;
+    assert.ok(disk && !disk.requireExisting);
+    for (const bad of [decide(OTHER, 'discard'), { dataAction: 'discard' }, decide(sid, 'oops'), { ...decide(sid, 'discard'), force: true }]) {
+      await request(stop, 'DELETE', bad, 400);
+    }
+    f.as(OTHER);
+    await request(stop, 'DELETE', decide(sid, 'discard'), 404);
+    f.as(OWNER);
+    assert.equal((await request(stop)).session.state, 'running');
+    await request(stop, 'DELETE', decide(sid, 'save'), 202);
+    await request(stop, 'DELETE', decide(sid, 'save'), 202);
+    await request(stop, 'DELETE', decide(sid, 'discard'), 409);
+    await context.hub.releaseSession(sid);
+    assert.deepEqual(controls.deleted, []);
+    const [saved] = (await request()).devices;
+    assert.equal(saved.name, 'My QA phone');
+    assert.equal(saved.state, 'off');
+    assert.equal(saved.persistent, true);
+    assert.equal(saved.hostId, 'node');
+    const path = '/' + saved.id;
+    const second = (await request(path + '/start', 'POST', { saveOnStop: true }, 202)).requestId;
+    await f.dispatch();
+    assert.deepEqual(f.launches.at(-1)?.virtualDevice, { ...disk, requireExisting: true });
+    await db.query("UPDATE sessions SET state='running' WHERE id=$1", [second]);
+    assert.equal((await request(path)).diskMode, 'saved');
+    await request(path + '/stop', 'POST', { expectedRequestId: second }, 409);
+    await request(stop, 'DELETE', decide(sid, 'discard'), 404);
+    await request('!sessions/' + second, 'DELETE', decide(sid, 'discard'), 400);
+    await request('!sessions/' + second, 'DELETE', decide(second, 'discard'), 202);
+    await assert.rejects(context.hub.releaseSession(second), { code: 'virtual_device_conflict' });
+    assert.equal((await request(path)).state, 'stopping');
+    assert.equal((await db.query('SELECT session_id FROM host_slots')).rows[0]?.session_id, second);
+    await request(path + '/start', 'POST', {}, 409);
+    await request('!sessions/' + second, 'DELETE', decide(second, 'save'), 409);
+    controls.acknowledge = true;
+    await context.hub.releaseSession(second);
+    assert.deepEqual(controls.deleted, [disk.id, disk.id]);
+    assert.equal((await request(path)).persistent, false);
+    assert.equal((await request(path)).state, 'off');
+    assert.equal((await db.query('SELECT * FROM virtual_device_boots')).rows.length, 0);
+    const next = (await request(path + '/start', 'POST', { saveOnStop: true }, 202)).requestId;
+    await f.dispatch();
+    assert.notEqual(f.launches.at(-1)?.virtualDevice.id, disk.id);
+    assert.equal(f.launches.at(-1)?.virtualDevice.requireExisting, false);
+    await request(path + '/stop', 'POST', { expectedRequestId: second }, 409);
+    await request(path + '/stop', 'POST', { expectedRequestId: next }, 202);
+    await context.hub.releaseSession(next);
+    assert.equal(controls.deleted.at(-1), f.launches.at(-1)?.virtualDevice.id);
+    const failed = (await request(path + '/start', 'POST', { saveOnStop: true }, 202)).requestId;
+    await f.dispatch();
+    await db.query("UPDATE sessions SET state='stopping',error='failed to boot' WHERE id=$1", [failed]);
+    await context.hub.releaseSession(failed);
+    const afterFailure = await request(path);
+    assert.equal(afterFailure.errorCode, 'start_failed');
+    assert.equal(afterFailure.persistent, false);
+    assert.equal(afterFailure.state, 'off');
+  } finally { await f.close(); }
+});
+
+test('queue propagates the choice, lost sessions are reconciled, unsupported images still launch cleanly', async () => {
+  const f = await fixture();
+  try {
+    const { db, request, context, controls } = f;
+    const queued = await request('!queue', 'POST', interactive, 201, 'pending');
+    await request('!queue', 'POST', { ...interactive, saveOnStop: false }, 409, 'pending');
+    await f.dispatch();
+    const id = queued.id;
+    await db.query("UPDATE sessions SET state='running' WHERE id=$1", [id]);
+    assert.equal((await request('!sessions/' + id)).session.diskMode, 'temporary');
+    await context.hub.releaseSession(id, 'running', () => false);
+    assert.equal((await request('!sessions/' + id)).session.state, 'running');
+    await context.hub.releaseSession(id, 'running', () => true);
+    assert.equal((await request('!sessions/' + id)).session.state, 'stopping');
+    assert.deepEqual(controls.deleted, []);
+    controls.acknowledge = true;
+    await context.hub.releaseSession(id);
+    assert.equal(controls.deleted.length, 1);
+    assert.equal((await db.query('SELECT id FROM virtual_devices')).rows.length, 0);
+    for (const [imageRef, args] of [[image, '-wipe-data'], [image.replace(digest, 'sha256:' + 'b'.repeat(64)), '']]) {
+      await db.query("UPDATE profiles SET image=$1,emulator_params=$2 WHERE id='android'", [imageRef, args]);
+      const { session } = await request('!sessions', 'POST', interactive, 202);
+      assert.equal(session.diskMode, undefined);
+      assert.equal(f.launches.at(-1)?.virtualDevice, undefined);
+      await db.query("UPDATE sessions SET state='running' WHERE id=$1", [session.id]);
+      await request('!sessions/' + session.id, 'DELETE', decide(session.id, 'save'), 409);
+      await request('!sessions/' + session.id, 'DELETE', undefined, 202);
+      await context.hub.releaseSession(session.id);
+    }
+    assert.equal(controls.deleted.length, 1);
+  } finally { await f.close(); }
+});
+
+test('seeded save, cancel, discard, timeout and lost acknowledgement sequences preserve exactly the chosen disk', async () => {
+  const f = await fixture();
+  try {
+    const { request, db, controls, context } = f;
+    const body = { name: 'Deferred', profileId: 'android' };
+    const device = await request('', 'POST', body, 201, 'create');
+    const path = '/' + device.id;
+    let seed = 41;
+    let saved: string | null = null;
+    const erased = new Set<string>();
+    for (let i = 0; i < 22; i++) {
+      seed = Math.imul(seed, 1664525) + 1013904223 >>> 0;
+      const action = ['save', 'discard', 'timeout', 'cancel', 'race'][seed % 5]!;
+      const { requestId: id } = await request(path + '/start', 'POST', { saveOnStop: true }, 202, 'run-' + i);
+      await f.dispatch();
+      const disk = f.launches.at(-1)?.virtualDevice;
+      assert.ok(disk && !erased.has(disk.id));
+      assert.equal(disk.requireExisting, Boolean(saved));
+      if (saved) assert.equal(disk.id, saved);
+      const stop = '!sessions/' + id;
+      if (action !== 'cancel') await db.query("UPDATE sessions SET state='running' WHERE id=$1", [id]);
+      assert.equal((await request(path)).diskMode, saved ? 'saved' : 'temporary');
+      const count = controls.deleted.length;
+      let keep = Boolean(saved);
+      if (action === 'race') {
+        const statuses = await Promise.all(['save', 'discard'].map(choice =>
+          request(stop, 'DELETE', decide(id, choice), [202, 409])));
+        assert.deepEqual([...statuses].sort(), [202, 409]);
+        keep = statuses[0] === 202;
+      } else if (action === 'cancel') await request(path + '/stop', 'POST', {}, 202);
+      else if (action === 'timeout') await db.query("UPDATE sessions SET state='stopping' WHERE id=$1", [id]);
+      else {
+        keep = action === 'save';
+        await request(stop, 'DELETE', decide(id, action), 202);
+      }
+      if (!keep && seed % 2) {
+        controls.acknowledge = false;
+        await assert.rejects(context.hub.releaseSession(id));
+        assert.equal((await request(path)).state, 'stopping');
+      }
+      controls.acknowledge = true;
+      await context.hub.releaseSession(id);
+      if (!keep) {
+        assert.equal(controls.deleted.at(-1), disk.id);
+        erased.add(disk.id);
+      } else assert.equal(controls.deleted.length, count);
+      saved = keep ? disk.id : null;
+      const stopped = await request(path);
+      assert.equal(stopped.state, 'off');
+      assert.equal(stopped.persistent, keep);
+      assert.equal(stopped.hostId, keep ? 'node' : null);
+      assert.equal((await request('', 'POST', body, 200, 'create')).id, device.id);
+      assert.equal((await db.query('SELECT session_id FROM host_slots')).rows[0]?.session_id, null);
+    }
   } finally { await f.close(); }
 });

@@ -1,3 +1,4 @@
+import { saveOnStop } from '../session-disk.js';
 import { queueAdbKey, validateQueuedProfile } from '../queue-validation.js';
 import { diagnostic } from '../diagnostics.js';
 import { uiMessage } from '../messages.js';
@@ -127,7 +128,9 @@ export function registerQueueRoutes(app: Express, context: ServerContext, option
     }
     const label = typeof body.label === 'string' && body.label.trim() ? body.label.trim() : null;
     const id = randomUUID();
+    const offerSave = saveOnStop(body.saveOnStop);
     const fingerprint = createHash('sha256').update(JSON.stringify({ profileId, hostId, label,
+      ...(offerSave ? { saveOnStop: true } : {}),
       gpuMode: requestedGpuMode ?? 'default', adbKeyId: requestedAdbKeyId === undefined ? 'default' : requestedAdbKeyId,
       leaseTtlSeconds: leaseTtlSeconds ?? null, ...(Object.keys(launchOptions).length ? { launchOptions } : {}) })).digest('hex');
     const queued = await transaction(pool, async client => {
@@ -143,9 +146,9 @@ export function registerQueueRoutes(app: Express, context: ServerContext, option
       const { resolvedOptions, launch } = await validateQueuedProfile(client, user, profileId, hostId, launchOptions, requestedGpuMode);
       const adbKeyId = await queueAdbKey(client, user, requestedAdbKeyId);
       await client.query(
-        `INSERT INTO queue_entries(id,user_id,profile_id,host_id,label,expires_at,gpu_mode,adb_key_id,request_key,request_fingerprint,lease_ttl_seconds,launch_options,disk_gb,sdcard_gb)
-         VALUES($1,$2,$3,$4,$5,now() + make_interval(mins => $6::integer),$7,$8,$9,$10,$11,$12,$13,$14)`,
-        [id, user.id, profileId, hostId, label, config.queueTtlMinutes, launch.gpuMode, adbKeyId, requestKey ?? null, fingerprint, leaseTtlSeconds ?? null, resolvedOptions, resolvedOptions.diskGb, resolvedOptions.sdCardMb / 1024],
+        `INSERT INTO queue_entries(id,user_id,profile_id,host_id,label,expires_at,gpu_mode,adb_key_id,request_key,request_fingerprint,lease_ttl_seconds,launch_options,disk_gb,sdcard_gb,save_on_stop)
+         VALUES($1,$2,$3,$4,$5,now() + make_interval(mins => $6::integer),$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+        [id, user.id, profileId, hostId, label, config.queueTtlMinutes, launch.gpuMode, adbKeyId, requestKey ?? null, fingerprint, leaseTtlSeconds ?? null, resolvedOptions, resolvedOptions.diskGb, resolvedOptions.sdCardMb / 1024, offerSave],
       );
       return { id, created: true };
     });

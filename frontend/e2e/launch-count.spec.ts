@@ -51,6 +51,7 @@ async function partialBatch(page: Page, unknown = false) {
 test('batch slot exhaustion queues only the remaining Android requests with the original settings', async ({ page }) => {
   const { created, queued } = await partialBatch(page);
   expect(created).toHaveLength(2); expect(queued).toHaveLength(2);
+  expect(created.every(request => request.saveOnStop === true)).toBe(true);
   expect(new Set(queued.map(item => item.key)).size).toBe(2);
   for (const item of queued) {
     expect(item.key).toMatch(/^[a-f0-9-]{36}$/);

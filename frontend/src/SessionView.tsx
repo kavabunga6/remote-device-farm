@@ -146,7 +146,7 @@ export function SessionView({ sessionId, initialSession, user, profiles, onBack,
       actions: (canShare || canRecreate) && <>
         {canShare && <ShareControl session={session} user={user} audience={audience} />}
         {canRecreate && (recreate === 'ask' || recreate === 'busy'
-          ? <span className="recreate-confirm owner-only"><span>{recreate === 'busy' ? t('ui.0b66e15bced5') : t('ui.79d85e39f362')}</span>{recreate === 'ask' && <><button type="button" className="button primary small" onClick={() => void recreateSession()}>{t('ui.93e6073f9005')}</button><button type="button" className="button outline small" onClick={() => setRecreate('idle')}>{t('ui.8fbe9b75cbdf')}</button></>}</span>
+          ? <span className="recreate-confirm owner-only"><span>{recreate === 'busy' ? t('ui.0b66e15bced5') : session?.diskMode === 'saved' ? t('vd.recreate') : t('ui.79d85e39f362')}</span>{recreate === 'ask' && <><button type="button" className="button primary small" onClick={() => void recreateSession()}>{t('ui.93e6073f9005')}</button><button type="button" className="button outline small" onClick={() => setRecreate('idle')}>{t('ui.8fbe9b75cbdf')}</button></>}</span>
           : <button type="button" className="button outline owner-only" onClick={() => setRecreate('ask')} title={t('ui.370dad64b98b')}><Icon name="refresh" size={17} />{t('ui.669f46232d41')}</button>)}
       </>,
       statusItems: <>

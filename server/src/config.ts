@@ -40,6 +40,7 @@ export type Config = {
   // Key for encrypting profile container variables; when unset a random key is generated once and kept in the database.
   secretsKey?: string;
   builtinRegistryAddress?: string;
+  internalRegistryUrl?: string;
   autoImageBuilder?: boolean;
 };
 
@@ -133,6 +134,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     opsSampleSeconds: limit('OPS_SAMPLE_SECONDS', 60, 3600),
     secretsKey: env.SECRETS_KEY || undefined,
     builtinRegistryAddress: env.RDF_BUILTIN_REGISTRY_ADDRESS || undefined,
+    internalRegistryUrl: env.RDF_REGISTRY_MAINTENANCE_URL || 'http://registry:5000',
     autoImageBuilder: env.RDF_AUTO_IMAGE_BUILDER === 'true' || env.RDF_AUTO_IMAGE_BUILDER === '1',
     apps: loadAppStoreConfig(env),
   };

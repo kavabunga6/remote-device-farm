@@ -1,3 +1,4 @@
+import { discardStoppedDisk, forgetDiscardedDisk, temporaryDisk } from './session-disk-release.js';
 import { DEFAULT_ADB_LIMITS, negotiatedTunnelLimit, type AdbLimits } from './adb-limits.js';
 import { decodeVideoFrame } from '../../agent/src/video-wire.mjs';
 import { diagnostic } from './diagnostics.js';
@@ -786,12 +787,20 @@ export class AgentHub {
   }
 
   async releaseSession(sessionId: string, expectedState?: 'running', currentInventory?: () => boolean): Promise<void> {
+    const discarded = expectedState ? undefined : await discardStoppedDisk(this.pool, this, sessionId);
     const released = await transaction(this.pool, async client => {
+      if (discarded) await forgetDiscardedDisk(client, discarded);
       if (expectedState) {
         // A heartbeat snapshot may predate an accepted stop. Missing inventory
         // must not release a now-stopping lease without teardown confirmation.
-        const current = await client.query('SELECT id FROM sessions WHERE id=$1 AND state=$2 FOR UPDATE', [sessionId, expectedState]);
+        const current = await client.query('SELECT * FROM sessions WHERE id=$1 AND state=$2 FOR UPDATE', [sessionId, expectedState]);
         if (!current.rowCount || (currentInventory && !currentInventory())) return false;
+        if (temporaryDisk(current.rows[0].disk_mode)) {
+          // A missing container is not proof its volume has gone. Reconcile
+          // through the normal confirmed stop on the next heartbeat.
+          await client.query("UPDATE sessions SET state='stopping' WHERE id=$1", [sessionId]);
+          return false;
+        }
       }
       await client.query('UPDATE host_slots SET session_id=NULL WHERE session_id=$1', [sessionId]);
       // ADB leases and one-time tokens cascade from the session row.

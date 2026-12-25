@@ -1663,6 +1663,8 @@ paths:
                 - required: [ profileId ]
                 - required: [ profile ]
               properties:
+                saveOnStop:
+                  $ref: "#/components/schemas/SaveOnStop"
                 profileId:
                   type: string
                   example: android-30
@@ -1971,6 +1973,15 @@ paths:
         pruned (normally seven days after resolution).
       parameters:
         - $ref: "#/components/parameters/VirtualDeviceRequestKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                saveOnStop:
+                  $ref: "#/components/schemas/SaveOnStop"
       responses:
         "202":
           description: Launch accepted or existing state returned
@@ -2003,6 +2014,17 @@ paths:
       description: >
         Also requires sessions.view. Repeating stop is safe. Wait for off before deleting the device or
         starting a new run.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expectedRequestId:
+                  type: string
+                  format: uuid
+                  description: Cancel this queued or starting request only. A changed or running request returns 409.
       responses:
         "202":
           description: Stop accepted or device already off
@@ -2173,6 +2195,29 @@ paths:
 
         A second DELETE after confirmed release returns 404. A 502 stop_pending means agent cleanup was not
         confirmed.
+
+        Use expectedState=starting to cancel a launch without stopping an already running device.
+        For a running emulator with diskMode, the owner can save or discard its data. Retaining a new
+        disk also requires sessions.create and sessions.view. Confirm with the
+        current session ID. Saving an ordinary session creates a phone under Virtual phones. Discarding
+        wipes the disk and keeps any existing phone card. Without a decision, saved disks survive
+        and temporary disks are erased. A conflicting decision after shutdown begins returns 409.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              oneOf:
+                - required: [ dataAction, confirmId ]
+                  not: { required: [ expectedState ] }
+                - required: [ expectedState ]
+                  not: { anyOf: [ { required: [ dataAction ] }, { required: [ confirmId ] } ] }
+              properties:
+                expectedState: { type: string, enum: [ starting ], description: Cancel only if still starting. }
+                dataAction: { type: string, enum: [ save, discard ] }
+                confirmId: { type: string, format: uuid }
       responses:
         "200":
           description: Already released.
@@ -2208,6 +2253,12 @@ paths:
                 required: [ ok, id, released ]
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          description: The session is no longer running, the decision conflicts or saving is unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "502":
           description: stop_pending; slot stays reserved until the agent confirms cleanup
           content:
@@ -5370,6 +5421,18 @@ components:
           properties:
             persistent: { type: boolean, enum: [ true ] }
             hostId: { type: string, minLength: 1 }
+    SaveOnStop:
+      type: boolean
+      default: false
+      description: >
+        Request a temporary disk for a compatible Android phone. Check diskMode on the actual session
+        before offering to save it. A saved phone always reuses its own disk.
+    SessionDiskMode:
+      type: string
+      enum: [ temporary, saved ]
+      description: >
+        An explicit data decision is available to the owner while running. Temporary data expires
+        with the lease unless saved. Saved data is retained unless explicitly discarded.
     VirtualDevice:
       type: object
       required: [ id, name, profileId, profileName, androidVersion, hostId, persistent, model, state, sessionId, requestId, queueState, errorCode ]
@@ -5380,6 +5443,8 @@ components:
         profileName: { type: string }
         androidVersion: { type: string }
         hostId: { type: string, nullable: true, description: Current host or configured host when idle. }
+        diskMode:
+          $ref: "#/components/schemas/SessionDiskMode"
         persistent: { type: boolean }
         model: { type: string, nullable: true, enum: [ phone-hd, phone-fhd, phone-qhd ] }
         state: { type: string, enum: [ "off", queued, starting, running, stopping, deleting ] }
@@ -7355,6 +7420,8 @@ components:
             - $ref: "#/components/schemas/postSessionsByidRotateResponseSessionStartupProgress1"
         id:
           type: string
+        diskMode:
+          $ref: "#/components/schemas/SessionDiskMode"
         ownerId:
           type: string
         ownerName:
@@ -8931,6 +8998,8 @@ components:
       type: object
       required: [ hostId ]
       properties:
+        saveOnStop:
+          $ref: "#/components/schemas/SaveOnStop"
         hostId:
           type: string
           example: node-1

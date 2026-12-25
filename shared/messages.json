@@ -15434,5 +15434,61 @@
   "nodes.pool.gpuReady": {
     "ru": "Готовы к запуску с GPU: {count}",
     "en": "Ready for GPU sessions: {count}"
+  },
+  "vd.choice": {
+    "ru": "Выбор при завершении",
+    "en": "Choose when ending the session"
+  },
+  "vd.save": {
+    "ru": "Сохранить устройство",
+    "en": "Save device"
+  },
+  "vd.saveAll": {
+    "ru": "Сохранить устройства и завершить все",
+    "en": "Save devices and end all sessions"
+  },
+  "vd.discard": {
+    "ru": "Завершить и удалить данные",
+    "en": "End and delete data"
+  },
+  "vd.erase": {
+    "ru": "Удалить данные",
+    "en": "Delete data"
+  },
+  "vd.wipe": {
+    "ru": "Удалить все приложения, файлы и настройки без возможности восстановления?",
+    "en": "Permanently delete all apps, files and settings?"
+  },
+  "vd.hint": {
+    "ru": "Сохраните устройство, чтобы продолжить с теми же приложениями, файлами и настройками. Оно появится в разделе «Виртуальные телефоны».",
+    "en": "Save the device to keep its apps, files and settings. It will appear under Virtual phones."
+  },
+  "vd.keep": {
+    "ru": "Устройство и его данные останутся в разделе «Виртуальные телефоны».",
+    "en": "The device and its data will remain under Virtual phones."
+  },
+  "vd.bulk": {
+    "ru": "Сохранение доступно для {p0} из {p1} устройств.",
+    "en": "You can save {p0} of {p1} devices."
+  },
+  "vd.decisionConflict": {
+    "ru": "Завершение уже началось. Обновите список сессий.",
+    "en": "Shutdown has already started. Refresh the session list."
+  },
+  "vd.invalidDecision": {
+    "ru": "Не удалось подтвердить выбор для этой сессии.",
+    "en": "Could not confirm your choice for this session."
+  },
+  "vd.bulkTitle": {
+    "ru": "Завершить все сессии?",
+    "en": "End all sessions?"
+  },
+  "vd.bulkLoss": {
+    "ru": "При завершении всех сессий данные остальных временных эмуляторов будут удалены.",
+    "en": "Ending all sessions will clear data on the other temporary emulators."
+  },
+  "vd.recreate": {
+    "ru": "Телефон сохранится. Запустить новый?",
+    "en": "The saved phone will remain. Start a new one?"
   }
 }

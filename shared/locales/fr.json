@@ -3857,5 +3857,19 @@
   "nodes.pool.states": "Hors ligne : {offline} · Désactivés : {disabled} · Total : {total}",
   "nodes.pool.freeOfTotal": "Libres / total",
   "nodes.pool.gpuNodes": "Nœuds avec GPU",
-  "nodes.pool.gpuReady": "Prêts pour les sessions GPU : {count}"
+  "nodes.pool.gpuReady": "Prêts pour les sessions GPU : {count}",
+  "vd.choice": "Choisir à la fin de la session",
+  "vd.save": "Enregistrer l’appareil",
+  "vd.saveAll": "Enregistrer les appareils et terminer toutes les sessions",
+  "vd.discard": "Terminer et supprimer les données",
+  "vd.erase": "Supprimer les données",
+  "vd.wipe": "Supprimer définitivement toutes les applications, tous les fichiers et tous les paramètres ?",
+  "vd.hint": "Enregistrez l’appareil pour conserver ses applications, ses fichiers et ses paramètres. Il apparaîtra dans « Téléphones virtuels ».",
+  "vd.keep": "L’appareil et ses données resteront dans « Téléphones virtuels ».",
+  "vd.bulk": "Vous pouvez enregistrer {p0} appareils sur {p1}.",
+  "vd.decisionConflict": "L’arrêt a déjà commencé. Actualisez la liste des sessions.",
+  "vd.invalidDecision": "Impossible de confirmer votre choix pour cette session.",
+  "vd.bulkTitle": "Terminer toutes les sessions ?",
+  "vd.bulkLoss": "Si vous terminez toutes les sessions, les données des autres émulateurs temporaires seront effacées.",
+  "vd.recreate": "Le téléphone enregistré sera conservé. En démarrer un autre ?"
 }

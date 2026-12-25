@@ -17,7 +17,8 @@ import { assignWaiting, queuePosition, runNotificationPass, runQueuePass } from 
 
 const MIGRATIONS = ['001_init', '002_gpu_mode', '003_default_profile_resources', '004_guest_resources', '005_host_settings',
   '006_adb_port_access', '008_user_adb_keys', '009_uploaded_adb_public_keys', '010_user_settings_audit', '011_node_management',
-  '012_session_lifecycle', '013_queue_notifications', '018_teams', '020_profile_metadata', '021_profile_gpu_variants', '022_profile_gpu_memory', '029_storage_limits', '038_profile_secrets_docker_options', '032_queue_integration', '023_user_profile_presets', '030_preset_storage', '033_launch_options', '040_emulator_image_registry', '045_launch_permissions', '048_user_removal', '049_access_roles'];
+  '012_session_lifecycle', '013_queue_notifications', '018_teams', '020_profile_metadata', '021_profile_gpu_variants', '022_profile_gpu_memory', '028_container_env', '029_storage_limits', '038_profile_secrets_docker_options', '032_queue_integration', '023_user_profile_presets', '030_preset_storage', '033_launch_options', '036_profile_removal', '040_emulator_image_registry', '045_launch_permissions', '048_user_removal', '049_access_roles',
+  '067_virtual_devices', '069_save_on_stop'];
 
 async function database(): Promise<PGlite> {
   const db = new PGlite();

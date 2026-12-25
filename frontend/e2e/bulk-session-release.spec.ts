@@ -66,3 +66,42 @@ test('accepted bulk release replaces pending feedback before inventory returns',
     expect(state.requests).toHaveLength(3);
   } finally { state.finish(); }
 });
+
+for (const action of ['save', 'discard'] as const) {
+  test(`bulk ${action} is scoped to eligible session IDs`, async ({ page }) => {
+    const sessions = ['temporary', 'saved', undefined, 'temporary'].map((diskMode, index) => ({
+      id: 'bbbbbbbb-1111-4111-8111-00000000000' + index, profileId: 'a11-gpu', hostId: 'h1',
+      profileName: 'Android ' + index, createdAt: new Date().toISOString(), ownerId: 'u1', state: index === 3 ? 'starting' : 'running', diskMode,
+    }));
+    const requests = new Map<string, unknown>();
+    let reject = action === 'save';
+    await page.route('**/api/sessions', route => route.fulfill({ json: { sessions } }));
+    await page.route('**/api/sessions/*', async route => {
+      const request = route.request();
+      expect(request.method()).toBe('DELETE');
+      if (reject) return route.fulfill({ status: 503, json: { error: { code: 'stop_unavailable', message: 'Unavailable' } } });
+      requests.set(new URL(request.url()).pathname.split('/').at(-1)!, request.postDataJSON());
+      await route.fulfill({ status: 202, json: { ok: true, released: false } });
+    });
+    await page.goto('/');
+    await page.locator('.bulk-actions button').first().click();
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog).toContainText('2 из 4');
+    if (action === 'save') {
+      const save = dialog.getByRole('button', { name: /Сохранить устройства/ });
+      await save.click();
+      await expect(dialog.getByRole('alert')).toHaveText('Не все сессии удалось остановить');
+      reject = false;
+      await save.click();
+    } else {
+      await dialog.getByRole('button', { name: 'Завершить и удалить данные' }).click();
+      expect(requests.size).toBe(0);
+      await dialog.getByRole('button', { name: 'Удалить данные', exact: true }).click();
+    }
+    await expect(dialog).toHaveCount(0);
+    expect(requests.size).toBe(4);
+    for (const { id, diskMode, state } of sessions) {
+      expect(requests.get(id)).toEqual(state === 'starting' ? { expectedState: 'starting' } : diskMode ? { dataAction: action, confirmId: id } : null);
+    }
+  });
+}
