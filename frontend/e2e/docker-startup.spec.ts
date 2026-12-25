@@ -34,7 +34,11 @@ test('published Docker image reports download, creation and connection without a
   await modal.locator('#create-tab-settings').click();
   await openLaunchSection(modal, 'connection');
   await modal.locator('#create-tab-device').click();
-  await expect(modal.getByRole('switch', { name: 'Ускорение GPU' })).toBeEnabled();
+  const gpu = modal.getByRole('switch', { name: 'Ускорение GPU' });
+  await expect(gpu).toBeEnabled();
+  await expect(gpu).toBeChecked();
+  await gpu.uncheck();
+  await expect(gpu).not.toBeChecked();
   await expect(modal.locator('#create-gpu-help')).toHaveText('Выключено');
   await expect(modal.getByRole('button', { name: 'Запустить', exact: true })).toBeEnabled();
   await modal.getByRole('button', { name: 'Запустить', exact: true }).click();
