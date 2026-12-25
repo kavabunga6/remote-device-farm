@@ -20,11 +20,12 @@ async function fixture(page: Page, occupied = false) {
   });
   for (const path of ['sessions', 'queue']) await page.route('**/api/' + path, route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: path === 'sessions' ? { sessions: [] } : { entries: [], maxEntries: 3 } });
+    expect(path).toBe(occupied ? 'queue' : 'sessions');
     state.requests.push(route.request().postDataJSON());
     return route.fulfill({ status: 400, json: { error: { code: 'invalid_launch_options', message: 'Invalid launch options in test' } } });
   });
   await page.goto('/');
-  await page.getByRole('button', { name: occupied ? 'Встать в очередь' : 'Новая сессия', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Новая сессия', exact: true }).first().click();
   const modal = page.getByRole('dialog');
   await modal.locator('#create-tab-settings').click();
   await openLaunchSection(modal, 'connection');
@@ -49,7 +50,7 @@ for (const occupied of [false, true]) test(`launch options and chosen ADB key re
   await expect(args).toHaveAttribute('aria-invalid', 'false');
   await launch.click();
   await expect.poll(() => state.requests.length).toBe(1);
-  expect(state.requests[0]).toMatchObject({ profileId: profile.id, adbKeyId: 'selected-key', gpuMode: 'software', launchOptions: { diskGb: 24, sdCardMb: 4096, emulatorParams: '-no-boot-anim -no-snapshot' } });
+  expect(state.requests[0]).toMatchObject({ profileId: profile.id, adbKeyId: 'selected-key', gpuMode: occupied ? 'software' : 'nvidia', launchOptions: { diskGb: 24, sdCardMb: 4096, emulatorParams: '-no-boot-anim -no-snapshot' } });
   await expect(modal.locator('.create-error')).toContainText('Проверьте размеры хранилища');
 });
 test('invalid storage keeps the reason visible when the settings section is closed', async ({ page }) => {
@@ -65,10 +66,34 @@ test('invalid storage keeps the reason visible when the settings section is clos
   await expect(launch).toBeDisabled();
   await modal.locator('.create-storage-section > summary').click();
   await expect(modal.locator('.create-launch-status')).toContainText('0,125');
-  await openLaunchSection(modal, 'storage');
+  await modal.locator('#create-tab-device').click();
+  await modal.locator('.create-launch-status button').click();
+  await expect(modal.locator('#create-tab-settings')).toHaveAttribute('aria-selected', 'true');
+  await expect(card).toBeFocused();
+  await expect(card).toBeInViewport();
   await card.fill('0.125');
   await expect(launch).toBeEnabled();
 });
+test('settings expand on pointer and stay instant with the keyboard or reduced motion', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await fixture(page);
+  const section = page.locator('.create-container-details');
+  const summary = section.locator('summary');
+  const duration = () => section.evaluate(el => getComputedStyle(el, '::details-content').transitionDuration);
+  const nativeAnimation = await page.evaluate(() =>
+    CSS.supports('interpolate-size: allow-keywords') && CSS.supports('selector(details::details-content)'));
+  await summary.click();
+  await expect(section).toHaveAttribute('open');
+  if (nativeAnimation) expect(await duration()).not.toBe('0s');
+  await summary.press('Enter');
+  await expect(section).not.toHaveAttribute('open');
+  expect(await duration()).toBe('0s');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await summary.click();
+  await expect(section.locator('code').first()).toBeVisible();
+  expect(await duration()).toBe('0s');
+});
+
 test('privileged launch explains the node restriction from the settings tab', async ({ page }, testInfo) => {
   await page.clock.install();
   const state = await fixture(page);

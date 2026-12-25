@@ -88,6 +88,54 @@ for (const completedOn of ['hello', 'heartbeat'] as const) test('boot-verified '
   } finally { await f.close(); }
 });
 
+for (const snapshot of ['hello', 'heartbeat'] as const) test('a delayed ' + snapshot + ' cannot revoke a newly launched device', async () => {
+  const f = await fixture();
+  const ws = f.socket();
+  const hub = f.hub as unknown as { flushMaintenanceLogs: () => Promise<void> };
+  const gate = () => {
+    let enter!: () => void, resume!: () => void;
+    const entered = new Promise<void>(resolve => { enter = resolve; });
+    const paused = new Promise<void>(resolve => { resume = resolve; });
+    const original = hub.flushMaintenanceLogs;
+    hub.flushMaintenanceLogs = async () => {
+      hub.flushMaintenanceLogs = original;
+      enter();
+      await paused;
+    };
+    return { entered, resume };
+  };
+  try {
+    if (snapshot === 'heartbeat') await f.announce(ws, 'hello', []);
+    const startGate = gate();
+    const report = f.announce(ws, snapshot, []);
+    await startGate.entered;
+    await f.db.query('UPDATE host_slots SET session_id=$1 WHERE host_id=$2', [ID, HOST]);
+    const launch = launchSession({ pool: f.pool, hub: f.hub }, ID, HOST, {}, 60_000);
+    const command = await f.waitStart();
+    await f.receive(ws, { type: 'result', id: command.id, ok: true, data: { containerId: 'container-1' } });
+    await launch;
+    startGate.resume();
+    await report;
+    assert.equal((await f.state())?.state, 'running');
+    assert.equal((await f.db.query('SELECT session_id FROM host_slots WHERE host_id=$1', [HOST])).rows[0]?.session_id, ID);
+    await f.announce(ws, 'heartbeat', [ready]);
+    assert.ok(!f.sent.some(m => m.action === 'kill'));
+
+    await f.announce(ws, 'heartbeat', []);
+    const delayed = gate();
+    const stale = f.announce(ws, 'heartbeat', []);
+    await delayed.entered;
+    await f.announce(ws, 'heartbeat', [ready]);
+    delayed.resume();
+    await stale;
+    await f.announce(ws, 'heartbeat', []);
+    assert.equal((await f.state())?.state, 'running', 'newer presence resets previous omissions');
+    await f.announce(ws, 'heartbeat', []);
+    assert.equal(await f.state(), undefined, 'two current reports confirm a missing running device');
+    assert.equal((await f.db.query('SELECT session_id FROM host_slots WHERE host_id=$1', [HOST])).rows[0]?.session_id, null);
+  } finally { await f.close(); }
+});
+
 test('a genuine reconnect or unverified container leaves the original start pending', async () => {
   const f = await fixture();
   try {
@@ -103,6 +151,25 @@ test('a genuine reconnect or unverified container leaves the original start pend
     await f.receive(reconnected, { type: 'result', id: start.id, ok: true, data: { containerId: 'container-1' } });
     await f.waitRunning();
     assert.equal(f.sent.some(message => message.action === 'kill'), false);
+  } finally { await f.close(); }
+});
+
+test('a replaced agent releases pending cleanup calls without rejecting the replacement start', async () => {
+  const f = await fixture();
+  const internal = f.hub as unknown as { agents: Map<string, unknown>; agentClosed(link: unknown): Promise<void> };
+  try {
+    const first = f.socket(), second = f.socket();
+    await f.announce(first, 'hello', []);
+    const old = internal.agents.get(HOST);
+    const cleanup = assert.rejects(f.hub.command(HOST, USER, 'kill', {}, 2000), /disconnected/i);
+    const start = f.hub.command(HOST, ID, 'start', {}, 2000);
+    const request = await f.waitStart();
+    await f.announce(second, 'hello', [{ ...ready, preparing: true }]);
+    await internal.agentClosed(old);
+    await f.receive(second, { type: 'result', id: request.id, ok: true, data: { containerId: 'live' } });
+    assert.equal((await start).containerId, 'live');
+    await cleanup;
+    assert.equal(f.hub.hasAgent(HOST), true);
   } finally { await f.close(); }
 });
 

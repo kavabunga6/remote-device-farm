@@ -79,9 +79,9 @@ for (const [scenario, theme, width, scale] of [['light', 'light', 1280, 1], ['da
       if (state.state === 'online') await expect(disk.locator('small')).toHaveText('256 ГБ свободно');
       else await expect(disk.locator('small')).not.toContainText('ГБ');
       await expect(disk.locator('b')).toHaveCount(state.state === 'online' ? 1 : 0);
-      await expect(card.locator('.host-capacity strong')).toHaveText(state.state === 'online' ? '2' : state.label);
-      if (state.state === 'online') await expect(card.locator('.host-capacity')).toContainText('свободно из 3 слотов');
-      await expect(card.locator('.host-slot')).toHaveCount(state.state === 'online' ? 3 : 0);
+      await expect(card.locator('.host-capacity strong')).toHaveText(state.state === 'online' ? '3 / 4' : state.label);
+      if (state.state === 'online') await expect(card.locator('.host-capacity')).toContainText('Свободно / всего');
+      await expect(card.locator('.host-slot')).toHaveCount(state.state === 'online' ? 4 : 0);
       await expect(card.locator('.host-slot[data-busy]')).toHaveCount(state.state === 'online' ? 1 : 0);
       await expect(card.locator('.host-gpu-status')).toHaveText(state.state === 'online' ? 'Режимы запуска: cuda' : state.state === 'disabled' ? 'Узел отключён' : 'Узел не в сети');
       await expect(card.locator('[data-resource="gpu"] strong')).toHaveText('NVIDIA Example GPU');
@@ -216,8 +216,8 @@ test('missing node metrics are unknown rather than zero resources', async ({ pag
   for (const resource of ['cpu', 'memory', 'disk']) {
     await expect(card.locator(`[data-resource="${resource}"]`)).not.toContainText(/\b0\b/);
   }
-  await expect(card.locator('.host-capacity strong')).toHaveText('2');
-  await expect(card.locator('.host-capacity')).toContainText('свободно из 3 слотов');
+  await expect(card.locator('.host-capacity strong')).toHaveText('2 / 3');
+  await expect(card.locator('.host-capacity')).toContainText('Свободно / всего');
   const dialog = await openDiagnostics(page, card);
   await expect(dialog.locator('.node-gpu-status')).toHaveText('Нет данных');
   await expect(dialog.locator('.node-gpu-stats')).toContainText('Нет данных');
@@ -290,7 +290,7 @@ test('compact GPU measurements keep separate devices and preserve zero values', 
 });
 
 for (const theme of ['light', 'dark'] as const) for (const width of [1280, 390]) {
-  test(`silent node is red and contributes no online slots: ${theme} ${width}`, async ({ page }) => {
+  test(`silent node is red and contributes no online slots: ${theme} ${width}`, async ({ page }, info) => {
     await page.emulateMedia({ colorScheme: theme }); await page.setViewportSize({ width, height: 1000 });
     await page.route('**/api/hosts', async route => {
       const response = await route.fetch(); const body = await response.json();
@@ -308,6 +308,6 @@ for (const theme of ['light', 'dark'] as const) for (const width of [1280, 390])
     const color = await card.evaluate(el => { const s = getComputedStyle(el); return { background: s.backgroundColor, border: s.borderColor, surface: s.getPropertyValue('--ui-surface'), overflow: document.documentElement.scrollWidth > innerWidth }; });
     const neutral = await page.locator('.node-pool-card').first().evaluate(el => getComputedStyle(el).backgroundColor);
     expect(color.background).not.toBe(neutral); expect(color.overflow).toBe(false);
-    await page.screenshot({ path: `.tmp-node-${theme}-${width}.png`, fullPage: true });
+    await page.screenshot({ path: info.outputPath(`node-${theme}-${width}.png`), fullPage: true });
   });
 }

@@ -47,12 +47,12 @@
 
 /* The chosen profile is the visual anchor; detailed image data stays optional. */
 .create-launch-panel{display:grid;gap:16px;min-width:0}
-.create-profile-meta{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0 16px;color:var(--ui-subtle);font-size:1rem;line-height:1.5}
+.create-profile-meta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;margin:0 0 16px;color:var(--ui-subtle);font-size:.9375rem;line-height:1.5;overflow-wrap:anywhere}
 .create-profile-meta>span{padding:3px 9px;border-radius:5px;background:var(--ui-inset)}
-.create-summary-resources{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:0}
+.create-summary-resources{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(9rem,100%),1fr));gap:12px;margin:0}
 .create-summary-resources[hidden]{display:none}
 .create-summary-resources>div{display:grid;grid-template-rows:subgrid;grid-row:span 2;gap:6px;min-width:0;padding:12px 14px;border:1px solid var(--ui-border);border-radius:10px;background:var(--ui-inset)}
-.create-summary-resources dt{display:flex;align-items:center;gap:8px}
+.create-summary-resources dt{display:flex;align-items:center;gap:8px;overflow-wrap:anywhere}
 .create-summary-resources dd{margin:0;font-size:1.125rem;font-weight:600;line-height:1.5;color:var(--ui-text);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .create-launch-scroll{display:grid;gap:16px;min-width:0}
 .create-gpu-setting{border:1px solid var(--ui-border);border-radius:8px;padding:12px;background:var(--ui-inset)}
@@ -173,6 +173,22 @@
 
 .create-launch-policy{padding:12px;background:var(--ui-inset);border-radius:8px}
 .modal.create-session-modal .sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
-:root .modal.create-session-modal .create-device-field select{min-height:52px;padding-block:12px;padding-inline-start:16px;padding-inline-end:44px;border-color:color-mix(in srgb,var(--accent) 45%,var(--ui-border));background-color:color-mix(in srgb,var(--accent-soft) 35%,var(--ui-inset));font-size:1.125rem;font-weight:600}
+.create-launch-blocker .text-button{display:inline-flex;align-items:center;gap:6px;text-align:start;white-space:normal}
+:root .modal.create-session-modal .create-launch-settings :is(input[type=number],textarea)[aria-invalid=true]{border-color:var(--error);outline-color:var(--error)}
+:root .modal.create-session-modal .create-device-field select{min-height:52px;text-overflow:ellipsis;padding-block:12px;padding-inline-start:16px;padding-inline-end:44px;border-color:color-mix(in srgb,var(--accent) 45%,var(--ui-border));background-color:color-mix(in srgb,var(--accent-soft) 35%,var(--ui-inset));font-size:1.125rem;font-weight:600}
+@media(max-width:540px){
+  :root .modal.create-session-modal .create-device-field select{font-size:1rem;padding-inline:12px 38px}
+}
 @media(max-width:540px){.create-summary-resources{gap:16px}.create-gpu-launch-setting{padding:14px}.create-resource-fields{grid-template-columns:minmax(0,1fr)}.create-resource-fields>h5:nth-child(2){grid-row:6}.create-resource-fields>.create-field:nth-of-type(1){grid-row:2/span 2}.create-resource-fields>.create-field:nth-of-type(3){grid-row:4/span 2}.create-resource-fields>.create-field:nth-of-type(2){grid-row:7/span 2}.create-resource-fields>.create-field:nth-of-type(4){grid-row:9/span 2}}
 @media(prefers-reduced-motion:reduce){.create-gpu-launch-setting{transition:none}}
+
+@media(prefers-reduced-motion:no-preference){
+  @supports (interpolate-size:allow-keywords) and selector(details::details-content){
+    .create-disclosure::details-content{interpolate-size:allow-keywords;block-size:0;overflow:clip;overflow-clip-margin:4px}
+    .create-disclosure[open]::details-content{block-size:auto}
+    .create-disclosure:has(>summary:focus:not(:focus-visible))::details-content{
+      transition:block-size 180ms cubic-bezier(.23,1,.32,1),content-visibility 180ms allow-discrete;
+    }
+    .create-disclosure>summary:focus:not(:focus-visible)>svg{transition:transform 180ms cubic-bezier(.23,1,.32,1)}
+  }
+}

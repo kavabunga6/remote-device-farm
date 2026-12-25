@@ -10,7 +10,7 @@ import type { Config } from './config.js';
 import { OidcService } from './oidc.js';
 import { ApiError, isUuid, sessionJson, type Session } from './http-common.js';
 import { recordAuditEvent } from './audit.js';
-import { ActivityTracker, lifecyclePolicy, withDeadlines, type LifecyclePolicy } from './session-lifecycle.js';
+import { ActivityTracker, assertAndroidLease, lifecyclePolicy, withDeadlines, type LifecyclePolicy } from './session-lifecycle.js';
 
 // An administrator opening someone else's session leaves one audit event per ten minutes.
 const ADMIN_ACCESS_WINDOW_MS = 10 * 60_000;
@@ -85,6 +85,7 @@ export function createServerContext(pool: Pool, config: Config, auth: AuthServic
     if (!row) throw new ApiError(404, 'not_found', uiMessage('ui.0969eab86273', {}, 'en'));
     if (active && !['starting', 'running'].includes(row.state)) throw new ApiError(409, 'session_inactive', uiMessage('ui.9fa6e8e66b25', {}, 'en'));
     const session = withDeadlines(sessionJson(row), policy);
+    if (active) assertAndroidLease(session);
     if (hasPermission(context.user, 'sessions.manageAll') && session.ownerId !== context.user.id &&
         shouldRecordAdminAccess(context.user.id, session.id)) {
       void recordAuditEvent(pool, {

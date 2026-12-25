@@ -407,6 +407,10 @@
     "en": "Debug requests are already running. Wait for them to finish.",
     "ru": "Отладочные запросы уже выполняются. Дождитесь их завершения."
   },
+  "hardware.incompatible": {
+    "ru": "Аппаратная модель несовместима с этим образом.",
+    "en": "This hardware model is incompatible with the image."
+  },
   "networkInspector.alreadyStarted": {
     "en": "Traffic capture is already running.",
     "ru": "Запись трафика уже идёт."

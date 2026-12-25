@@ -1,3 +1,4 @@
+import { selectDeviceView } from './device-workspace';
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 
@@ -7,16 +8,16 @@ const copy = (id: string, key: string): string => id === 'ru' || id === 'en' ? m
   : JSON.parse(readFileSync(new URL('../../shared/locales/' + id + '.json', import.meta.url), 'utf8'))[key];
 
 const sessionId = 'cbd55091-aaaa-bbbb-cccc-000000000001';
-async function transportFixture(page: Page, options: { rtc?: boolean; reason?: string; language?: string } = {}) {
+async function transportFixture(page: Page, options: { rtc?: boolean; reason?: string; language?: string; holdFrames?: boolean } = {}) {
   const httpInputs: string[] = [];
   await page.route('**/api/sessions/*/input', route => { httpInputs.push(route.request().postData() || ''); return route.fulfill({ json: { ok: true } }); });
-  await page.addInitScript(({ rtcAvailable, reason, language }) => {
+  await page.addInitScript(({ rtcAvailable, reason, language, holdFrames }) => {
     if (language) localStorage.setItem('rdf.language', language);
     const state = window as any;
     const RealSocket = window.WebSocket;
     const clockStart = Date.now(), monotonicStart = performance.now();
     const serverNow = () => clockStart + performance.now() - monotonicStart;
-    state.__transport = { sockets: [], inputs: [], peers: [], allPeers: [], autoPong: true, dcAutoPong: true, lingerClose: false, online: true, frames: 0 };
+    state.__transport = { sockets: [], inputs: [], peers: [], allPeers: [], autoPong: true, dcAutoPong: true, lingerClose: false, online: true, frames: 0, holdFrames };
     const NativePeer = window.RTCPeerConnection;
     window.RTCPeerConnection = class extends NativePeer { constructor(config?: RTCConfiguration) { super(config); state.__transport.allPeers.push(this); } };
     Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => state.__transport.online });
@@ -28,6 +29,7 @@ async function transportFixture(page: Page, options: { rtc?: boolean; reason?: s
       peer.addEventListener('icegatheringstatechange', () => { if (peer.iceGatheringState === 'complete') resolve(); });
     });
     class SessionSocket {
+      mounted = Boolean(document.querySelector('.device-screen canvas'));
       readyState = 0; bufferedAmount = 0; onopen: any; onmessage: any; onclose: any; onerror: any;
       epoch = 'ws-' + (state.__transport.sockets.length + 1);
       rtc = false; sent: any[] = []; timer: any;
@@ -41,7 +43,7 @@ async function transportFixture(page: Page, options: { rtc?: boolean; reason?: s
             this.message({ type: 'video-config', data: 'AAAAAWdCAAk=', nativeTouches: true });
             // Capability intentionally arrives separately, after codec metadata.
             this.message({ type: 'rtc-capabilities', available: rtcAvailable, iceServers: [], reason });
-          } else {
+          } else if (!state.__transport.holdFrames) {
             this.message(frame);
             this.timer = setInterval(() => this.message(frame), 100);
           }
@@ -83,7 +85,7 @@ async function transportFixture(page: Page, options: { rtc?: boolean; reason?: s
     };
     Object.assign(ControlledSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 });
     Object.defineProperty(window, 'WebSocket', { configurable: true, get: () => ControlledSocket, set: () => {} });
-  }, { rtcAvailable: options.rtc ?? true, reason: options.reason ?? 'WebRTC недоступен на узле теста.', language: options.language });
+  }, { rtcAvailable: options.rtc ?? true, reason: options.reason ?? 'WebRTC недоступен на узле теста.', language: options.language, holdFrames: options.holdFrames });
   await page.goto('/#/session/' + sessionId);
   await expect.poll(() => page.evaluate(() => (window as any).__transport.sockets.at(-1)?.readyState)).toBe(1);
   await expect(page.getByRole('button', { name: copy(options.language ?? 'ru', 'ui.f6e01d413ff6'), exact: true })).toBeEnabled();
@@ -93,6 +95,18 @@ async function selectTransport(page: Page, mode: 'websocket' | 'webrtc') {
   await page.getByLabel('Транспорт и качество соединения', { exact: true }).click();
   await page.getByLabel('Транспорт трансляции', { exact: true }).selectOption(mode);
 }
+
+test('opening a running Android screen uses the first session response and mounts before streaming', async ({ page }) => {
+  let requests = 0;
+  await page.route('**/api/sessions/' + sessionId, route => {
+    requests++;
+    return route.continue();
+  });
+  await transportFixture(page);
+  await expect(page.locator('.touch-layer')).toHaveCSS('pointer-events', 'auto');
+  expect(requests).toBe(1);
+  expect(await page.evaluate(() => (window as any).__transport.sockets.at(-1)?.mounted)).toBe(true);
+});
 
 test('a native PNG seed sends scaled live touches instead of legacy device-coordinate taps', async ({ page }) => {
   const fixture = await transportFixture(page);
@@ -104,6 +118,121 @@ test('a native PNG seed sends scaled live touches instead of legacy device-coord
   expect(inputs.every((x: any) => x.x >= 0 && x.x < 180 && x.y >= 0 && x.y < 320)).toBe(true);
   expect(fixture.httpInputs).toEqual([]);
 });
+
+test('missing first WSS frame blocks blind taps, bounds retries and leaves the retry button clickable', async ({ page }) => {
+  await page.clock.install();
+  await transportFixture(page, { holdFrames: true });
+  const layer = page.locator('.touch-layer');
+  await expect(layer).toHaveCSS('pointer-events', 'none');
+  const box = await layer.boundingBox();
+  await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2);
+  expect(await page.evaluate(() => (window as any).__transport.inputs)).toEqual([]);
+  const active = () => page.evaluate(() => (window as any).__transport.sockets.at(-1)?.readyState);
+  const count = () => page.evaluate(() => (window as any).__transport.sockets.length);
+  const initial = await count();
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await expect.poll(active).toBe(1);
+    await page.evaluate(() => (window as any).__transport.sockets.at(-1).message({ type: 'error' }));
+    await page.clock.runFor(3500);
+    if (attempt < 3) await expect.poll(count).toBe(initial + attempt + 1);
+  }
+  await page.clock.runFor(12_000);
+  expect(await count()).toBe(initial + 3);
+  expect(await active()).toBe(3);
+  await page.evaluate(() => { (window as any).__transport.holdFrames = false; });
+  await page.locator('.stream-placeholder button').click();
+  await expect(layer).toHaveCSS('pointer-events', 'auto');
+  await layer.click();
+  expect(await page.evaluate(() => (window as any).__transport.inputs.map((event: any) => event.action))).toEqual(['down', 'up']);
+});
+
+for (const mode of ['websocket', 'webrtc'] as const) {
+  test(`hiding the Android tab releases the gesture and keeps the same ${mode} stream`, async ({ page }) => {
+    await page.clock.install();
+    const fixture = await transportFixture(page);
+    const badge = page.locator('[data-media="video"]');
+    if (mode === 'webrtc') {
+      await selectTransport(page, mode);
+      await expect(badge).toHaveText('WebRTC', { timeout: 20_000 });
+      await badge.click();
+    }
+    const layer = page.locator('.touch-layer');
+    await expect(layer).toHaveCSS('pointer-events', 'auto');
+    const visibility = (hidden: boolean) => page.evaluate(hidden => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: hidden ? 'hidden' : 'visible' });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, hidden);
+    const connection = () => page.evaluate(() => {
+      const { sockets, allPeers } = (window as any).__transport;
+      return { epoch: sockets.at(-1).epoch, ready: sockets.at(-1).readyState, peers: allPeers.length };
+    });
+    const actions = () => page.evaluate(() => (window as any).__transport.inputs.map((event: any) => event.action));
+    const original = await connection();
+    expect(original.ready).toBe(1);
+    await layer.hover();
+    await page.mouse.down();
+    await expect.poll(actions).toEqual(['down']);
+    await visibility(true);
+    await expect(layer).toHaveCSS('pointer-events', 'none');
+    await expect.poll(actions).toEqual(['down', 'up']);
+    await page.clock.runFor(2500);
+    // A throttled tab may get just one timer callback each minute. Skipping
+    // timer firings is essential here: runFor() would execute every ping.
+    for (let minute = 0; minute < 2; minute++) {
+      await page.clock.fastForward(60_000);
+      expect(await connection()).toEqual(original);
+      await expect(badge).toHaveAttribute('data-state', 'live');
+    }
+
+    await visibility(false);
+    await expect(layer).toHaveCSS('pointer-events', 'auto');
+    await page.mouse.up();
+    await layer.click();
+    await expect.poll(actions).toEqual(['down', 'up', 'down', 'up']);
+    expect(await connection()).toEqual(original);
+    expect(fixture.httpInputs).toEqual([]);
+  });
+}
+
+test('the tools view keeps the stream and input epoch even without audio or recording', async ({ page }) => {
+  await page.clock.install();
+  await transportFixture(page);
+  const oldEpoch = await page.evaluate(() => (window as any).__transport.sockets.at(-1).epoch);
+  await selectDeviceView(page, 'tools');
+  await page.clock.runFor(2000);
+  await expect.poll(() => page.evaluate(() => (window as any).__transport.sockets.at(-1).readyState)).toBe(1);
+  await expect(page.locator('[data-media="video"]')).toHaveAttribute('data-state', 'live');
+  await selectDeviceView(page, 'screen');
+  await page.locator('.touch-layer').click();
+  const events = await page.evaluate(() => (window as any).__transport.inputs);
+  expect(events).toHaveLength(2);
+  expect(events[0].epoch).toBe(oldEpoch);
+});
+
+for (const activity of ['audio', 'recording']) {
+  test(`the tools view preserves the stream during ${activity}`, async ({ page }) => {
+    await page.clock.install();
+    if (activity === 'audio') {
+      await page.route('**/api/sessions/' + sessionId, async route => {
+        const response = await route.fetch();
+        const data = await response.json();
+        data.session.audioEnabled = true;
+        await route.fulfill({ response, json: data });
+      });
+    }
+    await transportFixture(page);
+    if (activity === 'recording') await page.getByRole('button', { name: 'Начать запись экрана без звука' }).click();
+    const active = () => page.evaluate(() => (window as any).__transport.sockets.at(-1).epoch);
+    const epoch = await active();
+    await selectDeviceView(page, 'tools');
+    await page.clock.runFor(2500);
+    await expect(page.locator('[data-media="video"]')).toHaveAttribute('data-state', 'live');
+    await selectDeviceView(page, 'screen');
+    expect(await active()).toBe(epoch);
+    if (activity === 'recording') await page.getByRole('button', { name: 'Остановить запись экрана' }).click();
+  });
+}
 
 test('floating device text preserves its draft and sends once through the connected stream', async ({ page }, info) => {
   await page.setViewportSize({ width: 1366, height: 768 });
@@ -148,7 +277,7 @@ test('floating device text preserves its draft and sends once through the connec
   expect(fixture.httpInputs).toEqual([]);
   await button.click();
   await expect(field).toHaveValue('');
-  await page.locator('.workspace-mode-buttons').getByRole('button', { name: 'Инструменты', exact: true }).click();
+  await selectDeviceView(page, 'tools');
   await expect(dialog).toBeHidden();
   await expect(page.locator('.device-text-popover:popover-open')).toHaveCount(0);
 });
@@ -204,16 +333,28 @@ test('WSS input has a new epoch, monotonic sequence and a peer-clock deadline; d
 });
 
 test('missing pongs closes a still-open stream and resets a gesture instead of replaying it after reconnect', async ({ page }) => {
-  await transportFixture(page);
   await page.clock.install();
+  await transportFixture(page);
   const box = await page.locator('.touch-layer').boundingBox();
   await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2); await page.mouse.down();
-  await page.evaluate(() => { (window as any).__transport.autoPong = false; });
-  await page.clock.runFor(8500);
+  await page.evaluate(() => {
+    const state = (window as any).__transport;
+    state.autoPong = false;
+    // Keep retries offline until the assertion. No offline event is dispatched:
+    // only the missing heartbeat can close the established socket.
+    state.online = false;
+  });
+  await page.clock.runFor(10_500);
+  await expect.poll(() => page.evaluate(() => (window as any).__transport.sockets[0].readyState)).toBe(3);
   await expect(page.getByRole('button', { name: 'Домой', exact: true })).toBeDisabled();
   await page.mouse.up();
   const before = await page.evaluate(() => (window as any).__transport.inputs.length);
-  await page.evaluate(() => { (window as any).__transport.autoPong = true; });
+  await page.evaluate(() => {
+    const state = (window as any).__transport;
+    state.autoPong = true;
+    state.online = true;
+    window.dispatchEvent(new Event('online'));
+  });
   await page.clock.runFor(1500);
   await expect(page.getByRole('button', { name: 'Домой', exact: true })).toBeEnabled();
   await page.mouse.up();
@@ -226,7 +367,7 @@ test('WebRTC selection receives genuine H264 video frames and sends protected co
   await expect(page.locator('[data-media="video"]')).toHaveText('WebRTC', { timeout: 20_000 });
   await expect.poll(() => page.locator('.device-screen canvas').evaluate((canvas: HTMLCanvasElement) => { const pixel = canvas.getContext('2d')!.getImageData(100, 100, 1, 1).data; return Math.max(...[34, 204, 102].map((value, index) => Math.abs(pixel[index] - value))); })).toBeLessThan(6);
   await expect(page.getByRole('button', { name: 'Домой', exact: true })).toBeEnabled();
-  await page.locator('.session-transport-menu > summary').click();
+  await page.locator('.session-media-badge[data-media=video]').click();
   await page.getByRole('button', { name: 'Домой', exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as any).__transport.inputs.length)).toBe(1);
   const input = await page.evaluate(() => (window as any).__transport.inputs[0]);
@@ -242,6 +383,31 @@ test('WebRTC selection receives genuine H264 video frames and sends protected co
   await selectTransport(page, 'websocket');
   await expect(page.locator('[data-media="video"]')).toHaveText('Кадры');
   expect(await page.evaluate(() => { const state = (window as any).__transport; return state.allPeers.filter((peer: RTCPeerConnection) => !state.peers.includes(peer)).every((peer: RTCPeerConnection) => peer.connectionState === 'closed'); })).toBe(true);
+});
+
+test('a recovered RTC link accepts touches again without opening a second stream', async ({ page }) => {
+  await transportFixture(page);
+  await selectTransport(page, 'webrtc');
+  const badge = page.locator('[data-media="video"]');
+  await expect(badge).toHaveText('WebRTC', { timeout: 20_000 });
+  await badge.click();
+  const layer = page.locator('.touch-layer');
+  await expect(layer).toHaveCSS('pointer-events', 'auto');
+  const changeState = (value: RTCPeerConnectionState) => page.evaluate(next => {
+    const state = (window as any).__transport;
+    const pc = state.allPeers.find((p: RTCPeerConnection) => !state.peers.includes(p) && p.connectionState !== 'closed');
+    state.dcAutoPong = next === 'connected';
+    Object.defineProperty(pc, 'connectionState', { configurable: true, value: next });
+    pc.dispatchEvent(new Event('connectionstatechange'));
+  }, value);
+  await changeState('disconnected');
+  await expect(layer).toHaveCSS('pointer-events', 'none');
+  await expect(badge).toHaveAttribute('data-state', 'disconnected');
+  await changeState('connected');
+  await expect(badge).toHaveAttribute('data-state', 'live');
+  await layer.click();
+  await expect.poll(() => page.evaluate(() => (window as any).__transport.inputs.map((i: any) => i.action))).toEqual(['down', 'up']);
+  expect(await page.evaluate(() => (window as any).__transport.peers.length)).toBe(1);
 });
 
 test('unsupported WebRTC is explicit and switching back restores WebSocket without HTTP input', async ({ page }) => {

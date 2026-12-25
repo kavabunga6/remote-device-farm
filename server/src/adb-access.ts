@@ -6,6 +6,10 @@ import { ApiError } from './http-common.js';
 export type AdbKeyRecord = { public_key: string; fingerprint: string };
 export type AdbPortLease = { port: number; expiresAt: Date | null; changed: boolean };
 
+export function isAdbPortInRange(ports: NonNullable<Config['adbPorts']>, port: number): boolean {
+  return Number.isInteger(port) && port >= ports.start && port < ports.start + ports.count;
+}
+
 export async function allocateAdbPortAccess(
   client: Pick<PoolClient, 'query'>, config: Config, sessionId: string, userId: string,
   key: AdbKeyRecord, expiresAt: Date | null,
@@ -17,7 +21,8 @@ export async function allocateAdbPortAccess(
     'SELECT port,owner_user_id,fingerprint,public_key,expires_at FROM adb_port_access WHERE session_id=$1',
     [sessionId],
   );
-  const current = existing.rows[0];
+  const previous = existing.rows[0];
+  const current = previous && isAdbPortInRange(config.adbPorts, Number(previous.port)) ? previous : null;
   if (current && current.owner_user_id === userId &&
       current.fingerprint === key.fingerprint && current.public_key === key.public_key &&
       (expiresAt === null ? current.expires_at === null : false)) {
@@ -36,7 +41,7 @@ export async function allocateAdbPortAccess(
   await client.query(
     'INSERT INTO adb_port_access(session_id,owner_user_id,port,public_key,fingerprint,expires_at) ' +
     'VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(session_id) DO UPDATE SET ' +
-    'owner_user_id=EXCLUDED.owner_user_id,public_key=EXCLUDED.public_key,' +
+    'port=EXCLUDED.port,owner_user_id=EXCLUDED.owner_user_id,public_key=EXCLUDED.public_key,' +
     'fingerprint=EXCLUDED.fingerprint,expires_at=EXCLUDED.expires_at',
     [sessionId, userId, port, key.public_key, key.fingerprint, expiresAt],
   );

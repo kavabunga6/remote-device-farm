@@ -1,7 +1,7 @@
 import { diagnostic } from '../diagnostics.js';
 import { uiMessage } from '../messages.js';
 import { randomUUID } from 'node:crypto';
-import { mkdir, open, readdir, rm } from 'node:fs/promises';
+import { mkdir, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { Express, Request, RequestHandler, Response } from 'express';
 import multer from 'multer';
@@ -9,13 +9,11 @@ import type { ServerContext } from '../server-context.js';
 import type { Session } from '../http-common.js';
 import { ApiError, boundedString, isUuid, route, safeUploadName } from '../http-common.js';
 import { recordAuditEvent } from '../audit.js';
+import { sendSessionFile, transferGuard } from '../session-transfer.js';
 import {
   DEFAULT_APP_STORE, DownloadError, appFilePath, downloadToFile, ensureUserDir, hasZipMagic,
   parseDownloadUrl, readHead, sha256File, urlHostLabel, inspectApplication,
 } from '../app-store.js';
-
-const SINGLE_COMMAND_LIMIT = 50 * 1024 * 1024;
-const CHUNK_BYTES = 4 * 1024 * 1024;
 
 type AppRow = {
   id: string; name: string; size_bytes: string | number; sha256: string; package_name: string | null;
@@ -171,41 +169,18 @@ export function registerAppRoutes(app: Express, context: ServerContext): void {
     }).catch(next);
   };
 
-  async function sendApk(session: Session, file: string, size: number, sha256: string, extension = 'apk'): Promise<string> {
+  async function sendApk(req: Request, res: Response, session: Session, file: string, size: number, sha256: string, extension = 'apk'): Promise<string> {
     const name = `app-${sha256.slice(0, 8)}.${extension}`;
     try {
-      if (extension === 'apk' && size <= SINGLE_COMMAND_LIMIT) {
-        const handle = await open(file, 'r');
-        let content: Buffer;
-        try { content = Buffer.alloc(size); await handle.read(content, 0, size, 0); } finally { await handle.close(); }
-        const result = await hub.command(session.hostId, session.id, 'file', { name, contentBase64: content.toString('base64'), install: true }, 180_000);
-        return String(result.output ?? '').slice(0, 300);
-      }
-      const begun = await hub.command(session.hostId, session.id, 'app-begin', { name, size, sha256 }, 30_000);
-      const transferId = String(begun.transferId);
-      try {
-        const handle = await open(file, 'r');
-        try {
-          const buffer = Buffer.alloc(CHUNK_BYTES);
-          for (let index = 0, offset = 0; offset < size; index++) {
-            const { bytesRead } = await handle.read(buffer, 0, CHUNK_BYTES, offset);
-            if (bytesRead === 0) throw new Error(diagnostic('app-routes.b64783de50'));
-            await hub.command(session.hostId, session.id, 'app-chunk',
-              { transferId, index, contentBase64: buffer.toString('base64', 0, bytesRead) }, 60_000);
-            offset += bytesRead;
-          }
-        } finally { await handle.close(); }
-        const result = await hub.command(session.hostId, session.id, 'app-finish', { transferId }, 300_000);
-        return String(result.output ?? '').slice(0, 300);
-      } catch (error) {
-        await hub.command(session.hostId, session.id, 'app-abort', { transferId }, 10_000).catch(() => undefined);
-        throw error;
-      }
+      const result = await sendSessionFile(hub, session, { name, size, file, sha256, install: true,
+        revalidate: transferGuard(context, req, res, session), progress: () => activity.touch(session.id) });
+      return String(result.output ?? '').slice(0, 300);
     } catch (error) {
+      if (error instanceof ApiError) throw error;
       const message = error instanceof Error ? error.message : String(error);
       if (message === 'agent offline') throw new ApiError(503, 'agent_offline', uiMessage('ui.c5dec6d573c6', {}, 'en'));
       if (message === 'agent command timed out') throw new ApiError(504, 'install_timeout', uiMessage('ui.b7589c12394d', {}, 'en'));
-      throw new ApiError(502, 'install_failed', message.replace(/\s+/g, ' ').slice(0, 300) || diagnostic('app-routes.d472ecf6a0'));
+      throw new ApiError(502, 'install_failed', diagnostic('app-routes.d472ecf6a0'));
     }
   }
 
@@ -221,7 +196,7 @@ export function registerAppRoutes(app: Express, context: ServerContext): void {
     const release = acquire(session.hostId);
     try {
       activity.touch(session.id);
-      const output = await sendApk(session, appFilePath(store.dir, user.id, row.id), Number(row.size_bytes), row.sha256, row.name.toLowerCase().split('.').at(-1));
+      const output = await sendApk(req, res, session, appFilePath(store.dir, user.id, row.id), Number(row.size_bytes), row.sha256, row.name.toLowerCase().split('.').at(-1));
       audit({ action: 'session.app_installed', actor: user, targetType: 'app', targetId: row.id });
       res.json({ ok: true, output, app: appJson(row) });
     } finally { release(); }
@@ -233,17 +208,17 @@ export function registerAppRoutes(app: Express, context: ServerContext): void {
     if (req.body?.headers !== undefined) throw new ApiError(400, 'headers_unsupported', uiMessage('ui.70670eb4c154', {}, 'en'));
     let url: URL;
     try { url = parseDownloadUrl(req.body?.url, store); } catch (error) { throw error instanceof DownloadError ? downloadStatus(error) : error; }
-    const release = acquire(session.hostId);
-    await mkdir(tmpDir, { recursive: true, mode: 0o700 });
     const file = path.join(tmpDir, `${randomUUID()}.apk`);
+    const release = acquire(session.hostId);
     try {
+      await mkdir(tmpDir, { recursive: true, mode: 0o700 });
       activity.touch(session.id);
       let size: number;
       try { ({ size } = await downloadToFile(url.toString(), file, store)); }
       catch (error) { throw error instanceof DownloadError ? downloadStatus(error) : new ApiError(502, 'download_failed', uiMessage('ui.4f9adb2b15c1', {}, 'en')); }
       const name = /\.(apks|zip)$/i.test(url.pathname) ? safeUploadName(path.posix.basename(url.pathname)) : 'download.apk';
       if (!hasZipMagic(await readHead(file)) || !(await inspectApplication(file, name))) throw new ApiError(400, 'not_apk', uiMessage('ui.1b2b04a52bcc', {}, 'en'));
-      const output = await sendApk(session, file, size, await sha256File(file), name.toLowerCase().split('.').at(-1));
+      const output = await sendApk(req, res, session, file, size, await sha256File(file), name.toLowerCase().split('.').at(-1));
       audit({ action: 'session.app_installed', actor: user, targetType: 'host', targetId: urlHostLabel(url) });
       res.json({ ok: true, output });
     } finally {

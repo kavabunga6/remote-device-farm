@@ -1,3 +1,4 @@
+import { loadAdbLimits, type AdbLimits } from './adb-limits.js';
 import { diagnostic } from './diagnostics.js';
 import { loadAppStoreConfig, type AppStoreConfig } from './app-store.js';
 
@@ -20,6 +21,7 @@ export type Config = {
   oidc?: { issuer: string; clientId: string; clientSecret: string };
   secureCookies: boolean;
   allowedOrigins: Set<string>;
+  adbLimits?: AdbLimits;
   adbPorts?: { host: string; start: number; count: number };
   // Number of reverse proxies in front of the server; unset means client addresses are not trusted.
   trustProxy?: number;
@@ -84,7 +86,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     const host = env.ADB_PUBLIC_HOST || '';
     if (!/^[A-Za-z0-9.-]{1,253}$/.test(host) ||
         !Number.isInteger(start) || start < 1024 || start > 65535 ||
-        !Number.isInteger(count) || count < 1 || count > 32 || start + count - 1 > 65535) {
+        !Number.isInteger(count) || count < 1 || count > 512 || start + count - 1 > 65535) {
       throw new Error(diagnostic('config.8984df726a'));
     }
     adbPorts = { host, start, count };
@@ -119,6 +121,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     secureCookies: env.COOKIE_SECURE === 'true' || (env.COOKIE_SECURE !== 'false' && !!publicUrl?.startsWith('https://')),
     allowedOrigins,
     adbPorts,
+    adbLimits: loadAdbLimits(env),
     trustProxy,
     maxSessionsPerUser: limit('MAX_SESSIONS_PER_USER', 3, 100),
     idleTimeoutMinutes: limit('IDLE_TIMEOUT_MINUTES', 0, 7 * 24 * 60),

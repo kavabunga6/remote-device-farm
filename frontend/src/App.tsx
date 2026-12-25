@@ -4,40 +4,46 @@ import { Brand } from './Brand';
 import { Login } from './Login';
 import { LogoutDialog } from './LogoutDialog';
 import { getLanguage, getLocale, localizeText, t } from './i18n';
+import { requestKey } from './request-key';
 import { useInterfaceLanguage } from './LanguageControl';
 import type { SessionLaunchOptions } from './api';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessProvider, useAccess, can, roleLabel } from './permissions';
 import { sectionPermission } from './admin-navigation';
 import { api, ApiError, type AppConfig, type DeviceSession, type Host, type Profile, type SessionEndReason, type User, type NavigationCounts } from './api';
 import { Icon } from './icons';
 import { SessionStartupProgress } from './SessionStartupProgress';
+import { VirtualDevices, AdbAddress } from './VirtualDevices';
 import { SessionStatusBadge } from './SessionStatusBadge';
-import { SessionView } from './SessionView';
+import { SessionPage } from './SessionPage';
+import { FeatureBoundary } from './FeatureBoundary';
 import { AdminWorkspace } from './AdminWorkspace';
 import { SidebarNavigation } from './SidebarNavigation';
-import { adminSectionFromHash, adminSectionInfo, type AdminSection } from './admin-navigation';
+import { adminSectionInfo, type AdminSection } from './admin-navigation';
 import { TokenManager } from './TokenManager';
 import { UserSettingsPage } from './UserSettingsPage';
 import { QueueWidget } from './QueueWidget';
 import { SharedWithMe } from './SharedWithMe';
 import { teamsApi, type MyLimits } from './teams-api';
 import { SharedRedeemPage } from './ShareControl';
-import { useNotificationPoller } from './NotificationSettings';
-import { queueApi, type AppNotification as BackgroundNotification } from './queue-api';
+import { useNotificationPoller } from './useNotificationPoller';
+import { notifyQueueChanged, queueApi, type AppNotification as BackgroundNotification } from './queue-api';
 import { settingsApi } from './settings-api';
 import { applyUserPreferences, restoreUserPreferences } from './user-preferences';
-import { CreateSessionModal, rememberLaunch } from './CreateSessionModal';
-import { availableSlots } from './host-availability';
+import { rememberLaunch } from './launch-preferences';
+import { LoadingDialog } from './LoadingDialog';
+import { availableSlots, emulatorAvailable } from './host-availability';
 import { HostCard } from './HostCard';
 import { RentDeviceModal } from './RentDeviceModal';
 import { rentableDevices } from './devices';
 import './Devices.css';
 import { useNotifications } from './notifications';
-import { useAdminDialog } from './useAdminDialog';
+import { SessionConfirmDialog } from './SessionConfirmDialog';
 
-type Page = 'overview' | 'hosts' | 'admin' | 'tokens' | 'account';
-type Route = { page: Exclude<Page, 'admin'> } | { page: 'admin'; section: AdminSection } | { page: 'session'; id: string } | { page: 'shared'; token: string };
+import { navigate, routeFromHash, routeTitle, type Route, type Page } from './app-routes';
+
+const CreateSessionModal = lazy(() => import('./CreateSessionModal').then(module => ({ default: module.CreateSessionModal })));
+
 type SessionOutcome = Pick<BackgroundNotification, 'title' | 'body'> & { kind: 'session.failed' | 'session.released' };
 
 const timeoutMessage = {
@@ -48,40 +54,6 @@ const timeoutMessage = {
 
 function isSessionOutcome(item: BackgroundNotification): item is BackgroundNotification & SessionOutcome {
   return item.kind === 'session.failed' || item.kind === 'session.released';
-}
-
-function routeFromHash(): Route {
-  const hash = window.location.hash.replace(/^#\/?/, '');
-  if (hash.startsWith('session/')) {
-    try {
-      const id = decodeURIComponent(hash.slice(8));
-      if (id) return { page: 'session', id };
-    } catch { /* Invalid links return to the overview. */ }
-  }
-  if (hash.startsWith('shared/')) {
-    const token = hash.slice(7);
-    if (/^[A-Za-z0-9_-]{20,120}$/.test(token)) return { page: 'shared', token };
-  }
-  if (hash === 'admin' || hash.startsWith('admin/')) return { page: 'admin', section: adminSectionFromHash(window.location.hash) };
-  if (hash.startsWith('account/')) return { page: 'account' };
-  if (hash === 'hosts' || hash === 'tokens' || hash === 'account') return { page: hash };
-  return { page: 'overview' };
-}
-
-function navigate(route: Route) {
-  window.location.hash = route.page === 'shared' ? '/overview' : route.page === 'session' ? `/session/${encodeURIComponent(route.id)}` : route.page === 'admin' ? `/admin/${route.section}` : `/${route.page}`;
-}
-
-function routeTitle(route: Route): string {
-  switch (route.page) {
-    case 'admin': return adminSectionInfo[route.section].title;
-    case 'overview': return t('ui.6b8377e0a6fa');
-    case 'hosts': return t('ui.8e4cb48e8703');
-    case 'tokens': return t('ui.daaf8ccbab69');
-    case 'account': return t('ui.32fe3de56050');
-    case 'session': return t('ui.f7aa03484689');
-    case 'shared': return t('ui.c61ec5a31b0d');
-  }
 }
 
 function displayError(error: unknown): string {
@@ -116,6 +88,7 @@ function SessionCard({ session, host, profile, onRelease, onRepeat, busy, canMan
     <p className="session-meta">{session.label && (session.profileName || profile?.name) ? <>{session.profileName || profile?.name}<span className="middle-dot">·</span></> : null}{profile?.androidVersion ? `${t('ui.6d612a86bee4')} ${profile.androidVersion}` : t('ui.6d612a86bee4')} <span className="middle-dot">·</span> {session.hostName || host?.name || t('ui.e77a383ee52d')}</p>
     <div className="session-id">#{session.id.slice(0, 8)} <span>·</span> {formatDate(session.createdAt)}</div>
     <div className="session-card-footer">
+      {session.status === 'running' && allowed('sessions.adb') && session.adbAddress && <AdbAddress address={session.adbAddress} />}
       {session.status === 'starting' && <SessionStartupProgress progress={session.startupProgress} compact/>}
       {(canRepeat || (session.status === 'error' && canManage)) && <div className="session-card-actions">
         {canRepeat && <button type="button" className="button outline small card-secondary-action" onClick={onRepeat}><Icon name="plus" size={14}/>{t('ui.199b7ab0c3dc')}</button>}
@@ -123,30 +96,6 @@ function SessionCard({ session, host, profile, onRelease, onRepeat, busy, canMan
       </div>}
     </div>
   </article>;
-}
-
-function ConfirmModal({ title, detail, action, danger, busy, context, error, onClose, onConfirm }: { title: string; detail: string; action: string; danger?: boolean; busy: boolean; context: { id: string; profile: string; owner?: string; host?: string }; error: string; onClose: () => void; onConfirm: () => void }) {
-  const dialogRef = useAdminDialog(true, busy, onClose);
-  return <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !busy) onClose(); }}>
-    <div ref={dialogRef} tabIndex={-1} className="modal confirm-modal session-confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="session-confirm-heading" aria-describedby="session-confirm-detail">
-      <div className="confirm-heading">
-        <div className={`confirm-icon ${danger ? 'danger' : ''}`} aria-hidden="true"><Icon name="alert" size={22} /></div>
-        <h2 id="session-confirm-heading">{title}</h2>
-      </div>
-      <dl className="session-confirm-context">
-        <div><dt>{t('ui.dba20ab53801')}</dt><dd>{context.profile}</dd></div>
-        {context.owner && <div><dt>{t('ui.e26fad285382')}</dt><dd>{context.owner}</dd></div>}
-        {context.host && <div><dt>{t('ui.e77a383ee52d')}</dt><dd>{context.host}</dd></div>}
-        <div><dt>{t('ui.f7aa03484689')}</dt><dd><code>{context.id}</code></dd></div>
-      </dl>
-      <p id="session-confirm-detail">{detail}</p>
-      {error && <div className="inline-error" role="alert">{localizeText(error)}</div>}
-      <div className="modal-actions">
-        <button className="button outline" onClick={onClose} disabled={busy}>{t('ui.8fbe9b75cbdf')}</button>
-        <button className={`button ${danger ? 'danger' : 'primary'}`} onClick={onConfirm} disabled={busy}>{busy ? t('ui.7e4f3baf839f') : action}</button>
-      </div>
-    </div>
-  </div>;
 }
 
 function Dashboard({ user, sessionLimitValue, hosts, profiles, adminProfiles, sessions, page, adminSection = 'sessions', loading, error, allowLocalUsers, onRefresh, onCreate, onRent, onOpen, onRelease, onKill, onReleaseAll }: {
@@ -173,12 +122,13 @@ function Dashboard({ user, sessionLimitValue, hosts, profiles, adminProfiles, se
   const active = mine.filter(session => session.status === 'running' || session.status === 'starting').length;
   const freeSlots = hosts.reduce((sum, host) => sum + availableSlots(host), 0);
   const noSlots = !loading && !error && freeSlots === 0;
-  const createDisabled = loading || Boolean(error) || limitReached;
-  const createDisabledReason = loading ? t('ui.272592acf39c') : error ? t('ui.931ba9cd6604') : limitReached ? t('ui.d3fde0b38635', { p0: sessionLimit }) : undefined;
+  const unavailable = !hosts.some(host => emulatorAvailable(host) && host.maxSessions > 0);
+  const createDisabled = loading || Boolean(error) || limitReached || unavailable;
+  const createDisabledReason = loading ? t('ui.272592acf39c') : error ? t('ui.931ba9cd6604') : limitReached ? t('ui.d3fde0b38635', { p0: sessionLimit }) : unavailable ? t('api.provider_unavailable') : undefined;
   return <>
-    <div className="page-heading"><div><div className="breadcrumbs">{t('ui.3ef4a346c6df')}<span>/</span> {page === 'overview' ? t('ui.6b8377e0a6fa') : page === 'hosts' ? t('ui.f3a46c2f2b5c') : <>{t('ui.fe82037c693a')}<span>/</span> {adminSectionInfo[adminSection].title}</>}</div><div className="page-title-row"><h1>{page === 'overview' ? t('ui.6b8377e0a6fa') : page === 'hosts' ? t('ui.8e4cb48e8703') : adminSectionInfo[adminSection].title}</h1></div><p>{page === 'overview' ? t('ui.1169c0c2f63f') : page === 'hosts' ? t('ui.feefbed8bd52') : adminSectionInfo[adminSection].description}</p></div><div className="heading-actions" id="page-heading-actions">{page === 'overview' && can(user, 'sessions.create') && <button className="button primary" onClick={onCreate} disabled={createDisabled} title={createDisabledReason} aria-describedby={noSlots ? "slots-unavailable" : undefined}><Icon name="plus" size={19} />{t('ui.f7556fd66224')}</button>}{page === 'overview' && can(user, 'sessions.create') && rentableDevices(hosts).length > 0 && <button className="button primary" onClick={onRent}><Icon name="phone" size={19} />{t('ui.2ae7dc61e871')}</button>}</div></div>
+    <div className="page-heading"><div><div className="breadcrumbs">{t('ui.3ef4a346c6df')}<span>/</span> {page === 'overview' ? t('ui.6b8377e0a6fa') : page === 'hosts' ? t('ui.f3a46c2f2b5c') : <>{t('ui.fe82037c693a')}<span>/</span> {adminSectionInfo[adminSection].title}</>}</div><div className="page-title-row"><h1>{page === 'overview' ? t('ui.6b8377e0a6fa') : page === 'hosts' ? t('ui.8e4cb48e8703') : adminSectionInfo[adminSection].title}</h1></div><p>{page === 'overview' ? t('ui.1169c0c2f63f') : page === 'hosts' ? t('ui.feefbed8bd52') : adminSectionInfo[adminSection].description}</p></div><div className="heading-actions" id="page-heading-actions">{page === 'overview' && can(user, 'sessions.create') && <button className="button primary" onClick={onCreate} disabled={createDisabled} title={createDisabledReason} aria-describedby={!unavailable && noSlots ? "slots-unavailable" : undefined}><Icon name="plus" size={19} />{t('ui.f7556fd66224')}</button>}{page === 'overview' && can(user, 'sessions.create') && rentableDevices(hosts).length > 0 && <button className="button primary" onClick={onRent} disabled={loading || Boolean(error) || limitReached}><Icon name="phone" size={19} />{t('ui.2ae7dc61e871')}</button>}</div></div>
     {error && <div className="banner-error" role="alert"><Icon name="alert" size={18} /><span>{localizeText(error)}</span><button onClick={onRefresh}>{t('ui.5189135a6110')}</button></div>}
-    {page === 'overview' && noSlots && <aside className="slots-notice" aria-label={t('ui.2cc04b7cf152')}>
+    {page === 'overview' && !unavailable && noSlots && <aside className="slots-notice" aria-label={t('ui.2cc04b7cf152')}>
       <Icon name="info" size={20} />
       <div id="slots-unavailable" role="status"><strong>{t('ui.1f1133c06dc3')}</strong><span>{t('ui.a8db62c47266')}</span></div>
       {profiles.length > 0 && !limitReached && can(user, 'sessions.create') && <button className="button primary small" type="button" onClick={onCreate}>{t('ui.41c64fd5c674')}</button>}
@@ -188,7 +138,7 @@ function Dashboard({ user, sessionLimitValue, hosts, profiles, adminProfiles, se
         <div className="section-heading sessions-section-heading">
           <div>
             <h2 id="my-sessions-heading">{t('ui.20fa69627c53')}</h2>
-            <p>{sessionLimit > 0 ? t('ui.9e006a0af9d2', { p0: active, p1: Math.min(mine.length, sessionLimit), p2: sessionLimit }) : active > 0 ? t('ui.aecfbbbf7591', { p0: active }) : t('ui.ee848a47148e')}</p>
+            {(sessionLimit > 0 || active > 0) && <p>{sessionLimit > 0 ? t('ui.9e006a0af9d2', { p0: active, p1: Math.min(mine.length, sessionLimit), p2: sessionLimit }) : t('ui.aecfbbbf7591', { p0: active })}</p>}
           </div>
           {can(user, 'sessions.stop') && releasable.length > 1 && <div className="bulk-actions">
             {bulkConfirm ? <>
@@ -199,7 +149,7 @@ function Dashboard({ user, sessionLimitValue, hosts, profiles, adminProfiles, se
           </div>}
         </div>
         {loading && !mine.length ? <div className="loading-box">{t('ui.f416ed081b69')}</div> : mine.length ? <div className="session-grid">
-          {mine.map(session => <SessionCard key={session.id} canManage={canViewDiagnostics} session={session} host={hostMap.get(session.hostId)} profile={profileMap.get(session.profileId)} onRepeat={can(user, 'sessions.create') ? () => { rememberLaunch(session.profileId, session.gpuMode === 'nvidia' ? 'nvidia' : 'software'); onCreate(); } : undefined} onRelease={() => onRelease(session.id)} busy={false} />)}
+          {mine.map(session => <SessionCard key={session.id} canManage={canViewDiagnostics} session={session} host={hostMap.get(session.hostId)} profile={profileMap.get(session.profileId)} onRepeat={can(user, 'sessions.create') && !createDisabled ? () => { rememberLaunch(session.profileId, session.gpuMode === 'nvidia' ? 'nvidia' : 'software'); onCreate(); } : undefined} onRelease={() => onRelease(session.id)} busy={false} />)}
         </div> : <div className="session-grid session-grid-empty">
           <article className="session-card session-create-card interactive-card" data-disabled={createDisabled || undefined}>
             <div className="session-card-icon"><Icon name="plus" size={22} /></div>
@@ -211,6 +161,7 @@ function Dashboard({ user, sessionLimitValue, hosts, profiles, adminProfiles, se
           </article>
         </div>}
       </section>
+      <VirtualDevices key={user.id} hosts={hosts} profiles={profiles} onRefresh={onRefresh} />
       <div className="overview-collaboration"><QueueWidget /><SharedWithMe /></div>
     </div>}
     {page === 'hosts' && can(user, 'nodes.view') && <section className="content-section hosts-page"><div className="section-heading"><div><h2>{t('ui.c2870d5d5a76')}</h2><p>{can(user, 'nodes.manage') ? t('ui.f2e949304c42') : t('ui.e9397edfed57')}</p></div></div>{shownHosts.length ? <div className="hosts-grid">{shownHosts.map(host => <HostCard key={host.id} host={host} canManage={can(user, 'nodes.manage')} layout="row" />)}</div> : <EmptyState icon="server" title={t('ui.1aa02ebe1ebc')} detail={t('ui.1533ebea70f9')} />}</section>}
@@ -437,7 +388,12 @@ export default function App() {
     notify({ kind: 'info', pending: true, title: t('ui.1f7b094bc0fa'), message: count > 1 ? t('ui.27d547d26819', { p0: count }) : profiles.find(profile => profile.id === profileId)?.name, key: notificationKey, dialog });
     let first: { id: string };
     try { first = await api.createSession(hostId, profileId, adbKeyId, gpuMode, storage, launchOptions); }
-    catch (error) { notify({ kind: 'error', title: t('ui.37f039b09ee3'), message: displayError(error), key: notificationKey, dialog }); throw error; }
+    catch (error) {
+      const noSlots = error instanceof ApiError && error.status === 409 && error.code === 'no_free_slots';
+      notify({ kind: noSlots ? 'info' : 'error', pending: false, title: noSlots ? localizeText(error.message) : t('ui.37f039b09ee3'),
+        ...(!noSlots ? { message: displayError(error) } : {}), key: notificationKey, dialog });
+      throw error;
+    }
     observedSessions.current.set(first.id, 'starting');
     if (count <= 1) {
       setModal(null); notify({ kind: 'info', title: t('ui.12ddafe21676'), message: t('ui.71565c75af24', { p0: first.id.slice(0, 8) }), key: notificationKey });
@@ -446,12 +402,30 @@ export default function App() {
     }
     let started = 1;
     let failure = '';
+    let queued = 0, queueTotal = 0;
+    const queueKeys = Array.from({ length: count }, () => requestKey());
     for (; started < count; started++) {
       try { const next = await api.createSession(hostId, profileId, adbKeyId, gpuMode, storage, launchOptions); observedSessions.current.set(next.id, 'starting'); }
-      catch (cause) { failure = cause instanceof Error ? cause.message : t('ui.7350e2b3b328'); break; }
+      catch (cause) {
+        if (cause instanceof ApiError && cause.status === 409 && cause.code === 'no_free_slots') {
+          queueTotal = count - started;
+          try {
+            for (let position = started; position < count; position++) {
+              await queueApi.join({ hostId, profileId, adbKeyId, gpuMode, ...storage, launchOptions }, queueKeys[position]);
+              queued++;
+            }
+          } catch (queueError) { failure = displayError(queueError); }
+          finally { notifyQueueChanged(); }
+        } else failure = displayError(cause);
+        break;
+      }
     }
     setModal(null);
-    notify({ kind: failure ? 'error' : 'info', title: failure ? t('ui.cefca364c3cd', { p0: started, p1: count }) : t('ui.f6a94ecaf30b', { p0: started }), ...(failure ? { message: failure } : {}), key: notificationKey });
+    const queueMessage = queueTotal ? queued === queueTotal
+      ? `${t('ui.a17fda82f223')} (${queued}/${queueTotal})`
+      : t('queue.partialJoined', { queued, total: queueTotal }) : '';
+    notify({ kind: failure ? 'error' : 'info', title: failure ? t('ui.cefca364c3cd', { p0: started, p1: count }) : t('ui.f6a94ecaf30b', { p0: started }),
+      ...(queueMessage || failure ? { message: [queueMessage, failure].filter(Boolean).join(' ') } : {}), key: notificationKey });
     await loadInventory(); navigate({ page: 'overview' });
   };
 
@@ -561,10 +535,10 @@ export default function App() {
       </div>
     </aside>
     {mobileNav && <div className="nav-scrim" onClick={() => setMobileNav(false)} />}
-    <div className="app-main"><FormSaveDock/><header className="topbar"><button className="icon-button mobile-menu" onClick={() => setMobileNav(true)} aria-label={t('ui.b2bbe9885780')}><Icon name="menu" size={21} /></button><div className="topbar-context"><span className="connection-dot" />{t('ui.297c7852691a')}</div><div className="topbar-user"><span className="avatar">{(user.displayName || user.username).slice(0, 1).toUpperCase()}</span><span>{user.displayName || user.username}<small>{roleLabel(user)}</small></span></div></header><main key={refreshKey} className={allowedRoute.page === 'session' ? 'main-content session-main' : `main-content page-${allowedRoute.page}`}>{allowedRoute.page === 'shared' ? <SharedRedeemPage token={allowedRoute.token} onOpen={id => navigate({ page: 'session', id })} onCancel={() => setRoute({ page: 'overview' })} /> : allowedRoute.page === 'session' ? <SessionView key={allowedRoute.id} sessionId={allowedRoute.id} user={user} profiles={profiles} onBack={() => navigate({ page: 'overview' })} onNotFound={sessionNotFound} onRelease={session => setConfirm({ id: session.id, kind: 'release', session })} onKill={can(user, 'sessions.manageAll') ? session => setConfirm({ id: session.id, kind: 'kill', session }) : undefined} onObserved={observeSession} onUpdated={() => void loadInventory()} /> : allowedRoute.page === 'tokens' ? <TokenManager user={user} onChanged={() => void loadInventory()} /> : allowedRoute.page === 'account' ? <UserSettingsPage user={user} /> : <Dashboard user={user} sessionLimitValue={myLimits?.maxSessions ?? config.limits?.maxSessionsPerUser ?? 0} hosts={hosts} profiles={profiles} adminProfiles={adminProfiles} sessions={sessions} page={allowedRoute.page} adminSection={allowedRoute.page === 'admin' ? allowedRoute.section : undefined} loading={inventoryLoading} error={localizeText(inventoryError)} allowLocalUsers={config.authMethods.includes('local')} onRefresh={() => void loadInventory()} onCreate={() => setModal('create')} onRent={() => setModal('rent')} onOpen={id => navigate({ page: 'session', id })} onRelease={id => setConfirm({ id, kind: 'release' })} onKill={id => setConfirm({ id, kind: 'kill' })} onReleaseAll={releaseAllSessions} />}</main></div>
+    <div className="app-main"><FormSaveDock/><header className="topbar"><button className="icon-button mobile-menu" onClick={() => setMobileNav(true)} aria-label={t('ui.b2bbe9885780')}><Icon name="menu" size={21} /></button><div className="topbar-context"><span className="connection-dot" />{t('ui.297c7852691a')}</div><div className="topbar-user"><span className="avatar">{(user.displayName || user.username).slice(0, 1).toUpperCase()}</span><span>{user.displayName || user.username}<small>{roleLabel(user)}</small></span></div></header><main key={refreshKey} className={allowedRoute.page === 'session' ? 'main-content session-main' : `main-content page-${allowedRoute.page}`}>{allowedRoute.page === 'shared' ? <SharedRedeemPage token={allowedRoute.token} onOpen={id => navigate({ page: 'session', id })} onCancel={() => setRoute({ page: 'overview' })} /> : allowedRoute.page === 'session' ? <FeatureBoundary key={user.id + ':' + allowedRoute.id}><SessionPage sessionId={allowedRoute.id} user={user} profiles={profiles} onBack={() => navigate({ page: 'overview' })} onNotFound={sessionNotFound} onRelease={session => setConfirm({ id: session.id, kind: 'release', session })} onKill={can(user, 'sessions.manageAll') ? session => setConfirm({ id: session.id, kind: 'kill', session }) : undefined} onObserved={observeSession} onUpdated={() => void loadInventory()} /></FeatureBoundary> : allowedRoute.page === 'tokens' ? <TokenManager user={user} onChanged={() => void loadInventory()} /> : allowedRoute.page === 'account' ? <UserSettingsPage user={user} /> : <Dashboard user={user} sessionLimitValue={myLimits?.maxSessions ?? config.limits?.maxSessionsPerUser ?? 0} hosts={hosts} profiles={profiles} adminProfiles={adminProfiles} sessions={sessions} page={allowedRoute.page} adminSection={allowedRoute.page === 'admin' ? allowedRoute.section : undefined} loading={inventoryLoading} error={localizeText(inventoryError)} allowLocalUsers={config.authMethods.includes('local')} onRefresh={() => void loadInventory()} onCreate={() => setModal('create')} onRent={() => setModal('rent')} onOpen={id => navigate({ page: 'session', id })} onRelease={id => setConfirm({ id, kind: 'release' })} onKill={id => setConfirm({ id, kind: 'kill' })} onReleaseAll={releaseAllSessions} />}</main></div>
     {logoutOpen && <LogoutDialog onClose={() => setLogoutOpen(false)} onConfirm={logout} />}
     {modal === 'rent' && <RentDeviceModal devices={rentableDevices(hosts)} onClose={() => setModal(null)} onRented={session => { setModal(null); setToast(t('ui.b4976e1c20a1')); void loadInventory(); navigate({ page: 'session', id: session.id }); }} />}
-    {modal === 'create' && <CreateSessionModal canConfigureContainer={can(user, 'sessions.configure')} hosts={hosts} profiles={profiles} allowedProfileIds={user.role === 'admin' ? null : myLimits?.allowedProfileIds ?? null} onClose={() => setModal(null)} onCreate={createSession} onQueued={() => { setModal(null); setToast(t('ui.a17fda82f223')); }} />}
-    {confirm && confirmContext && <ConfirmModal error={confirmError} context={confirmContext} title={confirm.kind === 'kill' ? t('ui.3daad319d271') : t('ui.8de2e3939c0b')} detail={t('ui.a7303f8af6d3')} action={confirm.kind === 'kill' ? t('ui.064a949b1b2a') : t('ui.73cf3a18cd74')} danger busy={confirmBusy} onClose={() => setConfirm(null)} onConfirm={() => void confirmAction()} />}
+    {modal === 'create' && <FeatureBoundary onClose={() => setModal(null)} title={t('ui.f7556fd66224')}><Suspense fallback={<LoadingDialog onClose={() => setModal(null)} title={t('ui.f7556fd66224')}/>}><CreateSessionModal userId={user.id} canConfigureContainer={can(user, 'sessions.configure')} hosts={hosts} profiles={profiles} allowedProfileIds={user.role === 'admin' ? null : myLimits?.allowedProfileIds ?? null} onClose={() => setModal(null)} onCreate={createSession} onQueued={() => { setModal(null); setToast(t('ui.a17fda82f223')); }} /></Suspense></FeatureBoundary>}
+    {confirm && confirmContext && <SessionConfirmDialog error={confirmError} context={confirmContext} title={confirm.kind === 'kill' ? t('ui.3daad319d271') : t('ui.8de2e3939c0b')} detail={t('ui.a7303f8af6d3')} action={confirm.kind === 'kill' ? t('ui.064a949b1b2a') : t('ui.73cf3a18cd74')} danger busy={confirmBusy} onClose={() => setConfirm(null)} onConfirm={() => void confirmAction()} />}
   </div></AccessProvider>;
 }

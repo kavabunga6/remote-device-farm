@@ -15,6 +15,7 @@ import { registerPerformanceRoutes } from './routes/performance-routes.js';
 import { registerAdbPortRoutes } from './routes/adb-port-routes.js';
 import { registerUserSettingsRoutes } from './routes/user-settings-routes.js';
 import { installAuditTrail } from './audit.js';
+import { registerVirtualDeviceRoutes } from './routes/virtual-device-routes.js';
 import { registerQueueRoutes } from './routes/queue-routes.js';
 import { registerShareRoutes } from './routes/share-routes.js';
 import { registerAppRoutes } from './routes/app-routes.js';
@@ -87,6 +88,7 @@ export function createHttpApplication(
   registerUserSettingsRoutes(app, context);
   const stopApplicationLog = registerApplicationLogRoutes(app, context, applicationLog);
   const queue = registerQueueRoutes(app, context, { startDispatcher: options.startDispatcher ?? true });
+  registerVirtualDeviceRoutes(app, context, queue);
   registerShareRoutes(app, context);
   registerAppRoutes(app, context);
   registerEnvRoutes(app, context);
@@ -122,6 +124,10 @@ export function createHttpApplication(
     ) {
       const code = String((error as Error).message);
       res.status(409).json({ error: { code, message: uiMessage('images.error.' + code) } });
+      return;
+    }
+    if ((error as Error).message === 'persistent_profile_in_use' && (error as { code?: string }).code === '55006') {
+      res.status(409).json({ error: { code: 'profile_in_use', message: uiMessage('ui.fb04ee6b8f6d') } });
       return;
     }
     const status = error instanceof ApiError ? error.status : 500;

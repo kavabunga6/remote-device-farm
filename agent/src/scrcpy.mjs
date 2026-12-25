@@ -1,7 +1,8 @@
 import { diagnostic } from './diagnostics.mjs';
-import { RESET_VIDEO_CONTROL_MESSAGE, scrcpyServerArgs, SocketReader, parseMediaHeader, parseAudioCodecHeader, shouldRetryAac, encodeTouchEvent, encodeKeyPress, encodeTextInput, connectPort, within, connectVideoPortWithHandshake } from './scrcpy-protocol.mjs';
+import { DEFAULT_SCRCPY_FPS, HIGH_SCRCPY_FPS, RESET_VIDEO_CONTROL_MESSAGE, scrcpyDisplayFps, scrcpyServerArgs, SocketReader, parseMediaHeader, parseAudioCodecHeader, shouldRetryAac, encodeTouchEvent, encodeKeyPress, encodeTextInput, connectPort, within, connectVideoPortWithHandshake } from './scrcpy-protocol.mjs';
 export { scrcpyServerArgs, SocketReader, parseMediaHeader, parseAudioCodecHeader, shouldRetryAac, encodeTouchEvent, encodeKeyPress, encodeTextInput, connectPort, within, connectVideoPortWithHandshake } from './scrcpy-protocol.mjs';
 import { spawn } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { access } from 'node:fs/promises';
 import crypto from 'node:crypto';
 import { EmulatorAudioStream } from './emulator-audio.mjs';
@@ -11,13 +12,25 @@ import { TouchGeometryCache, parseTouchGeometryChange } from './touch-geometry.m
 const KEYFRAME_PROBE_TIMEOUT_MS = 4000;
 const isControlStream = stream => stream instanceof ScrcpyStream || stream?.mode === 'emulator-rtc';
 
+async function detectScrcpyFps(adb, serial, signal) {
+  for (const command of [['shell', 'cmd', 'display', 'get-displays'], ['shell', 'dumpsys', 'display']]) {
+    signal?.throwIfAborted();
+    const result = await adb.run(serial, command, { timeoutMs: 2000, maxOutputBytes: 512 * 1024, signal }).catch(() => null);
+    if (result?.exitCode !== 0) continue;
+    const fps = scrcpyDisplayFps(result.stdout);
+    if (fps != null) return fps;
+  }
+  return DEFAULT_SCRCPY_FPS;
+}
+
 export class ScrcpyStream {
-  constructor({ sessionId, serial, adb, serverPath, emit, canEmitVideo = () => true,
-    audioEnabled = false, audioCodec = 'opus', audioOnly = false, onFailure, onAudioFailure, createProcess = spawn,
+  constructor({ sessionId, serial, adb, serverPath, emit, canEmitVideo = () => true, rawVideo = false,
+    audioEnabled = false, audioCodec = 'opus', audioOnly = false, maxFps, onFailure, onAudioFailure, createProcess = spawn,
     createEmulatorTouch = options => new EmulatorTouchController(options),
     maxInputAgeMs = 500, now = Date.now }) {
     this.sessionId = sessionId;
     this.serial = serial;
+    this.rawVideo = rawVideo;
     this.adb = adb;
     this.serverPath = serverPath;
     this.emit = emit;
@@ -25,6 +38,7 @@ export class ScrcpyStream {
     this.audioEnabled = audioEnabled;
     this.audioCodec = audioCodec;
     this.audioOnly = audioOnly;
+    this.maxFps = maxFps;
     this.createProcess = createProcess;
     this.closed = false;
     this.videoConfig = null;
@@ -53,20 +67,27 @@ export class ScrcpyStream {
     this.touchGeometry = new TouchGeometryCache({ adb, serial, signal: this.inputAbort.signal });
   }
 
-  async start() {
+  async start({ signal } = {}) {
     await access(this.serverPath);
-    await this.adb.connect(this.serial);
-    if (!this.audioOnly) void this.startNativeTouch();
+    await this.adb.connect(this.serial, { signal });
+    if (!this.audioOnly) {
+      this.maxFps ??= await detectScrcpyFps(this.adb, this.serial, signal);
+      signal?.throwIfAborted();
+      void this.startNativeTouch();
+    }
     this.scid = crypto.randomBytes(4).readUInt32BE(0) & 0x7fffffff;
     this.deviceServerPath = `/data/local/tmp/rdf-scrcpy-${this.scid.toString(16).padStart(8, '0')}.jar`;
-    const pushed = await this.adb.run(this.serial, ['push', this.serverPath, this.deviceServerPath], { timeoutMs: 30000 });
+    const pushed = await this.adb.run(this.serial, ['push', this.serverPath, this.deviceServerPath], { timeoutMs: 30000, signal });
     if (pushed.exitCode !== 0) throw new Error(pushed.stderr || diagnostic('scrcpy.8022712e6a'));
+    signal?.throwIfAborted();
+    // Let forward return its assigned port even when cancelled so close() can remove it.
     const socketName = `localabstract:scrcpy_${this.scid.toString(16).padStart(8, '0')}`;
     const forwarded = await this.adb.run(this.serial, ['forward', 'tcp:0', socketName], { timeoutMs: 10000 });
     if (forwarded.exitCode !== 0) throw new Error(forwarded.stderr || diagnostic('scrcpy.ce97c9716d'));
     this.port = Number(forwarded.stdout.trim());
     if (!Number.isInteger(this.port) || this.port < 1 || this.port > 65535) throw new Error(diagnostic('scrcpy.7ff723e956'));
-    const args = scrcpyServerArgs(this.serial, this.deviceServerPath, this.scid, this.audioCodec, this.audioOnly);
+    signal?.throwIfAborted();
+    const args = scrcpyServerArgs(this.serial, this.deviceServerPath, this.scid, this.audioCodec, this.audioOnly, this.maxFps);
     this.process = this.createProcess('adb', args, { shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     this.process.stdout.on('data', data => this.observeDisplayOutput(data, 'stdout'));
     this.process.stderr.on('data', data => {
@@ -186,7 +207,7 @@ export class ScrcpyStream {
       this.videoConfigPending = false;
     }
     this.emit({ type: 'video-frame', sessionId: this.sessionId, codec: 'h264', timestamp: flags.timestamp,
-      keyframe: flags.keyframe, data: packet.toString('base64') });
+      keyframe: flags.keyframe, data: this.rawVideo ? packet : packet.toString('base64') });
     this.videoNeedsKeyframe = false;
   }
 
@@ -388,7 +409,13 @@ export class ScrcpyStream {
     this.requestKeyframe(probe);
   }
 
-  async close() {
+  close() {
+    // Socket failures start cleanup asynchronously. A concurrent stop must
+    // join that same cleanup before the device can be released or reused.
+    return this.closing ??= this.releaseResources();
+  }
+
+  async releaseResources() {
     if (this.closed) return;
     const released = this.releaseInput('close');
     this.closed = true;
@@ -428,11 +455,12 @@ export class StreamManager {
     this.createNativeAudioStream = createNativeAudioStream;
     this.createEmulatorAudioStream = createEmulatorAudioStream;
     this.streams = new Map();
+    this.stopping = new Map();
     this.audio = new Map();
     this.emulatorAudio = new Map();
   }
 
-  async start(sessionId, serial) {
+  async start(sessionId, serial, { captureDisplay = false } = {}) {
     const existing = this.streams.get(sessionId);
     if (existing?.starting) return existing.ready;
     if (existing) {
@@ -444,11 +472,22 @@ export class StreamManager {
     // Track startup before the first await so disconnect/stop can see it and
     // concurrent viewers share the same candidate. Cleanup waits for startup
     // to settle, including resources acquired after a stop request.
-    const startup = { serial, starting: true, closed: false,
-      close: async () => { startup.closed = true; if (startup.candidate?.mode === 'emulator-rtc') await startup.candidate.close(); await startup.ready?.catch(() => {}); } };
+    const controller = new AbortController();
+    const startup = { serial, starting: true, closed: false, signal: controller.signal,
+      close: async () => {
+        startup.closed = true;
+        controller.abort();
+        if (startup.candidate?.mode === 'emulator-rtc') await startup.candidate.close();
+        await startup.ready?.catch(() => {});
+      } };
     this.streams.set(sessionId, startup);
-    startup.ready = this.createNativeStream && /^rdf-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:5555$/.test(serial)
-      ? this.tryNative(sessionId, serial, startup) : this.tryScrcpy(sessionId, serial, null, startup);
+    const startCapture = () => {
+      if (startup.closed) throw new Error(diagnostic('scrcpy.6431866ac8'));
+      return !captureDisplay && this.createNativeStream && /^rdf-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:5555$/.test(serial)
+        ? this.tryNative(sessionId, serial, startup) : this.tryScrcpy(sessionId, serial, null, startup);
+    };
+    const stopping = this.stopping.get(sessionId);
+    startup.ready = stopping ? stopping.then(startCapture) : startCapture();
     return startup.ready;
   }
 
@@ -459,10 +498,7 @@ export class StreamManager {
       onFailure: error => {
         if (this.streams.get(sessionId) !== native) return;
         console.warn(diagnostic('native.rtc.fallback', { p0: sessionId, p1: error.message }));
-        const owner = { serial, starting: true, closed: false, close: async () => { owner.closed = true; await owner.ready?.catch(() => {}); } };
-        this.streams.set(sessionId, owner);
-        owner.ready = native.close().then(() => this.tryScrcpy(sessionId, serial, null, owner));
-        void owner.ready.catch(() => {});
+        void this.switchNativeToDisplay(sessionId, serial, native).catch(() => {});
       }
     });
     startup.candidate = native;
@@ -483,16 +519,38 @@ export class StreamManager {
     }
   }
 
+  switchNativeToDisplay(sessionId, serial, native) {
+    const controller = new AbortController();
+    const owner = { serial, starting: true, closed: false, signal: controller.signal, close: async () => {
+      owner.closed = true;
+      controller.abort();
+      await owner.ready.catch(() => {});
+    } };
+    this.streams.set(sessionId, owner);
+    owner.ready = native.close().then(() => this.tryScrcpy(sessionId, serial, null, owner));
+    return owner.ready;
+  }
+
+  async captureRotatedDisplay(sessionId, serial) {
+    const current = this.streams.get(sessionId);
+    if (!current || current.serial !== serial) return;
+    if (current.starting) await current.ready;
+    const native = current.starting ? current.candidate : current;
+    // A disconnected viewer must not restart capture while its rotation finishes.
+    if (native?.mode === 'emulator-rtc' && this.streams.get(sessionId) === native) {
+      await this.switchNativeToDisplay(sessionId, serial, native);
+    }
+  }
+
   scheduleScrcpyRetry(sessionId, serial, fallback) {
-    if (fallback.closed || fallback.retryTimer || fallback.retrying || this.streams.get(sessionId) !== fallback) return;
+    if (fallback.closed || fallback.retryTimer || fallback.retryTask || this.streams.get(sessionId) !== fallback) return;
     fallback.retryTimer = setTimeout(() => {
       fallback.retryTimer = null;
       if (fallback.closed || this.streams.get(sessionId) !== fallback) return;
-      fallback.retrying = true;
-      void this.tryScrcpy(sessionId, serial, fallback).catch(error => {
+      fallback.retryTask = this.tryScrcpy(sessionId, serial, fallback).catch(error => {
         console.warn(diagnostic('scrcpy.beae354028', { p0: sessionId, p1: error.message }));
       }).finally(() => {
-        fallback.retrying = false;
+        fallback.retryTask = null;
         this.scheduleScrcpyRetry(sessionId, serial, fallback);
       });
     }, this.scrcpyRetryIntervalMs);
@@ -506,20 +564,23 @@ export class StreamManager {
       if (startup) throw new Error(diagnostic('scrcpy.6431866ac8'));
       return true;
     };
-    const makeStream = (audioCodec) => {
+    const makeStream = (audioCodec, maxFps) => {
       const scrcpy = this.createScrcpyStream({ sessionId, serial, adb: this.adb, serverPath: this.serverPath,
         emit: event => {
           if (this.streams.get(sessionId) === scrcpy ||
               (startup && !startup.closed && this.streams.get(sessionId) === startup)) this.emit(event);
         },
-        canEmitVideo: this.canEmitVideo, audioCodec,
+        canEmitVideo: this.canEmitVideo, audioCodec, maxFps,
         onAudioFailure: () => {
           void this.restoreEmulatorAudio(sessionId, serial, scrcpy);
         },
         audioEnabled: this.audio.get(sessionId) || false, onFailure: (error) => {
           if (this.streams.get(sessionId) !== scrcpy) return;
           console.warn(diagnostic('scrcpy.fadeeda20f', { p0: sessionId, p1: error.message }));
-          const replacement = this.screenshotStream(sessionId, serial);
+          // A socket failure can begin async forward/JAR cleanup before the
+          // viewer disconnects. The replacement inherits that cleanup.
+          const replacement = this.screenshotStream(sessionId, serial, scrcpy.closing);
+          if (scrcpy.maxFps === HIGH_SCRCPY_FPS) replacement.maxFps = DEFAULT_SCRCPY_FPS;
           this.streams.set(sessionId, replacement);
           this.scheduleScrcpyRetry(sessionId, serial, replacement);
           if (this.audio.get(sessionId) && !this.emulatorAudio.has(sessionId)) {
@@ -529,18 +590,23 @@ export class StreamManager {
       return scrcpy;
     };
     let failure;
-    for (const codec of ['opus', 'aac']) {
+    let codec = 'opus';
+    let maxFps = fallback?.maxFps;
+    for (;;) {
       if (cancelled()) return { mode: 'screenshots' };
-      const scrcpy = makeStream(codec);
+      const scrcpy = makeStream(codec, maxFps);
       if (startup) startup.candidate = scrcpy;
       try {
-        await scrcpy.start();
+        await scrcpy.start({ signal: owner?.signal });
+        // A successful retry owns this task. Retire only the PNG loop here,
+        // never await fallback.close() from the retry itself.
+        if (fallback && !scrcpy.closed) await fallback.retire();
         if (scrcpy.closed) throw scrcpy.lastError || new Error(diagnostic('scrcpy.03bf10da46'));
         if (cancelled()) {
           await scrcpy.close();
           return { mode: 'screenshots' };
         }
-        if (fallback) fallback.close();
+        if (fallback) fallback.closed = true;
         this.streams.set(sessionId, scrcpy);
         if (fallback) {
           console.log(diagnostic('scrcpy.f99b364423', { p0: sessionId }));
@@ -553,15 +619,26 @@ export class StreamManager {
         await scrcpy.close();
         failure = error;
         if (cancelled()) return { mode: 'screenshots' };
+        // A socket may fail while the last PNG is being cancelled. Its
+        // aborted capture loop cannot be reused for another recovery.
+        if (fallback?.signal.aborted) break;
         if (codec === 'opus' && shouldRetryAac(error)) {
           console.warn(diagnostic('scrcpy.ad803193a1', { p0: sessionId }));
+          codec = 'aac';
+          maxFps = scrcpy.maxFps ?? maxFps;
+          continue;
+        }
+        if (scrcpy.maxFps === HIGH_SCRCPY_FPS && maxFps !== DEFAULT_SCRCPY_FPS) {
+          maxFps = DEFAULT_SCRCPY_FPS;
           continue;
         }
         break;
       }
     }
     if (cancelled()) return { mode: 'screenshots' };
-    const activeFallback = fallback || this.screenshotStream(sessionId, serial);
+    if (fallback?.signal.aborted) fallback.closed = true;
+    const activeFallback = fallback && !fallback.closed ? fallback : this.screenshotStream(sessionId, serial);
+    activeFallback.maxFps = maxFps;
     this.streams.set(sessionId, activeFallback);
     this.scheduleScrcpyRetry(sessionId, serial, activeFallback);
     if (this.audio.get(sessionId) && !this.emulatorAudio.has(sessionId)) {
@@ -571,21 +648,32 @@ export class StreamManager {
     return { mode: 'screenshots', reason: failure?.message || diagnostic('scrcpy.3e4443e522') };
   }
 
-  screenshotStream(sessionId, serial) {
-    const state = { closed: false, serial, retryTimer: null, retrying: false,
-      close: () => { state.closed = true; clearTimeout(state.retryTimer); state.retryTimer = null; },
+  screenshotStream(sessionId, serial, previousCleanup) {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const state = { closed: false, serial, signal, retryTimer: null, retryTask: null,
+      retire: () => {
+        clearTimeout(state.retryTimer);
+        state.retryTimer = null;
+        controller.abort();
+        return Promise.all([state.captureTask, previousCleanup]);
+      },
+      close: async () => {
+        state.closed = true;
+        await Promise.all([state.retire(), state.retryTask]);
+      },
       resendConfig: () => {} };
     const loop = async () => {
-      while (!state.closed) {
+      while (!signal.aborted) {
         try {
-          const frame = await this.adb.screenshot(serial);
-          if (!state.closed) this.emit({ ...frame, sessionId });
+          const frame = await this.adb.screenshot(serial, { signal });
+          if (!signal.aborted) this.emit({ ...frame, sessionId });
         }
-        catch (error) { if (!state.closed) console.warn(diagnostic('scrcpy.2d11539698', { p0: sessionId, p1: error.message })); }
-        await new Promise((resolve) => setTimeout(resolve, this.screenshotIntervalMs));
+        catch (error) { if (!signal.aborted) console.warn(diagnostic('scrcpy.2d11539698', { p0: sessionId, p1: error.message })); }
+        if (!signal.aborted) await delay(this.screenshotIntervalMs, undefined, { signal }).catch(() => {});
       }
     };
-    loop();
+    state.captureTask = loop();
     return state;
   }
 
@@ -720,8 +808,13 @@ export class StreamManager {
 
   async stop(sessionId) {
     const stream = this.streams.get(sessionId);
+    const previous = this.stopping.get(sessionId);
+    if (previous && !stream) return previous;
     this.streams.delete(sessionId);
-    await Promise.all([this.closeEmulatorAudio(sessionId), stream?.close()]);
+    const cleanup = Promise.all([this.closeEmulatorAudio(sessionId), stream?.close()]).then(() => {});
+    this.stopping.set(sessionId, cleanup);
+    try { await cleanup; }
+    finally { if (this.stopping.get(sessionId) === cleanup) this.stopping.delete(sessionId); }
   }
 
   async dispose(sessionId) {

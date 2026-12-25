@@ -36,6 +36,8 @@ for (const [name, theme, width, height, scale, language] of [
     await page.evaluate(() => document.fonts.ready);
     await expect(dialog.locator('.create-selected-profile h3')).toHaveCount(0);
     await expect(dialog.locator('.create-summary-resources')).toBeVisible();
+    await expect(dialog.locator('.create-profile-meta')).toBeVisible();
+    await expect(dialog.locator('.create-profile-meta')).toContainText('Pixel');
     await expect(dialog.getByRole('tab')).toHaveCount(2);
     await expect(dialog.locator('.modal-top,h2')).toHaveCount(0);
     await expect(dialog.locator('.create-session-toolbar > .create-session-close')).toBeVisible();

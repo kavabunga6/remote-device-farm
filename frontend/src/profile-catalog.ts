@@ -11,6 +11,19 @@ export function imageTypeLabel(profile: CatalogProfile): string { const type = p
 export function profileAndroidVersion(profile: CatalogProfile): string {
   return profile.androidVersion?.replace(/\s*\(?API\s*\d+(?:\.\d+)*\)?/i, '').replace(/^Android\s*/i, '').trim() || '';
 }
+/** Keep the same Android version and image labels for temporary and persistent launches. */
+export function profileOptionLabel(profile: CatalogProfile, profiles: CatalogProfile[]): string {
+  const duplicate = profiles.some(item => item.id !== profile.id && item.name === profile.name && item.abi === profile.abi);
+  const details: string[] = [];
+  if (profile.hardwareModels?.length) {
+    const version = profileAndroidVersion(profile);
+    if (version && !profile.name.includes('Android ' + version)) details.push('Android ' + version);
+    const variant = imageTypeLabel(profile);
+    if (profile.imageFlavor && !profile.name.includes(variant)) details.push(variant);
+  }
+  return [profile.name, ...details, profile.abi, duplicate ? profile.id : ''].filter(Boolean).join(' · ');
+}
+
 export function profileFacetValue(profile: CatalogProfile | undefined, facet: ProfileFacet): string {
   if (!profile) return UNKNOWN_FACET;
   return (facet === 'androidVersion' ? profileAndroidVersion(profile) : facet === 'imageFlavor' ? (profile.imageFlavor || profile.imageTag)?.trim() : profile[facet]?.trim()) || UNKNOWN_FACET;

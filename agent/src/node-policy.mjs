@@ -1,5 +1,5 @@
 import { diagnostic } from './diagnostics.mjs';
-export const MAX_NODE_SLOTS = 32;
+export const MAX_NODE_SLOTS = 128;
 
 export function validateNodePolicy(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input) ||

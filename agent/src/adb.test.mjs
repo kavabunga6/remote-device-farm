@@ -2,6 +2,38 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AdbClient, validateAdbArgv } from './adb.mjs';
 
+test('rotation uses the emulator natural display axes for phones and landscape tablets', async () => {
+  for (const [size, landscape, portrait] of [['1080x2400', '1', '0'], ['1920x1080', '0', '1']]) {
+    const values = [];
+    const adb = new AdbClient();
+    adb.connect = async () => {};
+    adb.run = async (_serial, args) => {
+      if (args.includes('user_rotation')) values.push(args.at(-1));
+      return { exitCode: 0, stdout: 'Physical size: ' + size, stderr: '' };
+    };
+    for (const orientation of ['landscape', 'portrait']) {
+      assert.deepEqual(await adb.rotate('test', orientation, { emulator: true }), { orientation });
+    }
+    assert.deepEqual(values, [landscape, portrait]);
+  }
+});
+
+test('manual rotation overrides an emulator launcher that requests portrait', async () => {
+  const commands = [];
+  const adb = new AdbClient();
+  adb.connect = async () => {};
+  adb.run = async (_serial, args) => {
+    commands.push(args);
+    const stdout = args.includes('help') ? '  user-rotation [free|lock]\n  fixed-to-user-rotation [enabled|disabled]' : 'Physical size: 1080x2400';
+    return { exitCode: 0, stdout };
+  };
+  await adb.rotate('test', 'landscape', { emulator: true });
+  assert.deepEqual(commands.slice(-2), [
+    ['shell', 'wm', 'fixed-to-user-rotation', 'enabled'],
+    ['shell', 'wm', 'user-rotation', 'lock', '1'],
+  ]);
+});
+
 test('REST ADB commands cannot choose another serial or host file path', () => {
   assert.deepEqual(validateAdbArgv(['shell', 'getprop', 'ro.build.version.release']), ['shell', 'getprop', 'ro.build.version.release']);
   assert.throws(() => validateAdbArgv(['-s', 'other-device', 'shell', 'id']));

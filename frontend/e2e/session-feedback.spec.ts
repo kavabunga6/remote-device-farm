@@ -1,5 +1,33 @@
 import { expect, test } from '@playwright/test';
 const sessionId = 'cbd55091-aaaa-bbbb-cccc-000000000001';
+
+test('a session upload over 50 MiB is sent as multipart with the exact file length', async ({ page }) => {
+  const uploaded: string[] = [];
+  await page.route('**/api/sessions/' + sessionId + '/files', route => {
+    const request = route.request();
+    expect(request.headers()['content-type']).toMatch(/^multipart\/form-data; boundary=/);
+    uploaded.push(request.headers()['x-rdf-file-size']);
+    return route.fulfill({ json: { ok: true, result: { installed: true } } });
+  });
+  await page.goto('/#/session/' + sessionId);
+  const input = page.locator('.viewer-panel input[type=file][multiple]');
+  await input.setInputFiles({ name: 'empty.apk', mimeType: 'application/vnd.android.package-archive', buffer: Buffer.alloc(0) });
+  await expect(page.locator('.notification-error .notification-title')).toHaveText('Файл пустой.');
+  expect(uploaded).toEqual([]);
+  await page.locator('.notification-error .notification-close').click();
+  // Reuse a single block to build a real large File in the browser without
+  // passing a large base64 fixture over the Playwright protocol.
+  await input.evaluate((element: HTMLInputElement) => {
+    const block = new Blob([new Uint8Array(1024 * 1024)]);
+    const transfer = new DataTransfer();
+    const apk = new File([...Array(50).fill(block), 'x'], 'large.apk', { type: 'application/vnd.android.package-archive' });
+    transfer.items.add(apk);
+    element.files = transfer.files;
+    element.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await expect(page.locator('.notification-success .notification-title')).toHaveText('Приложение установлено');
+  expect(uploaded).toEqual([String(50 * 1024 * 1024 + 1)]);
+});
 for (const [width, theme, scale] of [[1440, 'light', 1], [1440, 'dark', 1.25], [390, 'light', 1], [390, 'dark', 1.5]] as const) {
   test(`upload feedback floats without resizing the device at ${width} ${theme}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
@@ -63,6 +91,27 @@ test('ready feedback commits with the session card and does not replay a late se
   await page.locator('.notification-close').click();
   lateNotice = true; await page.clock.fastForward(10_000);
   await expect.poll(() => lateNoticeDelivered).toBe(true);
+  await expect(page.locator('.notification-toast')).toHaveCount(0);
+});
+
+test('one notification poll shows ready without the earlier assignment toast and acknowledges both events', async ({ page }) => {
+  await page.clock.install();
+  const noticeIds = ['d0000000-0000-4000-8000-000000000001', sessionId];
+  const marked: string[][] = [];
+  await page.route('**/api/me/notifications', route => route.fulfill({ json: { notifications: [
+    { id: noticeIds[0], sessionId, kind: 'queue.assigned', title: 'Слот из очереди получен', body: 'Android 11', createdAt: new Date().toISOString() },
+    { id: noticeIds[1], sessionId, kind: 'session.ready', title: 'Устройство готово', body: 'Android 11', createdAt: new Date().toISOString() },
+  ] } }));
+  await page.route('**/api/me/notifications/read', async route => {
+    marked.push(route.request().postDataJSON().ids);
+    await route.fulfill({ json: { marked: 2 } });
+  });
+  await page.goto('/#/overview');
+  await expect(page.locator('.notification-title')).toHaveText('Устройство готово');
+  await expect.poll(() => marked.length).toBeGreaterThan(0);
+  expect(marked[0]).toEqual(noticeIds);
+  await page.locator('.notification-close').click();
+  await page.clock.fastForward(10_000);
   await expect(page.locator('.notification-toast')).toHaveCount(0);
 });
 

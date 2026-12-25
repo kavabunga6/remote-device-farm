@@ -1,10 +1,12 @@
 import { access, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { agentMessage } from './messages.mjs';
+import { installApkFiles } from './apk-install.mjs';
+import { isStorageFailure, storageFull } from './android-upload.mjs';
 import { inspectApkSet } from './generated/apk-set-guard.mjs';
 export { inspectApkSet };
 const invalid = () => { throw new Error(agentMessage('apps.invalidSet')); };
-export async function installApkSet(adb, serial, transfer, execute, { jar = process.env.RDF_BUNDLETOOL_JAR } = {}) {
+export async function installApkSet(adb, serial, transfer, execute, { jar = process.env.RDF_BUNDLETOOL_JAR, timeoutMs = 300_000 } = {}) {
   const bundle = transfer.name.toLowerCase().endsWith('.apks');
   const entries = await inspectApkSet(transfer.local, bundle).catch(() => invalid());
   const output = path.join(transfer.directory, 'selected');
@@ -12,7 +14,10 @@ export async function installApkSet(adb, serial, transfer, execute, { jar = proc
   await mkdir(output, { mode: 0o700 });
   const run = async (command, args, options = {}) => {
     const result = await execute(command, args, { timeoutMs: 90_000, maxOutputBytes: 64 * 1024, ...options });
-    if (result.exitCode !== 0) throw new Error(agentMessage('apps.incompatibleSet'));
+    if (result.exitCode !== 0) {
+      if (isStorageFailure(result)) throw storageFull();
+      throw new Error(agentMessage('apps.incompatibleSet'));
+    }
     return result;
   };
   let selected;
@@ -43,7 +48,7 @@ export async function installApkSet(adb, serial, transfer, execute, { jar = proc
       await writeFile(path.join(output, target), data.stdout, { mode: 0o600 }); selected.push(target);
     }
   }
-  const result = await adb.run(serial, [selected.length === 1 ? 'install' : 'install-multiple', '-r', ...selected.map(name => path.join(output, name))], { timeoutMs: 300_000, maxOutputBytes: 64 * 1024 });
-  if (result.exitCode !== 0) throw new Error(agentMessage('apps.incompatibleSet'));
-  return { installed: true, selectedApks: selected.length, output: result.stdout };
+  const result = await installApkFiles(adb, serial, selected.map(name => path.join(output, name)),
+    { timeoutMs, maxOutputBytes: 64 * 1024 });
+  return { ...result, selectedApks: selected.length };
 }

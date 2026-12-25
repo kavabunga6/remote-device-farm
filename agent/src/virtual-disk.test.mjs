@@ -1,0 +1,225 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { AgentControl } from './agent-control.mjs';
+import { validateProfile } from './config.mjs';
+import { ControlClient, validateControlRequest } from './control-ipc.mjs';
+import { DockerClient, sessionNetworks } from './docker.mjs';
+import { EmulatorProvider } from './providers/emulator.mjs';
+import { ProviderRegistry } from './providers/registry.mjs';
+
+const repository = 'farm.test:8443/rdf-emulator';
+const virtualDevice = {
+  id: '47197501-3ef0-4dc8-9840-b722caf102aa', ownerId: '81877748-13e7-48d0-bcb0-34b0234258c4',
+  imageDigest: 'sha256:' + 'b'.repeat(64),
+};
+const profile = {
+  image: repository + '@' + virtualDevice.imageDigest, cpu: 2, memoryMb: 4096,
+  deviceType: 'mobile', model: 'phone-qhd', form: 'phone', resolution: '1440x3200', density: 560, virtualDevice,
+};
+const config = { agentId: 'agent-1', slots: 2, ioContainerOverride: 'agent-io', allowedPrefixes: [], trustedPrefixes: [repository] };
+const deletion = { op: 'virtualDeviceDelete', virtualDevice, confirmId: virtualDevice.id };
+const start = (sessionId, requireExisting = false) => ({ op: 'start', sessionId, adbPublicKey: 'QUJDRA==',
+  profile: { ...profile, virtualDevice: { ...virtualDevice, requireExisting } } });
+
+test('profile validation and typed IPC preserve hardware, reject foreign pins, override paths and malformed identities', () => {
+  const validated = validateProfile(profile, [], [repository]);
+  const request = { ...start('session1'), profile: validated };
+  assert.deepEqual(validateControlRequest(request).profile.virtualDevice, virtualDevice);
+  assert.equal(validateControlRequest(request).profile.density, 560);
+  assert.equal(validateControlRequest({ ...request, profile: { form: 'phone' } }).profile.form, 'phone');
+  assert.throws(() => validateProfile(profile, [repository]));
+  for (const patch of [
+    { image: repository + ':latest' }, { emulatorParams: '-no-audio -wipe-data' },
+    { containerEnv: { ANDROID_AVD_HOME: '/tmp' } }, { virtualDevice: null },
+    { virtualDevice: { ...virtualDevice, imageDigest: 'sha256:' + 'c'.repeat(64) } },
+  ]) assert.throws(() => validateProfile({ ...profile, ...patch }, [], [repository]));
+  for (const bad of [false, null, {}, ['abc'], '../other', 'x'.repeat(512), virtualDevice.id.toUpperCase()]) {
+    for (const field of ['id', 'ownerId', 'imageDigest', 'mount']) {
+      const badDevice = { ...virtualDevice, [field]: bad };
+      assert.throws(() => validateControlRequest({ ...deletion, virtualDevice: badDevice }));
+      assert.throws(() => validateControlRequest({ ...request, profile: { ...validated, virtualDevice: badDevice } }));
+    }
+  }
+  assert.throws(() => validateControlRequest({ ...deletion, confirmId: virtualDevice.ownerId }));
+});
+
+// Exercise the real control admission, recovery, Docker request generation and cleanup against a
+// single-device engine model. The disk, unlike the agent process, survives each simulated reboot.
+function engine() {
+  const docker = new DockerClient('/unused');
+  docker.image = { Id: 'sha256:' + '1'.repeat(64), RepoDigests: [profile.image], Config: { Labels: {
+    'remote-device-farm.contract': 'emulator-v1', 'remote-device-farm.persistence': 'avd-v1',
+    'remote-device-farm.system-image': 'system-images;android-34;google_apis;x86_64',
+  } } };
+  docker.listManaged = async (_, sessionId) => {
+    const c = docker.writer;
+    if (!c || (sessionId && sessionId !== c.Config.Labels['remote-device-farm.session'])) return [];
+    return [{ Id: c.Id, State: c.State.Running ? 'running' : 'exited', Labels: c.Config.Labels }];
+  };
+  docker.listManagedNetworks = async () => [];
+  docker.ensureSessionNetworks = async id => sessionNetworks(id);
+  docker.ensureNetwork = docker.connectAgentToManagement = docker.captureDiagnostics = async () => {};
+  docker.removeSessionNetworks = async id => { docker.released = id; };
+  docker.request = async (method, path, body) => {
+    if (path.startsWith('/images/')) return docker.image;
+    if (path === '/volumes/create') {
+      assert.equal(docker.disk, undefined);
+      return docker.disk = { ...body, Scope: 'local' };
+    }
+    if (path.startsWith('/volumes/')) {
+      assert.equal(path, '/volumes/rdf-avd-' + virtualDevice.id);
+      if (docker.unreachable) throw new Error('connection lost');
+      if (!docker.disk) throw Object.assign(new Error('missing'), { statusCode: 404 });
+      if (method === 'DELETE') {
+        assert.equal(docker.writer, undefined);
+        delete docker.disk;
+      }
+      return docker.disk;
+    }
+    if (path.startsWith('/containers/json?')) {
+      return decodeURIComponent(path).includes('"volume"') && docker.writer ? [docker.writer] : [];
+    }
+    if (path.startsWith('/containers/create?')) {
+      assert.equal(docker.writer, undefined);
+      assert.equal(body.Image, docker.image.Id);
+      assert.equal(path, '/containers/create?name=rdf-writer-' + virtualDevice.id);
+      assert.deepEqual(body.HostConfig.Mounts, [{ Type: 'volume', Target: '/rdf-data', Source: docker.disk.Name, VolumeOptions: { NoCopy: true } }]);
+      assert.ok(body.Env.includes('RDF_PERSISTENCE=avd-v1'));
+      assert.ok(body.Env.includes('RDF_DENSITY=560'));
+      docker.writer = { Id: 'cid', Name: '/' + path.split('=')[1], Config: body, State: { Running: false },
+        NetworkSettings: { Networks: body.NetworkingConfig.EndpointsConfig },
+        Mounts: [{ Type: 'volume', Destination: '/rdf-data', Name: docker.disk.Name, RW: true }] };
+      if (docker.loseCreate) throw new Error('connection lost');
+      return { Id: 'cid' };
+    }
+    if (path.endsWith('/json')) {
+      if (!docker.writer) throw Object.assign(new Error('missing container'), { statusCode: 404 });
+      return { ...docker.writer, State: { ...docker.writer.State, Status: docker.writer.State.Running ? 'running' : 'exited' } };
+    }
+    if (path.endsWith('/start')) { docker.writer.State.Running = true; return; }
+    if (path.endsWith('/connect')) return;
+    if (path.endsWith('/kill?signal=SIGTERM')) { docker.writer.terminating = true; return; }
+    if (path.endsWith('/wait?condition=not-running')) {
+      assert.ok(docker.writer.terminating);
+      if (docker.stuck) throw new Error('shutdown timed out');
+      docker.writer.State.Running = false;
+      return { StatusCode: 143 };
+    }
+    if (method === 'DELETE' && path === '/containers/cid?force=false&v=false') {
+      assert.equal(docker.writer.State.Running, false);
+      delete docker.writer;
+      return;
+    }
+    assert.fail(method + ' ' + path);
+  };
+  return docker;
+}
+
+function control(docker) {
+  const agent = new AgentControl(config, docker);
+  agent.capacity = async () => ({ occupied: [], host: { slots: 2, cpuCores: 8, memoryTotalMb: 16384, memoryAvailableMb: 16384 } });
+  agent.hostInfo = async () => ({ kvm: true });
+  agent.cache.touch = async () => {};
+  return agent;
+}
+
+test('node actions pass explicit deletion and compatibility checks through both agent layers', async () => {
+  const docker = engine(), agent = control(docker), client = new ControlClient();
+  client.request = (op, params) => agent.handle(validateControlRequest({ op, ...params }));
+  const registry = new ProviderRegistry([new EmulatorProvider({ control: client, config })]);
+  assert.deepEqual(await registry.nodeAction('virtual-device-status', {}), { supported: true, version: 'avd-v1', repository });
+  const isolated = new AgentControl({ ...config, trustedPrefixes: [] }, docker);
+  assert.deepEqual(await isolated.handle({ op: 'virtualDeviceStatus' }), { supported: false, version: 'avd-v1', repository: null });
+  assert.throws(() => validateControlRequest({ ...deletion, force: true }));
+  await assert.rejects(registry.nodeAction('virtual-device-delete', { virtualDevice }));
+  assert.deepEqual(await registry.nodeAction('virtual-device-delete', { virtualDevice, confirmId: virtualDevice.id }), { deleted: true });
+});
+
+test('reject racing starts and deletes, tolerate a lost response and refuse to release a hung writer', async () => {
+  const docker = engine(), agent = control(docker);
+  await assert.rejects(agent.handle(start('session1', true)), /volume_missing/);
+  docker.image.Config.Labels['remote-device-farm.persistence'] = 'old';
+  await assert.rejects(agent.handle(start('session1')), /image_incompatible/);
+  assert.equal(docker.disk, undefined);
+  docker.image.Config.Labels['remote-device-farm.persistence'] = 'avd-v1';
+  docker.loseCreate = true;
+  await assert.rejects(agent.handle(start('session1')), /connection lost/);
+  const disk = docker.disk;
+  assert.ok(disk);
+  assert.equal(docker.writer, undefined);
+  docker.loseCreate = false;
+  const [first, second, remove] = await Promise.allSettled([agent.handle(start('session2')), agent.handle(start('session3')), agent.handle(deletion)]);
+  assert.equal(first.status, 'fulfilled');
+  for (const result of [second, remove]) assert.match(result.reason.message, /disk_busy/);
+  const stop = { op: 'stop', sessionId: 'session2' };
+  docker.stuck = true;
+  await assert.rejects(agent.handle(stop), /timed out/);
+  assert.equal(docker.released, 'session1');
+  await assert.rejects(control(docker).handle(deletion), /disk_busy/);
+  docker.stuck = false;
+  await agent.handle(stop);
+  assert.equal(docker.released, 'session2');
+  assert.equal(disk, docker.disk);
+  for (const field of ['agent', 'role', 'owner', 'image-digest', 'virtual-device', 'managed']) {
+    const key = 'remote-device-farm.' + field, original = disk.Labels[key];
+    disk.Labels[key] = 'foreign';
+    await assert.rejects(agent.handle(start('session3')), /volume_mismatch/);
+    await assert.rejects(agent.handle(deletion), /volume_mismatch/);
+    disk.Labels[key] = original;
+  }
+  docker.unreachable = true;
+  await assert.rejects(agent.handle(deletion), /connection lost/);
+  assert.equal(disk, docker.disk);
+});
+
+test('recovery distinguishes a disconnected daemon from a confirmed mount mismatch', async () => {
+  const docker = engine();
+  await control(docker).handle(start('session1'));
+  const disk = docker.disk;
+  docker.unreachable = true;
+  await assert.rejects(control(docker).recover(), /connection lost/);
+  assert.equal(docker.writer.State.Running, true);
+  docker.unreachable = false;
+  docker.writer.Mounts[0].Name = 'wrong-volume';
+  assert.deepEqual(await control(docker).recover(), []);
+  assert.equal(docker.released, 'session1');
+  assert.equal(docker.writer, undefined);
+  assert.equal(docker.disk, disk);
+});
+
+test('generated starts, stops, disconnects, retries and deletes retain exactly one writer and preserve disk identity', async () => {
+  for (let seed = 1; seed <= 10; seed++) {
+    const docker = engine();
+    let agent = control(docker), active, disk, state = seed;
+    for (let step = 0; step < 50; step++) {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      const op = state % 6, sessionId = 'session-' + step;
+      if (op <= 1) {
+        const run = agent.handle(start(sessionId, Boolean(disk)));
+        if (active) await assert.rejects(run, /disk_busy/);
+        else {
+          assert.equal((await run).existingDisk, Boolean(disk));
+          active = sessionId;
+          disk ??= docker.disk;
+        }
+      } else if (op === 2) {
+        await agent.handle({ op: 'stop', sessionId: active ?? sessionId });
+        active = undefined;
+      } else if (op === 3) {
+        agent = control(docker);
+        assert.deepEqual((await agent.handle({ op: 'recover' })).map(entry => entry.sessionId), active ? [active] : []);
+      } else if (op === 4) {
+        if (active) await assert.rejects(agent.handle(deletion), /disk_busy/);
+        else {
+          assert.deepEqual(await agent.handle(deletion), { deleted: true });
+          disk = undefined;
+        }
+      } else {
+        await assert.rejects(agent.handle({ ...deletion, confirmId: 'wrong' }), /confirmation_required/);
+      }
+      assert.equal(docker.writer?.Config.Labels['remote-device-farm.session'], active);
+      assert.equal(docker.disk, disk);
+      assert.equal(agent.busyDisks.size, 0);
+    }
+  }
+});

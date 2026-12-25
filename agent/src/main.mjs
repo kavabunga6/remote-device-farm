@@ -1,3 +1,4 @@
+import { MAX_NODE_SLOTS } from './node-policy.mjs';
 import { diagnostic } from './diagnostics.mjs';
 import { agentMessage } from './messages.mjs';
 import { runKeyed } from './keyed-queue.mjs';
@@ -10,14 +11,17 @@ import { WebRtcManager } from './webrtc.mjs';
 import { loadRtcConfig } from './rtc-config.mjs';
 import net from 'node:net';
 import { loadConfig, validateProfile } from './config.mjs';
+import { apkTransferError } from './apk-install.mjs';
 import { ControlClient } from './control-ipc.mjs';
 import { AdbClient, runProcess } from './adb.mjs';
 import { EnvTools } from './env-tools.mjs';
-import { AppTransfers } from './app-transfer.mjs';
+import { AppTransfers, recoverUploadDirectories } from './app-transfer.mjs';
+import { tmpdir } from 'node:os';
 import { ManagedAppium, assertAppiumAndroid } from './managed-appium.mjs';
 import { AdbServerFilter, adbFailure } from './adb-proxy.mjs';
 import { AdbDeviceAuth } from './adb-device-auth.mjs';
-import { StreamManager } from './scrcpy.mjs';
+import { ScrcpyStream, StreamManager } from './scrcpy.mjs';
+import { encodeVideoFrame, legacyVideoJson, VIDEO_PROTOCOL } from './video-wire.mjs';
 import { NativeEmulatorStream } from './emulator-native-stream.mjs';
 import { AndroidAudioStream } from './android-audio.mjs';
 import { dispatchCommand, dispatchNodeAction } from './command-dispatch.mjs';
@@ -35,13 +39,12 @@ const control = new ControlClient();
 const hostMetrics = new HostMetricsCollector(control);
 const adb = new AdbClient();
 const envTools = new EnvTools(adb, { control, emuMode: config.emuConsole });
-const appTransfers = new AppTransfers(adb);
+const appTransfers = new AppTransfers(adb, { tmpRoot: process.env.AGENT_TRANSFER_DIR || tmpdir() });
 const managedAppium = new ManagedAppium();
 const tunnels = new Map();
 const locks = new Map();
 const startups = new Map();
 const slotReservations = new SlotReservations();
-const MAX_TUNNELS = 32;
 const MAX_TUNNELS_PER_SESSION = 8;
 let socket;
 let reconnectDelayMs = 1000;
@@ -57,8 +60,9 @@ let closing = false;
 const streams = new StreamManager({
   adb,
   serverPath: config.scrcpyServerPath,
+  createScrcpyStream: options => new ScrcpyStream({ ...options, rawVideo: true }),
   screenshotIntervalMs: config.streamIntervalMs,
-  createNativeStream: config.emulatorStream === 'native' ? options => new NativeEmulatorStream(options) : null,
+  createNativeStream: config.emulatorStream === 'native' ? options => new NativeEmulatorStream({ ...options, rawVideo: true }) : null,
   createNativeAudioStream: options => new AndroidAudioStream({ ...options, adb, serverPath: config.scrcpyServerPath }),
   canEmitVideo: sessionId => rtc?.hasPeers(sessionId) || (relayMedia.get(sessionId) !== false && socket?.readyState === WebSocket.OPEN && socket.bufferedAmount < 256 * 1024),
   emit: (event) => { rtc?.publish(event); send(event); },
@@ -106,7 +110,10 @@ function send(message) {
       if (!message.keyframe) { streams.streams.get(message.sessionId)?.requestKeyframe?.(); return; }
       relayNeedsKeyframe.delete(message.sessionId);
     }
-    socket.send(JSON.stringify(message));
+    if (message.type === 'video-frame') {
+      const binary = relayMedia.get(message.sessionId) === VIDEO_PROTOCOL && encodeVideoFrame(message);
+      socket.send(binary || legacyVideoJson(message));
+    } else socket.send(JSON.stringify(message));
     return true;
   }
   return false;
@@ -128,7 +135,9 @@ async function announce(type, connection = socket) {
     if (closing || socket !== connection || connection?.readyState !== WebSocket.OPEN) return;
     const sent = send({ type, hostId: config.agentId, name: config.name, slots: emulator.policy.slots,
       policyVersion: 1, policyRevision: emulator.policy.revision,
-      metrics: host, activeSessions: registry.activeSessions(),
+      adbTunnelsPerHost: config.adbTunnelsPerHost,
+      metrics: { ...host, maxNodeSlots: MAX_NODE_SLOTS, dynamicSlotLimit: config.dynamicSlotLimit },
+      activeSessions: registry.activeSessions(),
       ...(type === 'hello' ? { sessionDiagnostics: emulator.recoveryDiagnostics } : {}),
       providers: capabilities });
     if (sent && type === 'hello') emulator.recoveryDiagnostics = [];
@@ -187,6 +196,7 @@ async function start(sessionId, params, options) {
 
 async function stop(sessionId, options) {
   validSessionId(sessionId);
+  await appTransfers.discardSession(sessionId);
   const entry = registry.owner(sessionId)?.sessions.get(sessionId);
   entry?.uiAbort?.abort();
   entry?.automationAbort?.abort();
@@ -224,10 +234,12 @@ async function command(message, options) {
     case 'rtc-offer': { const { session } = registry.require(sessionId); return rtc.offer(sessionId, session.serial, params); }
     case 'rtc-close': return rtc.close(sessionId, params.peerId);
     case 'rtc-renew': return rtc.renew(sessionId, params.peerId);
-    case 'stream-start': relayMedia.set(sessionId, params.relayMedia !== false); return registry.execute(message.action, sessionId, params);
+    case 'stream-start':
+      relayMedia.set(sessionId, params.relayMedia === false ? false : params.videoTransport === VIDEO_PROTOCOL ? VIDEO_PROTOCOL : true);
+      return registry.execute(message.action, sessionId, params);
     case 'start': return start(sessionId, params, options);
     case 'stop':
-    case 'kill': await appTransfers.discardSession(sessionId); return stop(sessionId, options);
+    case 'kill': return stop(sessionId, options);
     default: return registry.execute(message.action, sessionId, params);
   }
 }
@@ -266,6 +278,8 @@ async function handleCommand(message) {
     });
     send({ type: 'result', id, ok: true, data });
   } catch (error) {
+    const transfer = apkTransferError(message.action, error);
+    if (transfer) return send({ type: 'result', id, ok: false, ...transfer });
     const code = error.code;
     const exposeCode = typeof code === 'string' && (code.startsWith('input_') || code === 'device_capability_unavailable' || code === 'performance_busy');
     const detail = error.message || 'Agent command failed';
@@ -355,7 +369,7 @@ async function handleTunnelOpen(message) {
     target = found.provider.tunnelTarget(session);
     if (!target || (mode === 'device' && !target.deviceTcp)) throw new Error(diagnostic('main.d09ed996af'));
   } catch { send({ type: 'tunnel-close', tunnelId }); return; }
-  if (tunnels.size >= MAX_TUNNELS ||
+  if (tunnels.size >= config.adbTunnelsPerHost ||
       [...tunnels.values()].filter((entry) => entry.sessionId === sessionId).length >= MAX_TUNNELS_PER_SESSION) {
     send({ type: 'tunnel-data', tunnelId, data: adbFailure('Too many active ADB tunnels').toString('base64') });
     send({ type: 'tunnel-close', tunnelId });
@@ -480,6 +494,8 @@ function connect() {
   socket.on('close', () => {
     if (socket !== connection) return;
     emulator.traceCapture.dispose();
+    // A replacement broker connection negotiates its own video format.
+    for (const [id, mode] of relayMedia) if (mode === VIDEO_PROTOCOL) relayMedia.set(id, true);
     clearInterval(heartbeatTimer);
     for (const id of [...tunnels.keys()]) closeTunnel(id);
     void inputGate.disconnect();
@@ -515,6 +531,7 @@ async function shutdown() {
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
+await recoverUploadDirectories(process.env.AGENT_TRANSFER_DIR);
 for (let attempt = 0; ; attempt++) {
   try { await recoverContainers(); break; }
   catch (error) {

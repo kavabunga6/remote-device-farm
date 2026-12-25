@@ -1,3 +1,4 @@
+import { lockDeviceLaunch } from './virtual-device-launch.js';
 import { normalizeProviderStatuses, normalizeDeviceMetadata } from './generated/device-contract.js';
 import { assertPermission, roleForUser } from './permissions.js';
 import { uiMessage } from './messages.js';
@@ -6,6 +7,7 @@ import { sessionLog } from './service-log.js';
 import { redactLog } from './application-log.js';
 import { assertLaunchOverridesAllowed } from './launch-permissions.js';
 import { hostGpuBackend } from './gpu-modes.js';
+import { launchDisplay } from './profile-hardware.js';
 import { assertHostLaunchOptions, assertLaunchOptionsAccess, normalizeProfileResources, mergeLaunchStorage, resolveLaunchOptions, type LaunchOptions } from './launch-options.js';
 import { getSecretBox, openEnv } from './secrets.js';
 import { registryAuthFor } from './registry.js';
@@ -35,6 +37,7 @@ export type NewSession = {
   leaseTtlSeconds?: number;
   // Internal queue idempotency key; never taken from a request body.
   sessionId?: string;
+  virtualDeviceId?: string;
 };
 
 // Reserves a slot and starts the emulator. Returns once the session row exists in state "starting";
@@ -62,6 +65,13 @@ export async function createSession(
     }
   }
   if (!hub.hasAgent(hostId)) throw new ApiError(503, 'agent_offline', uiMessage('ui.75aecf4c8ac3', {}, 'en'));
+  if (input.virtualDeviceId) {
+    const { rows } = await pool.query(
+      'SELECT pinned_image FROM virtual_devices WHERE id=$1 AND request_id=$2', [input.virtualDeviceId, id]);
+    if (rows[0]?.pinned_image && await hub.requireDiskAgent(hostId) !== rows[0].pinned_image.split('@')[0]) {
+      throw new ApiError(409, 'virtual_device_conflict', uiMessage('vd.incompatible'));
+    }
+  }
   const profile = await transaction(pool, async client => {
     await assertUserActive(client, user.id);
     const role = await roleForUser(client, user.id);
@@ -71,6 +81,8 @@ export async function createSession(
     assertLaunchOptionsAccess(requestedLaunchOptions, user);
     // One lock per user keeps two parallel requests from slipping past the limit.
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['sessions:' + user.id]);
+    const disk = input.virtualDeviceId
+      ? await lockDeviceLaunch(client, input.virtualDeviceId, id, user.id, profileId, hostId) : undefined;
     const limit = await sessionLimitFor(client, user, config);
     if (limit > 0) {
       const active = await client.query(
@@ -101,6 +113,7 @@ export async function createSession(
     const launchOptions = resolveLaunchOptions(profileResult.rows[0], requestedLaunchOptions, user);
     assertHostLaunchOptions(launchOptions, host.rows[0].metrics ?? {});
     const launch = resolveProfileLaunch({ ...profileResult.rows[0], memory_mb: launchOptions.memoryMb }, requestedGpuMode);
+    if (disk) launch.image = disk.image;
     const gpuBackend = launch.gpuMode === 'nvidia' ? hostGpuBackend(host.rows[0].metrics) : null;
     if (launch.gpuMode === 'nvidia' && !gpuBackend) {
       throw new ApiError(409, 'gpu_unavailable', uiMessage('ui.f6db63e49d3b', {}, 'en'));
@@ -143,7 +156,7 @@ export async function createSession(
     if (config.adbPorts && selectedKey) {
       await allocateAdbPortAccess(client, config, id, user.id, selectedKey, null);
     }
-    return { ...profileResult.rows[0], image: launch.image, gpu_mode: launch.gpuMode, gpuBackend, memory_mb: launch.memoryMb, launchOptions, timeoutMs };
+    return { ...profileResult.rows[0], virtualDevice: disk?.virtualDevice, image: launch.image, gpu_mode: launch.gpuMode, gpuBackend, memory_mb: launch.memoryMb, launchOptions, timeoutMs };
   });
   await sessionLog(pool, hostId, id, 'session.reserved', uiMessage('ui.03ec908e4216') + profileId);
   try {
@@ -153,7 +166,8 @@ export async function createSession(
     launchSession(context, id, hostId, {
       profile: {
         id: profile.id, name: profile.name, image: profile.image,
-        androidVersion: profile.android_version, deviceType: profile.device_type ?? null, resolution: profile.resolution ?? null, cpu: profile.launchOptions.cpu,
+        ...(profile.virtualDevice ? { virtualDevice: profile.virtualDevice } : {}),
+        androidVersion: profile.android_version, deviceType: profile.device_type ?? null, ...launchDisplay(profile, profile.launchOptions.model), cpu: profile.launchOptions.cpu,
         memoryMb: profile.launchOptions.memoryMb, guestMemoryMb: profile.launchOptions.guestMemoryMb, guestCores: profile.launchOptions.guestCores, diskGb: profile.launchOptions.diskGb, sdCardMb: profile.launchOptions.sdCardMb,
         ...(profile.launchOptions.privileged === true ? { privileged: true } : {}),
         ...(registryAuth ? { registryAuth } : {}),
@@ -176,7 +190,7 @@ export function launchSession(
 ): Promise<void> {
   const { pool, hub } = context;
   const profile = params.profile as Record<string, unknown> | undefined;
-  const safeProfile = profile ? Object.fromEntries(['id', 'name', 'image', 'deviceType', 'resolution', 'cpu', 'memoryMb',
+  const safeProfile = profile ? Object.fromEntries(['id', 'name', 'image', 'deviceType', 'model', 'form', 'resolution', 'density', 'cpu', 'memoryMb',
     'guestMemoryMb', 'guestCores', 'diskGb', 'sdCardMb', 'gpuMode', 'gpuBackend', 'emulatorParams'].map(key => [key, profile[key]])) : { kind: params.kind };
   const secrets = profile ? [...Object.values(profile.containerEnv as Record<string, string> || {}),
     String((profile.registryAuth as Record<string, unknown> | undefined)?.password || '')] : [];
@@ -232,13 +246,10 @@ export function launchSession(
     ).catch(() => ({ rowCount: 0, rows: [] }));
     if (!updated.rowCount) return;
     await notifyUser(pool, String(updated.rows[0].owner_user_id), { kind: 'session.failed', title: uiMessage('ui.f70ff6228697'), body: reason, sessionId: id });
-    try {
+    await hub.scheduleSessionCleanup(hostId, id, async () => {
       await sessionLog(pool, hostId, id, 'session.failed_cleanup', uiMessage('ui.eebd211eebb0'));
       await hub.command(hostId, id, 'kill', {}, START_CANCEL_TIMEOUT_MS);
       await hub.releaseSession(id);
-    } catch (cleanupError) {
-      await sessionLog(pool, hostId, id, 'session.cleanup_deferred', String(cleanupError instanceof Error ? cleanupError.message : cleanupError), 'error');
-      /* reconcile when agent returns */
-    }
+    });
   });
 }

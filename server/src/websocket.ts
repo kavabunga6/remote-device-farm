@@ -11,6 +11,48 @@ import { secureEqual, tokenHash, type AuthContext } from './auth.js';
 import type { ServerContext } from './server-context.js';
 import { inputParams, isAllowedOrigin, statusMessage, type Session } from './http-common.js';
 import { accessibleSession, classifyStreamMessage, registerGrantSocket, type Access } from './session-access.js';
+import { watchLease } from './session-lease.js';
+
+// Attach before the first asynchronous recheck, including on rejected upgrades.
+// The ws receiver emits errors on WebSocket itself, independently of TCP errors.
+function guardSessionSocket(ws: WebSocket, { pool, hub }: ServerContext, initial: Session, closeMedia?: () => void) {
+  let deadline = Infinity;
+  let renewedUntil = 0;
+  const lifetime = initial.expiresAt ? Date.parse(initial.expiresAt) : Infinity;
+  let timer: NodeJS.Timeout | undefined;
+  ws.on('error', () => { closeMedia?.(); ws.terminate(); });
+  const active = () => {
+    if (ws.readyState !== WebSocket.OPEN) return false;
+    if (Date.now() < deadline) return true;
+    closeMedia?.();
+    ws.close(4003, 'session expired');
+    return false;
+  };
+  const arm = () => {
+    clearTimeout(timer);
+    if (!active() || !Number.isFinite(deadline)) return;
+    timer = setTimeout(arm, Math.min(Math.max(0, deadline - Date.now()), 2 ** 31 - 1));
+    timer.unref();
+  };
+  const update = (session: Session) => {
+    if (!active()) return;
+    // An explicit TTL can renew. The absolute session lifetime cannot.
+    const lease = session.leaseExpiresAt == null ? Infinity : Date.parse(session.leaseExpiresAt);
+    deadline = Math.min(lifetime, Math.max(renewedUntil, lease));
+    arm();
+  };
+  const unsubscribe = initial.leaseExpiresAt ? watchLease(pool, initial.id, expires => {
+    renewedUntil = Math.max(renewedUntil, expires);
+    update(initial);
+  }) : undefined;
+  // Until addViewer/addTunnel, a stop cannot find this socket in the hub's channel maps.
+  const attached = hub.onSessionClosed(id => {
+    if (id === initial.id && ws.readyState === WebSocket.OPEN) ws.close(4001, 'session ended');
+  });
+  ws.once('close', () => { clearTimeout(timer); unsubscribe?.(); attached(); });
+  update(initial);
+  return { active, update, attached };
+}
 
 export function attachWebSocket(server: Server, context: ServerContext): () => Promise<void> {
   const context_ = context;
@@ -37,6 +79,7 @@ export function attachWebSocket(server: Server, context: ServerContext): () => P
 
   const upgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     if (stopped) { socket.destroy(); return; }
+    socket.on('error', () => socket.destroy());
     pendingSockets.add(socket);
     void track((async () => {
       const pathname = new URL(req.url || '/', 'http://localhost').pathname;
@@ -114,16 +157,20 @@ export function attachWebSocket(server: Server, context: ServerContext): () => P
         if (kind === 'stream') {
           const again = await accessibleSession(context_, sessionId, refreshed, 'view', true);
           if ((hasPermission(refreshed.user, 'sessions.control') ? again.access : 'view') !== access || again.grantId !== grantId) throw new Error(diagnostic('websocket.dff0ecb0b9'));
-        } else { assertPermission(refreshed.user, 'sessions.adb'); await ownedSession(sessionId, refreshed, true); }
+          return again.session;
+        }
+        assertPermission(refreshed.user, 'sessions.adb');
+        return ownedSession(sessionId, refreshed, true);
       };
-      const revalidateSocket = (ws: WebSocket, closeMedia?: () => void) => {
+      const revalidateSocket = (ws: WebSocket, authorized: (active: Session) => void, closeMedia?: () => void) => {
         let checking = false;
         const timer = setInterval(() => {
           if (checking || ws.readyState !== WebSocket.OPEN) return;
           checking = true;
           void track((async () => {
             try {
-              await authorizeSocket();
+              const active = await authorizeSocket();
+              if (ws.readyState === WebSocket.OPEN) authorized(active);
             } catch {
               closeMedia?.();
               ws.close(4003, 'authorization expired');
@@ -139,6 +186,7 @@ export function attachWebSocket(server: Server, context: ServerContext): () => P
         streamWss.handleUpgrade(req, socket, head, ws => {
           let rtc: ReturnType<typeof attachRtcSignaling> | undefined;
           const closeMedia = () => rtc?.close();
+          const guard = guardSessionSocket(ws, context_, session, closeMedia);
           registerAccessConnection(authenticatedContext.user.id, ws, closeMedia);
           const heartbeat = streamHeartbeat(ws);
           // Register first so a concurrent revoke can close the socket. Then re-check the
@@ -153,14 +201,16 @@ export function attachWebSocket(server: Server, context: ServerContext): () => P
             ws.once('close', () => clearTimeout(timer));
           }
           const ready = track((async (): Promise<boolean> => {
-            await authorizeSocket();
-            if (ws.readyState !== WebSocket.OPEN) return false;
+            guard.update(await authorizeSocket());
+            if (!guard.active()) return false;
             const inputReady = access === 'view' ? undefined : await hub.openInput(session.id, hostId, ws);
-            if (ws.readyState !== WebSocket.OPEN) return false;
+            if (!guard.active()) return false;
             hub.addViewer(session.id, hostId, ws, inputReady);
+            guard.attached();
+            if (!guard.active()) return false;
             rtc = attachRtcSignaling({ socket: ws, hub, sessionId: session.id, hostId, canControl: access !== 'view',
               activity: () => activity.touch(session.id), enabled: new URL(req.url || '/', 'http://local').searchParams.get('transport') === 'webrtc' });
-            revalidateSocket(ws, closeMedia);
+            revalidateSocket(ws, guard.update, closeMedia);
             return true;
           })().catch(() => {
             if (ws.readyState === WebSocket.OPEN) ws.close(4003, 'share revoked');
@@ -171,7 +221,7 @@ export function attachWebSocket(server: Server, context: ServerContext): () => P
             if (++pending > 8) { ws.close(1008, 'input backlog exceeded'); return; }
             void ready.then(authorized => {
               pending--;
-              if (!authorized || ws.readyState !== WebSocket.OPEN) return;
+              if (!authorized || !guard.active()) return;
               let message: Record<string, unknown>;
               try { message = JSON.parse(raw.toString()) as Record<string, unknown>; }
               catch { ws.close(1003, 'invalid JSON'); return; }
@@ -199,11 +249,14 @@ export function attachWebSocket(server: Server, context: ServerContext): () => P
         });
       } else {
         tunnelWss.handleUpgrade(req, socket, head, ws => {
+          const guard = guardSessionSocket(ws, context_, session);
           registerAccessConnection(authenticatedContext.user.id, ws);
-          void track(authorizeSocket().then(() => {
-            if (ws.readyState !== WebSocket.OPEN) return;
+          void track(authorizeSocket().then(active => {
+            guard.update(active);
+            if (!guard.active()) return;
             hub.addTunnel(session.id, hostId, ws);
-            revalidateSocket(ws);
+            guard.attached();
+            revalidateSocket(ws, guard.update);
           }).catch(() => ws.close(4003, 'authorization changed')));
           if (adbTokenExpiresAt !== undefined) {
             const timer = setTimeout(() => ws.close(4003, 'ADB access token expired'), Math.max(0, adbTokenExpiresAt - Date.now()));

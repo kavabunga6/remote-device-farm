@@ -1,16 +1,17 @@
 import { Icon } from './icons';
 import { t } from './i18n';
-import type { WorkspaceWindowName } from './useFloatingSessionWorkspace';
+import type { WorkspaceWindowName } from './deskWindowGeometry';
 
-export function WorkspaceDefaultButton({ selected, disabled, onSelect, className, size = 16 }: {
+export function WorkspaceDefaultButton({ selected, disabled, onSelect, className, size = 16, showLabel }: {
   selected: boolean;
   disabled?: boolean;
   onSelect: () => void;
   className: string;
   size?: number;
+  showLabel?: boolean;
 }) {
   return <button type="button" className={className} aria-label={t('session.workspace.defaultView')} aria-pressed={selected} disabled={disabled}
-    title={t(selected ? 'session.workspace.clearDefault' : 'session.workspace.setDefault')} onClick={onSelect}><Icon name="star" size={size} /></button>;
+    title={t(selected ? 'session.workspace.clearDefault' : 'session.workspace.setDefault')} onClick={onSelect}><Icon name="star" size={size} />{showLabel && <span>{t('session.workspace.defaultView')}</span>}</button>;
 }
 
 export function FloatingWindowMove({ name, className }: { name: WorkspaceWindowName; className?: string }) {

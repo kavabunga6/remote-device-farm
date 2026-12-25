@@ -5,7 +5,7 @@ import type WebSocket from 'ws';
 import type { AuthContext } from './auth.js';
 import { ApiError, isUuid, sessionJson, type Session } from './http-common.js';
 import { recordAuditEvent } from './audit.js';
-import { withDeadlines } from './session-lifecycle.js';
+import { assertAndroidLease, withDeadlines } from './session-lifecycle.js';
 import { shouldRecordAdminAccess, type ServerContext } from './server-context.js';
 
 export type Access = 'owner' | 'admin' | 'view' | 'control';
@@ -18,7 +18,20 @@ const sharedAccessSeen = new Map<string, number>();
 
 // Grant holders must never learn owner-only details.
 export function hideOwnerData(session: Session): Session {
-  return { ...session, adbKeyId: null, containerId: null, deviceId: null, error: null, hostId: '', profileId: '' };
+  // Keep the shared screen DTO opt-in: future owner-only fields must not
+  // automatically become part of a viewer or controller response.
+  return {
+    id: session.id, ownerId: session.ownerId, ownerName: session.ownerName, label: session.label,
+    state: session.state, deviceKind: session.deviceKind, deviceType: session.deviceType,
+    platform: session.platform, profileName: session.profileName, capabilities: session.capabilities,
+    orientation: session.orientation, audioEnabled: session.audioEnabled, networkEnabled: session.networkEnabled,
+    createdAt: session.createdAt, startedAt: session.startedAt, endedAt: session.endedAt,
+    lastActivityAt: session.lastActivityAt, idleExpiresAt: session.idleExpiresAt,
+    expiresAt: session.expiresAt, leaseExpiresAt: session.leaseExpiresAt,
+    startupProgress: session.startupProgress,
+    adbKeyId: null, containerId: null, deviceId: null, error: null, hostId: '', profileId: '',
+    gpuMode: null, launchImage: null, launchMemoryMb: null,
+  };
 }
 
 export function modeAllows(access: Access, need: AccessNeed): boolean {
@@ -40,6 +53,7 @@ export async function accessibleSession(
     const result = await server.pool.query(`${server.sessionQuery} WHERE s.id=$1${active ? " AND s.state IN ('starting','running')" : ''}`, [id]);
     if (result.rows[0]) {
       const session = withDeadlines(sessionJson(result.rows[0]), server.policy);
+      if (active) assertAndroidLease(session);
       if (shouldRecordAdminAccess(auth.user.id, id, Date.now(), sharedAccessSeen)) await recordAuditEvent(server.pool, { action: 'session.admin_access', actor: auth.user, targetType: 'session', targetId: id });
       return { session, hostId: session.hostId, access: 'view', grantId: null, grantExpiresAt: null };
     }
@@ -59,6 +73,7 @@ export async function accessibleSession(
   const result = await server.pool.query(`${server.sessionQuery} WHERE s.id=$1 AND s.state IN ('starting','running')`, [id]);
   if (!result.rows[0]) throw notFound();
   const privateSession = withDeadlines(sessionJson(result.rows[0]), server.policy);
+  if (active) assertAndroidLease(privateSession);
   const session = hideOwnerData(privateSession);
   if (shouldRecordAdminAccess(auth.user.id, session.id, Date.now(), sharedAccessSeen)) {
     void recordAuditEvent(server.pool, {

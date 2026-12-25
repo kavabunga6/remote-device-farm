@@ -66,13 +66,14 @@ RUN --mount=type=bind,from=apt-proxy-files,source=/usr/local/lib/rdf-sdk,target=
     export DEBIAN_FRONTEND=noninteractive \
     && . /usr/local/lib/rdf-sdk/proxy-env.sh && rdf_apt_get update \
     && rdf_apt_get install -y --no-install-recommends \
-       bash coreutils iproute2 socat tini ca-certificates \
+       bash coreutils util-linux iproute2 socat tini ca-certificates \
        libpulse0 libnss3 libxcomposite1 libxcursor1 libxi6 libxtst6 libxdamage1 libxrandr2 libxkbfile1 libxkbcommon0 \
        libasound2 libbsd0 libdrm2 libgbm1 libgl1 libegl1 libgles2 libglx0 libvulkan1 libx11-xcb1 libxcb1 \
        xserver-xorg-core xauth mesa-utils \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 COPY rdf-emulator.sh /usr/local/bin/rdf-emulator
+COPY rdf-persistent-avd.sh /usr/local/lib/rdf-persistent-avd.sh
 COPY adb-auth-gate.sh /usr/local/bin/rdf-adb-auth-gate
 COPY xorg.conf /etc/X11/xorg-rdf.conf
 RUN chmod 0755 /usr/local/bin/rdf-emulator /usr/local/bin/rdf-adb-auth-gate
@@ -86,6 +87,7 @@ ENV ANDROID_SDK_ROOT=/opt/android \
     RDF_SYSTEM_IMAGE=${SYSTEM_IMAGE}
 
 LABEL remote-device-farm.contract="emulator-v1" \
+      remote-device-farm.persistence="avd-v1" \
       remote-device-farm.system-image="${SYSTEM_IMAGE}" \
       org.opencontainers.image.title="Remote Device Farm Android emulator"
 WORKDIR /android-home

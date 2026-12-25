@@ -359,6 +359,26 @@ test('storage overrides configure Android data and a per-session SD card inside 
 });
 
 
+test('volume cleanup verifies the session and leaves an attached AVD volume reserved', async () => {
+  const docker = new DockerClient('/unused');
+  const volume = { Name: 'b'.repeat(64), Labels: {
+    'remote-device-farm.avd': 'true', 'remote-device-farm.agent': 'node-1', 'remote-device-farm.session': 'session-1',
+  } };
+  const removals = [];
+  docker.request = async (method, path) => {
+    if (path.startsWith('/containers/json?')) return [];
+    if (path.startsWith('/volumes?filters=')) return { Volumes: [volume] };
+    assert.equal(method, 'DELETE');
+    removals.push(path);
+    throw Object.assign(new Error('in use'), { statusCode: 409 });
+  };
+  await assert.rejects(docker.removeSessionNetworks('session-1', 'node-1', 'agent'), /in use/);
+  assert.deepEqual(removals, ['/volumes/' + volume.Name]);
+  volume.Labels['remote-device-farm.agent'] = 'another-node';
+  await assert.rejects(docker.removeSessionNetworks('session-1', 'node-1', 'agent'), /not owned/);
+  assert.equal(removals.length, 1);
+});
+
 const removalContainer = () => ({ Id: 'owned-id', State: { Status: 'removing' }, Config: { Labels: {
   'remote-device-farm.managed': 'true', 'remote-device-farm.agent': 'node-1', 'remote-device-farm.session': 'session-1',
 } } });
@@ -366,7 +386,7 @@ const removalContainer = () => ({ Id: 'owned-id', State: { Status: 'removing' },
 for (const failure of ['removal of container owned-id is already in progress', 'Docker API request timed out']) {
   test('pending removal waits for confirmed absence after ' + failure, async () => {
     const docker = new DockerClient('/unused');
-    docker.inspect = async () => removalContainer();
+    docker.inspect = async () => ({ ...removalContainer(), State: { Status: 'exited' } });
     const calls = [];
     let polls = 0;
     docker.request = async (method, path, body, options) => {
@@ -374,7 +394,7 @@ for (const failure of ['removal of container owned-id is already in progress', '
       calls.push({ method, path, options });
       if (method === 'DELETE') throw new Error(failure);
       if (++polls === 1) return removalContainer();
-      throw new Error('404 No such container');
+      throw Object.assign(new Error('No such container'), { statusCode: 404 });
     };
     await docker.removeManaged('rdf-session-1', 'session-1', 'node-1');
     assert.equal(calls.filter(call => call.method === 'DELETE').length, 1);
@@ -387,15 +407,78 @@ for (const failure of ['removal of container owned-id is already in progress', '
 test('unconfirmed or foreign container removal cannot report successful cleanup', async () => {
   const docker = new DockerClient('/unused');
   docker.inspect = async () => removalContainer();
+  let ageMs = 0;
   docker.request = async (method, path) => {
-    if (path.startsWith('/containers/json?')) return [];
-    if (method === 'DELETE') throw new Error('removal is already in progress');
-    return removalContainer();
+    assert.equal(method, 'GET');
+    assert.equal(path, '/containers/owned-id/json');
+    return { ...removalContainer(), State: { Status: 'removing', FinishedAt: new Date(Date.now() - ageMs).toISOString() } };
   };
-  await assert.rejects(docker.removeManaged('owned-id', 'session-1', 'node-1', { timeoutMs: 5 }), /not confirmed/);
+  const remove = () => docker.removeManaged('owned-id', 'session-1', 'node-1', { timeoutMs: 5 });
+  await assert.rejects(remove, { code: 'container_removal_pending' });
+  ageMs = 11 * 60_000;
+  await assert.rejects(remove, error => /not confirmed/.test(error.message) && !error.code);
   let deleted = false;
   docker.inspect = async () => ({ ...removalContainer(), Config: { Labels: {} } });
   docker.request = async () => { deleted = true; };
   await assert.rejects(docker.removeManaged('owned-id', 'session-1', 'node-1'), /not owned/);
   assert.equal(deleted, false);
+});
+
+test('only ephemeral guests permit forced removal and only an owned session may be signalled', async () => {
+  for (const persistent of [false, true]) for (const running of [false, true]) {
+    for (const failure of ['none', 'foreign', 'inspect', 'stop']) {
+      const docker = new DockerClient('/unused');
+      const detail = removalContainer(), calls = [];
+      detail.State = { Running: running, Status: running ? 'running' : 'exited' };
+      if (persistent) detail.Config.Labels['remote-device-farm.virtual-device'] = 'kept-volume';
+      if (failure === 'foreign') detail.Config.Labels['remote-device-farm.agent'] = 'other-node';
+      docker.inspect = async () => {
+        if (failure === 'inspect') throw Object.assign(new Error('backend failure 404'), { statusCode: 500 });
+        return detail;
+      };
+      docker.request = async (method, path) => {
+        if (path.startsWith('/containers/json?')) return [];
+        calls.push([method, path]);
+        if (failure === 'stop' && method === 'POST') throw new Error('stop failed');
+        if (path.endsWith('/wait?condition=not-running')) return { StatusCode: 143 };
+      };
+      const removal = docker.removeManaged('rdf-session-1', 'session-1', 'node-1');
+      if (failure === 'inspect' || failure === 'foreign') {
+        await assert.rejects(removal, /backend failure|not owned/);
+        assert.deepEqual(calls, []);
+        continue;
+      }
+      const expected = [];
+      if (running) expected.push(['POST', '/containers/owned-id/kill?signal=' + (persistent ? 'SIGTERM' : 'SIGKILL')]);
+      if (running && failure === 'stop') await assert.rejects(removal, /stop failed/);
+      else {
+        await removal;
+        if (running && persistent) expected.push(['POST', '/containers/owned-id/wait?condition=not-running']);
+        expected.push(['DELETE', '/containers/owned-id?' + (persistent ? 'force=false&v=false' : 'force=true&v=true')]);
+      }
+      assert.deepEqual(calls, expected);
+    }
+  }
+});
+
+test('only a labelled anonymous AVD can be removed, never a named disk or a foreign session', async () => {
+  const agentId = 'node-1', sessionId = 'session-1';
+  const labels = { 'remote-device-farm.avd': 'true', 'remote-device-farm.agent': agentId, 'remote-device-farm.session': sessionId };
+  for (const name of ['a'.repeat(63), 'a'.repeat(64), 'a'.repeat(65), 'rdf-avd-47197501-3ef0-4dc8-9840-b722caf102aa']) {
+    for (const key of [null, ...Object.keys(labels)]) {
+      const docker = new DockerClient('/unused'), deletions = [];
+      docker.request = async (method, path) => {
+        if (path.startsWith('/containers/json?')) return [];
+        if (path.startsWith('/volumes?filters=')) return { Volumes: [{ Name: name, Labels: key ? { ...labels, [key]: 'other' } : labels }] };
+        assert.equal(method, 'DELETE');
+        deletions.push(path);
+      };
+      docker.inspectNetwork = async () => { throw Object.assign(new Error('missing'), { statusCode: 404 }); };
+      const cleanup = docker.removeSessionNetworks(sessionId, agentId, 'io');
+      const owned = key === null && name === 'a'.repeat(64);
+      if (owned) await cleanup;
+      else await assert.rejects(cleanup, /not owned/);
+      assert.deepEqual(deletions, owned ? ['/volumes/' + name] : []);
+    }
+  }
 });

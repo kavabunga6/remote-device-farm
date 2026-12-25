@@ -150,8 +150,8 @@ async function fittedWorkspace(page: Page) {
       bottom: Math.max(viewer.bottom, tools.bottom, device.bottom, input.bottom, controls.bottom),
       toolsWidth: tools.width,
       workspaceWidth: workspace.width,
-      preferredViewerWidth: Number.parseFloat((document.querySelector('.workspace-grid') as HTMLElement).style.getPropertyValue('--viewer-width')),
-      viewerWidth: viewer.width, deviceWidth: device.width, controlsWidth: controls.width, gap,
+      frameOverflow: Math.max(stage.left - device.left, device.right - stage.right, stage.top - device.top, device.bottom - stage.bottom),
+      gap,
       documentOverflow: document.documentElement.scrollWidth - innerWidth,
       verticalOverflow: document.documentElement.scrollHeight - innerHeight,
       rootFontSize: Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
@@ -179,9 +179,10 @@ for (const [savedWidth, scale] of [[600, 1], [960, 1], [5000, 1], [960, 1.25]] a
       const geometry = await fittedWorkspace(page);
       expect(geometry.documentOverflow).toBeLessThanOrEqual(1);
       expect(geometry.verticalOverflow).toBeLessThanOrEqual(1);
-      const minimum = Math.max(320, geometry.workspaceWidth - geometry.preferredViewerWidth - geometry.gap);
-      expect(geometry.toolsWidth).toBeCloseTo(Math.max(minimum, Math.min(savedWidth, geometry.workspaceWidth - 320 - geometry.gap)), 0);
-      expect(geometry.viewerWidth - geometry.deviceWidth).toBeLessThanOrEqual(Math.max(geometry.controlsWidth + 26, 320 - geometry.deviceWidth) + 1);
+      // A saved split sizes the cards independently of the physical screen.
+      const expectedWidth = Math.max(320, Math.min(savedWidth, geometry.workspaceWidth - 320 - geometry.gap));
+      expect(geometry.toolsWidth).toBeCloseTo(expectedWidth, 0);
+      expect(geometry.frameOverflow).toBeLessThanOrEqual(1);
       expect(await page.evaluate(() => localStorage.getItem('rdf-console-width'))).toBe(String(savedWidth));
     };
     await page.goto('/#/session/' + sessionId);
@@ -194,3 +195,18 @@ for (const [savedWidth, scale] of [[600, 1], [960, 1], [5000, 1], [960, 1.25]] a
     await page.screenshot({ path: `../.tmp-ui/session-layout/saved-${savedWidth}-scale-${scale}-1366.png`, fullPage: true });
   });
 }
+
+test('the split divider updates its keyboard limit after a viewport resize', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto('/#/session/' + sessionId);
+  const divider = page.locator('.console-width-handle');
+  await expect(divider).toBeVisible();
+  for (const width of [1366, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    const limit = await page.locator('.workspace-grid').evaluate(node =>
+      Math.max(320, Math.floor(node.clientWidth - 320 - parseFloat(getComputedStyle(node).columnGap))));
+    await expect(divider).toHaveAttribute('aria-valuemax', String(limit));
+    await divider.press('End');
+    await expect.poll(() => page.evaluate(() => Number(localStorage.getItem('rdf-console-width')))).toBe(limit);
+  }
+});

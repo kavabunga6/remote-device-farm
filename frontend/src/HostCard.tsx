@@ -2,8 +2,9 @@ import { TranslatedText } from './TranslatedText';
 import { NodeProviderStatus } from './NodeProviderStatus';
 import { getLocale, t } from './i18n';
 import type { Host } from './api';
-import { hostState, hostUnresponsive, emulatorAvailable, availableSlots, HOST_STATE_LABEL, slotOccupancyLevel } from './host-availability';
+import { hostState, hostUnresponsive, HOST_STATE_LABEL, slotOccupancyLevel } from './host-availability';
 import { NodeFreshness, useNodeGpuState } from './NodeHealth';
+import { nodeSlots, reportedGpu } from './node-statistics';
 import './HostCard.css';
 import './slot-occupancy.css';
 
@@ -33,7 +34,7 @@ function hostEnvironment(host: Host): string {
 export function HostCard({ host, canManage = false, className = '', layout = 'card' }: { host: Host; canManage?: boolean; className?: string; layout?: 'card' | 'row' }) {
   const state = hostState(host);
   const stateLabel = HOST_STATE_LABEL[state];
-  const slots = availableSlots(host);
+  const { free, total } = nodeSlots(host);
   const coreCount = host.cpuPhysicalCores && host.cpuPhysicalCores > 0 ? host.cpuPhysicalCores : undefined;
   const threadCount = host.cpuThreads && host.cpuThreads > 0 ? host.cpuThreads : host.cpuCores || undefined;
   const cpuTopology = coreCount && threadCount
@@ -42,9 +43,9 @@ export function HostCard({ host, canManage = false, className = '', layout = 'ca
   const gpu = useNodeGpuState(host);
   const availableMemory = gpu.telemetryFresh ? host.availableMemoryMb ?? host.freeMemoryMb : undefined;
   const freeDisk = gpu.telemetryFresh ? host.diskFreeGb : undefined;
-  const runnable = emulatorAvailable(host);
+  const detected = reportedGpu(host);
   const gpuName = host.gpuModel || host.gpuVendor ||
-    (host.gpuPresent ? t('ui.35731beb667a') : host.gpuPresent === false ? t('ui.43687686a7cc') : t('ui.76848548e29c'));
+    (detected ? t('ui.35731beb667a') : detected === false ? t('ui.43687686a7cc') : t('ui.76848548e29c'));
   const cpuUsed = gpu.telemetryFresh ? percent(host.cpuUsagePercent) : null;
   const gpuLoads = gpu.samples.flatMap(sample => {
     const value = percent(sample.utilizationPercent);
@@ -54,8 +55,8 @@ export function HostCard({ host, canManage = false, className = '', layout = 'ca
   const title = canManage ? <a className="card-primary-action" href={'#/admin/nodes?host=' + encodeURIComponent(host.id)} aria-label={t('copy.HostCard.a8db0cfd', { p0: host.name })}>{host.name}</a> : host.name;
   const memoryUsed = host.memoryMb > 0 && availableMemory != null ? Math.round(Math.min(100, Math.max(0, (1 - availableMemory / host.memoryMb) * 100))) : null;
   const diskUsed = host.diskTotalGb && freeDisk != null ? Math.round(Math.min(100, Math.max(0, (1 - freeDisk / host.diskTotalGb) * 100))) : null;
-  const slotChips = !runnable ? [] : Array.from({ length: Math.min(host.maxSessions, 8) }, (_, index) => <span key={index} className="host-slot" data-busy={index < host.activeSessions || undefined}><TranslatedText message="copy.HostCard.5818f53c" values={{ p0: index + 1, p1: index < host.activeSessions ? t('ui.3d37f280c2e3') : t('ui.4abcbdc9262b') }} /></span>);
-  const footer = <div className="host-card-footer slot-occupancy" data-occupancy={runnable ? slotOccupancyLevel(host.activeSessions, host.maxSessions) : 'unavailable'}><div className="host-capacity"><div><strong>{runnable ? slots : state !== 'online' ? stateLabel : t('ui.563932f8be14')}</strong>{runnable && <span><TranslatedText message="copy.HostCard.76274147" values={{ p0: host.maxSessions }} /></span>}</div></div>{slotChips.length > 0 && <div className="host-slots" aria-label={t('ui.722dd5788da4')}>{slotChips}</div>}</div>;
+  const busy = total - free;
+  const slotChips = Array.from({ length: Math.min(total, 8) }, (_, index) => <span key={index} className="host-slot" data-busy={index < busy || undefined}><TranslatedText message="copy.HostCard.5818f53c" values={{ p0: index + 1, p1: index < busy ? t('ui.3d37f280c2e3') : t('ui.4abcbdc9262b') }} /></span>);
   return <article className={['host-card host-status-card interactive-card', layout === 'card' ? 'host-card-compact' : '', className].filter(Boolean).join(' ')} data-state={state} data-unresponsive={hostUnresponsive(host) || undefined} aria-label={host.name + ' · ' + stateLabel} title={stateLabel}>
     <div className="host-card-heading host-status-indicator"><div className="host-card-identity"><div><h3>{title}</h3><span className="host-address">{host.hostIp || t('ui.158e01cb16d7')}</span><NodeFreshness lastSeenAt={host.lastSeenAt} /></div></div></div>
     <div className="host-environment"><span>{hostEnvironment(host)}</span>{host.agentRuntime === 'container' && host.environmentType !== 'kubernetes-pod' && <span>{t('ui.a003e711dbb2')}</span>}</div>
@@ -66,7 +67,12 @@ export function HostCard({ host, canManage = false, className = '', layout = 'ca
       <div className="host-spec" data-resource="disk"><span>{t('ui.cd9bad6b5a92')}{diskUsed != null && <b title={t('ui.843bf7929e82')} aria-label={t('copy.HostCard.058b7fd9', { p0: diskUsed })}>{diskUsed}%</b>}</span><div><strong>{host.diskTotalGb == null ? t('ui.76848548e29c') : t('ui.38299421d537', { p0: host.diskTotalGb })}</strong><small>{freeDisk == null ? t('ui.ace019c5938b') : t('ui.78df6bb62418', { p0: freeDisk })}</small></div><div className="host-meters">{diskUsed != null && <Meter value={diskUsed} label={t('ui.843bf7929e82')}/>}</div></div>
     </div>
     <NodeProviderStatus host={host} failuresOnly />
-    {footer}
+    <div className="host-card-footer slot-occupancy" data-occupancy={slotOccupancyLevel(busy, total)}>
+      <div className="host-capacity"><div><strong>{total ? <>{free} / {total}</> : state !== 'online' ? stateLabel : t('ui.563932f8be14')}</strong>
+        {total > 0 && <span>{t('nodes.pool.freeOfTotal')}</span>}
+      </div></div>
+      {slotChips.length > 0 && <div className="host-slots" aria-label={t('ui.722dd5788da4')}>{slotChips}</div>}
+    </div>
   </article>;
 }
 

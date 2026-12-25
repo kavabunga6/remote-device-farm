@@ -19,6 +19,10 @@ export function requestPermission(method: string, path: string): string | undefi
  if (path.startsWith('/api/admin/teams')) return read ? 'teams.view' : 'teams.manage';
  if (path.startsWith('/api/admin/ops')) return 'ops.view';
  if (/^\/api\/admin\/(audit|rentals|logs|session-diagnostics|application-log)(?:\/|$)/.test(path)) return 'logs.view';
+ if (/^\/api\/virtual-devices(?:\/|$)/.test(path)) {
+  if (read) return 'sessions.view';
+  return method === 'DELETE' || path.endsWith('/stop') ? 'sessions.stop' : 'sessions.create';
+ }
  if (path === '/api/sessions') return read ? 'sessions.view' : 'sessions.create';
  const session = /^\/api\/sessions\/[^/]+(?:\/(.*))?$/.exec(path);
  if (session) {

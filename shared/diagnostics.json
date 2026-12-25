@@ -1,4 +1,8 @@
 {
+  "config.dynamicSlotLimit": "AGENT_DYNAMIC_SLOT_LIMIT must be an integer from 1 to 128",
+  "config.adbTunnelsPerHost": "ADB_TUNNELS_PER_HOST must be an integer from 1 to 256",
+  "config.adbTunnelsTotal": "ADB_TUNNELS_TOTAL must be an integer from 1 to 512",
+  "config.adbConnectionsPerIp": "ADB_CONNECTIONS_PER_IP must be an integer from 1 to 128",
   "scrcpy.keyframeTimeout": "scrcpy did not send a keyframe after the encoder reset",
   "access-connections.4c86d65188": "Access resource revocation failed",
   "adb-key.c24b440938": "RSA integer exceeds ADB key field",

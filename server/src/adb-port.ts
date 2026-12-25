@@ -1,5 +1,7 @@
+import { DEFAULT_ADB_LIMITS } from './adb-limits.js';
 import { diagnostic } from './diagnostics.js';
 import { registerAccessResource } from './access-connections.js';
+import { watchLease } from './session-lease.js';
 import { recordServiceLog } from './service-log.js';
 import net, { type Server, type Socket } from 'node:net';
 import type { Pool } from 'pg';
@@ -17,10 +19,10 @@ type Lease = {
   public_key: string;
   fingerprint: string;
   expires_at: Date | null;
+  lease_expires_at: Date | null;
 };
 
-const MAX_CONNECTIONS = 128;
-const MAX_PER_IP = 8;
+const BASE_CONNECTION_LIMIT = 128;
 
 export class AdbPortBroker {
   private readonly servers: Server[] = [];
@@ -71,27 +73,28 @@ export class AdbPortBroker {
 
   private async lease(port: number): Promise<Lease | null> {
     const result = await this.pool.query(
-      "SELECT a.session_id,s.host_id,a.owner_user_id,a.public_key,a.fingerprint,a.expires_at FROM adb_port_access a " +
+      "SELECT a.session_id,s.host_id,a.owner_user_id,a.public_key,a.fingerprint,s.lease_expires_at, " +
+      "LEAST(a.expires_at,CASE WHEN $2::integer > 0 THEN s.created_at + make_interval(hours => $2::integer) END) AS expires_at " +
+      "FROM adb_port_access a " +
       "JOIN sessions s ON s.id=a.session_id JOIN users u ON u.id=a.owner_user_id JOIN access_roles r ON r.id=u.access_role_id " +
       "WHERE a.port=$1 AND u.removed_at IS NULL AND (a.expires_at IS NULL OR a.expires_at>now()) AND s.state='running' " +
+      "AND (s.lease_expires_at IS NULL OR s.lease_expires_at>now()) " +
+      "AND ($2::integer <= 0 OR s.created_at > now() - make_interval(hours => $2::integer)) " +
       "AND (r.builtin=\'admin\' OR \'sessions.adb\'=ANY(r.permissions)) AND (a.owner_user_id=s.owner_user_id OR r.builtin=\'admin\' OR \'sessions.manageAll\'=ANY(r.permissions))",
-      [port],
+      [port, this.config.maxSessionHours ?? 0],
     );
     return result.rows[0] || null;
-  }
-
-  private async stillAuthorized(port: number, lease: Lease): Promise<boolean> {
-    const current = await this.lease(port);
-    return Boolean(current && current.session_id === lease.session_id &&
-      current.host_id === lease.host_id && current.owner_user_id === lease.owner_user_id &&
-      current.fingerprint === lease.fingerprint);
   }
 
   private async handle(port: number, socket: Socket): Promise<void> {
     const ip = socket.remoteAddress || '';
     let sameIp = 0;
     for (const active of this.sockets) if (active.remoteAddress === ip) sameIp++;
-    if (this.sockets.size >= MAX_CONNECTIONS || sameIp >= MAX_PER_IP) { socket.destroy(); return; }
+    const limits = this.config.adbLimits ?? DEFAULT_ADB_LIMITS;
+    if (this.sockets.size >= Math.max(BASE_CONNECTION_LIMIT, limits.total) || sameIp >= limits.connectionsPerIp) {
+      socket.destroy();
+      return;
+    }
     this.sockets.add(socket);
     socket.once('close', () => this.sockets.delete(socket));
     socket.on('error', () => {});
@@ -163,18 +166,40 @@ export class AdbPortBroker {
     const unregister = registerAccessResource(lease.owner_user_id, () => socket.destroy());
     socket.once('close', unregister);
     try {
-      if (socket.destroyed || (lease.expires_at && Date.now() >= new Date(lease.expires_at).getTime()) ||
-          !await this.stillAuthorized(port, lease) || socket.destroyed) { socket.destroy(); return; }
-      const expiry = lease.expires_at
-        ? setTimeout(() => socket.destroy(), Math.max(1, new Date(lease.expires_at).getTime() - Date.now()))
-        : null;
-      expiry?.unref();
+      let hardLimit = lease.expires_at ? new Date(lease.expires_at).getTime() : Infinity;
+      let until = lease.lease_expires_at ? new Date(lease.lease_expires_at).getTime() : Infinity;
+      let expiry: NodeJS.Timeout | undefined;
+      const arm = () => {
+        clearTimeout(expiry);
+        const remaining = Math.min(hardLimit, until) - Date.now();
+        if (socket.destroyed || remaining === Infinity) return;
+        if (!(remaining > 0)) { socket.destroy(); return; }
+        expiry = setTimeout(arm, Math.min(remaining, 2 ** 31 - 1));
+        expiry.unref();
+      };
+      if (lease.lease_expires_at) {
+        socket.once('close', watchLease(this.pool, lease.session_id, expires => { until = Math.max(until, expires); arm(); }));
+      }
+      socket.once('close', () => clearTimeout(expiry));
+      const authorized = async () => {
+        const current = await this.lease(port);
+        if (!current || current.session_id !== lease.session_id || current.host_id !== lease.host_id ||
+            current.owner_user_id !== lease.owner_user_id || current.fingerprint !== lease.fingerprint) return false;
+        if (current.expires_at) hardLimit = Math.min(hardLimit, new Date(current.expires_at).getTime());
+        if (current.lease_expires_at) until = Math.max(until, new Date(current.lease_expires_at).getTime());
+        arm();
+        return !socket.destroyed;
+      };
+      if (!await authorized()) { socket.destroy(); return; }
+      let checking = false;
       const recheck = setInterval(() => {
-        void this.stillAuthorized(port, lease).then(ok => { if (!ok) socket.destroy(); })
-          .catch(() => socket.destroy());
+        if (checking || socket.destroyed) return;
+        checking = true;
+        void authorized().then(ok => { if (!ok) socket.destroy(); })
+          .catch(() => socket.destroy()).finally(() => { checking = false; });
       }, 10_000);
       recheck.unref();
-      socket.once('close', () => { if (expiry) clearTimeout(expiry); clearInterval(recheck); });
+      socket.once('close', () => clearInterval(recheck));
       if (!this.hub.addDeviceTunnel(lease.session_id, lease.host_id, socket, first)) {
         socket.destroy();
         return;

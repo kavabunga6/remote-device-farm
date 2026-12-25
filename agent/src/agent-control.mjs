@@ -5,6 +5,7 @@ import { NetworkProxyContainer } from './network-proxy-container.mjs';
 import { inspectNetwork } from './network-inspector.mjs';
 import { ImageCache } from './image-cache.mjs';
 import { agentMessage } from './messages.mjs';
+import { deleteDisk, DISK_VERSION, persistentContainer, validateVirtualDevice, verifyDisk } from './virtual-disk.mjs';
 import { runKeyed } from './keyed-queue.mjs';
 import os from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -66,6 +67,8 @@ export class AgentControl {
     this.startQueue = Promise.resolve();
     this.prewarmQueue = Promise.resolve();
     this.sessionLocks = new Map();
+    this.busyDisks = new Set();
+    this.containerIds = new Map();
     this.preparing = new Map();
     this.imageValidator = new EmulatorImageValidator({ docker, agentId: config.agentId, nvidiaXorgModuleDir: config.nvidiaXorgModuleDir, driDevice: config.driDevice });
     this.imageCheckFlight = null; this.imageCheckController = null;
@@ -127,27 +130,41 @@ export class AgentControl {
     return runKeyed(this.sessionLocks, sessionId, work);
   }
 
+  // No delayed mutations on a queued lock. The broker retries after reconciling an uncertain operation.
+  async withDisk(device, work) {
+    const { id } = validateVirtualDevice(device);
+    if (this.busyDisks.has(id)) throw new Error('virtual_device_disk_busy');
+    this.busyDisks.add(id);
+    try { return await work(); } finally { this.busyDisks.delete(id); }
+  }
+
   async handle(request, { onProgress, onLog, signal } = {}) {
     switch (request.op) {
+      case 'virtualDeviceStatus': {
+        const repository = this.config.trustedPrefixes?.[0] ?? null;
+        return { supported: Boolean(repository), version: DISK_VERSION, repository };
+      }
+      case 'virtualDeviceDelete': return this.withDisk(request.virtualDevice, () => deleteDisk(this.docker, this.config.agentId, request));
       case 'hostInfo': return this.hostInfo();
       case 'recover': return this.recover(onLog);
-      case 'inventory': return this.inventory();
+      case 'inventory': return this.inventory(request.sessionId, signal);
       case 'start': {
         if (this.preparing.has(request.sessionId)) throw new Error(diagnostic('agent-control.60d7a872e9'));
         const controller = new AbortController();
         const combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
         this.preparing.set(request.sessionId, controller);
         this.imageCheckController?.abort(new ImageCheckDeferred());
-        try { return await this.withSessionLock(request.sessionId, () =>
-          this.serialStart(request.sessionId, request.profile, request.adbPublicKey, onProgress, { signal: combined, onLog })); }
+        const start = () => this.withSessionLock(request.sessionId, () =>
+          this.serialStart(request.sessionId, request.profile, request.adbPublicKey, onProgress, { signal: combined, onLog }));
+        try { return await (request.profile?.virtualDevice === undefined ? start() : this.withDisk(request.profile.virtualDevice, start)); }
         finally { this.preparing.delete(request.sessionId); }
       }
       case 'stop':
         this.preparing.get(request.sessionId)?.abort(new Error(diagnostic('agent-control.1af461dcc0')));
-        return this.withSessionLock(request.sessionId, () => this.stop(request.sessionId, onLog));
+        return this.withSessionLock(request.sessionId, () => this.stop(request.sessionId, onLog, request.captureDiagnostics));
       case 'diagnostics': return this.withSessionLock(request.sessionId, async () => {
-        for (const container of await this.sessionContainers(request.sessionId))
-          await this.docker.captureDiagnostics(container.Id, request.sessionId, this.config.agentId, onLog);
+        for (const container of await this.sessionContainers(request.sessionId, signal))
+          await this.docker.captureDiagnostics(container.Id, request.sessionId, this.config.agentId, onLog, signal);
         return { captured: true };
       });
       case 'containerPerformance': {
@@ -256,8 +273,8 @@ export class AgentControl {
     };
   }
 
-  async inventory() {
-    const containers = await this.docker.listManaged(this.config.agentId);
+  async inventory(sessionId, signal) {
+    const containers = sessionId ? await this.sessionContainers(sessionId, signal) : await this.docker.listManaged(this.config.agentId, undefined, { signal });
     return containers.filter((item) => validId(item.Labels?.['remote-device-farm.session']))
       .map((item) => ({
         sessionId: item.Labels['remote-device-farm.session'],
@@ -282,12 +299,21 @@ export class AgentControl {
     const ioContainerId = await this.ioContainerId();
     const existing = await this.docker.listManaged(this.config.agentId);
     const recovered = [];
+    // Never use a cached ID to hide duplicate containers from cleanup.
+    const counts = new Map();
+    for (const item of existing) {
+      const id = item.Labels?.['remote-device-farm.session'];
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+      this.containerIds.delete(id);
+    }
     const cleanup = async (sessionId, container, reason) => {
       console.warn(diagnostic('agent-control.02e08f4710', { p0: sessionId, p1: reason }));
       try {
         const emit = event => onLog?.({ ...event, sessionId });
         await emit({ code: 'session.recovery_cleanup', message: agentMessage('agent.recovery.started', { p0: reason }, 'ru'), severity: 'warning', service: 'agent' });
-        await this.docker.captureDiagnostics?.(container.Id, sessionId, this.config.agentId, emit);
+        if (container.State !== 'removing') {
+          await this.docker.captureDiagnostics?.(container.Id, sessionId, this.config.agentId, emit, AbortSignal.timeout(3000));
+        }
         await this.docker.removeManaged(container.Id, sessionId, this.config.agentId);
         await this.docker.removeSessionNetworks(sessionId, this.config.agentId, ioContainerId);
         await onLog?.({ sessionId, code: 'session.recovery_cleanup_complete', message: agentMessage('agent.recovery.cleaned', {}, 'ru'), severity: 'info', service: 'agent' });
@@ -305,6 +331,16 @@ export class AgentControl {
         continue;
       }
       const detail = await this.docker.inspect(container.Id);
+      if (persistentContainer(detail)) {
+        try { await verifyDisk(this.docker, detail, this.config.agentId); }
+        catch (error) {
+          // A confirmed unsafe mount must not disable recovery of other devices.
+          // A lost Docker response is not evidence that the disk is unsafe.
+          if (!['virtual_device_invalid', 'virtual_device_mount_mismatch', 'virtual_device_volume_mismatch'].includes(error.message)) throw error;
+          await cleanup(sessionId, container, error.message);
+          continue;
+        }
+      }
       const networks = sessionNetworks(sessionId);
       const attachments = Object.keys(detail.NetworkSettings?.Networks || {});
       if (!detail.NetworkSettings?.Networks?.[networks.management] ||
@@ -326,6 +362,7 @@ export class AgentControl {
         // A transient Docker API failure must not destroy a running emulator.
         throw error;
       }
+      if (counts.get(sessionId) === 1) this.containerIds.set(sessionId, container.Id);
       recovered.push(this.entry(sessionId, container, detail));
     }
     const networks = await this.docker.listManagedNetworks(this.config.agentId);
@@ -342,8 +379,22 @@ export class AgentControl {
     return recovered;
   }
 
-  async sessionContainers(sessionId) {
-    const containers = await this.docker.listManaged(this.config.agentId, sessionId);
+  async sessionContainers(sessionId, signal) {
+    // Listing containers also resolves image metadata in dockerd. Boot probes and
+    // cancellation already know the immutable ID returned by create or recovery.
+    const id = this.containerIds.get(sessionId);
+    if (id) {
+      let detail;
+      try { detail = await this.docker.inspect(id, { signal }); }
+      catch (error) { if (error.statusCode === 404) return []; throw error; }
+      const labels = detail.Config?.Labels;
+      if (detail.Id !== id || labels?.['remote-device-farm.managed'] !== 'true' ||
+          labels['remote-device-farm.agent'] !== this.config.agentId || labels['remote-device-farm.session'] !== sessionId) {
+        throw new Error(diagnostic('docker.72a60ce6d9'));
+      }
+      return [{ Id: id, Labels: labels, State: detail.State.Status }];
+    }
+    const containers = await this.docker.listManaged(this.config.agentId, sessionId, { signal });
     return containers.filter((item) => item.Labels?.['remote-device-farm.session'] === sessionId);
   }
 
@@ -395,10 +446,12 @@ export class AgentControl {
     const profile = validateProfile(profileInput, this.config.allowedPrefixes, this.config.trustedPrefixes ?? []);
     assertProfileWithinPolicy(profile, this.policy);
     onLog?.({ code: 'session.profile_validated', message: agentMessage('agent.profile.checked', {}, 'ru'), severity: 'info', service: 'agent' });
-    const existing = await this.sessionContainers(sessionId);
+    const existing = await this.sessionContainers(sessionId, signal);
     if (existing.length) {
       if (existing.length !== 1 || existing[0].State !== 'running') throw new Error(diagnostic('agent-control.4a4ef4befd'));
       const detail = await this.docker.inspect(existing[0].Id);
+      if (persistentContainer(detail) !== Boolean(profile.virtualDevice)) throw new Error('virtual_device_mount_mismatch');
+      if (profile.virtualDevice) await verifyDisk(this.docker, detail, this.config.agentId, profile.virtualDevice);
       const networks = sessionNetworks(sessionId);
       const attachments = Object.keys(detail.NetworkSettings?.Networks || {});
       if (!detail.NetworkSettings?.Networks?.[networks.management] ||
@@ -410,7 +463,8 @@ export class AgentControl {
         await this.docker.ensureNetwork(networks.egress, sessionId, this.config.agentId, 'egress');
       }
       await this.docker.connectAgentToManagement(networks.management, await this.ioContainerId());
-      return { containerId: existing[0].Id, name: 'rdf-' + sessionId,
+      this.containerIds.set(sessionId, existing[0].Id);
+      return { containerId: existing[0].Id, ...(profile.virtualDevice ? { existingDisk: true } : {}), name: 'rdf-' + sessionId,
         networkEnabled: Boolean(detail.NetworkSettings.Networks[networks.egress]) };
     }
     if (this.imageCheckFlight) await this.imageCheckFlight.catch(error => { if(error.code === 'image_check_cleanup') throw error; });
@@ -428,27 +482,33 @@ export class AgentControl {
       report({ stage: 'creating' });
       const created = await this.docker.createEmulator({
         sessionId, agentId: this.config.agentId, selfContainerId: await this.ioContainerId(),
-        profile, adbPublicKey, nvidiaXorgModuleDir: this.config.nvidiaXorgModuleDir, driDevice: this.config.driDevice, onLog,
+        profile, adbPublicKey, nvidiaXorgModuleDir: this.config.nvidiaXorgModuleDir, driDevice: this.config.driDevice, onLog, signal,
       });
+      this.containerIds.set(sessionId, created.containerId);
       if (signal?.aborted) {
-        await this.stop(sessionId, onLog);
+        await this.stop(sessionId, onLog, false);
         signal.throwIfAborted();
       }
       return { ...created, networkEnabled: true };
     });
   }
 
-  async stop(sessionId, onLog) {
+  async stop(sessionId, onLog, captureDiagnostics = true) {
+    const knownId = this.containerIds.get(sessionId);
     const containers = await this.sessionContainers(sessionId);
     for (const container of containers) {
-      await this.docker.captureDiagnostics?.(container.Id, sessionId, this.config.agentId, onLog);
+      if (captureDiagnostics && container.State !== 'removing') {
+        await this.docker.captureDiagnostics?.(container.Id, sessionId, this.config.agentId, onLog, AbortSignal.timeout(3000));
+      }
       onLog?.({ code: 'session.container_removing', message: agentMessage('agent.cleanup.container', { p0: container.Id }, 'ru'), severity: 'info', service: 'agent' });
       await this.docker.removeManaged(container.Id, sessionId, this.config.agentId);
     }
     onLog?.({ code: 'session.networks_removing', message: agentMessage('agent.cleanup.networks', {}, 'ru'), severity: 'info', service: 'agent' });
     await this.docker.removeSessionNetworks(sessionId, this.config.agentId, await this.ioContainerId());
+    if ((await this.sessionContainers(sessionId)).length) throw new Error(agentMessage('agent.e7e47949c94a'));
+    this.containerIds.delete(sessionId);
     onLog?.({ code: 'session.cleanup_complete', message: agentMessage('agent.cleanup.completed', {}, 'ru'), severity: 'info', service: 'agent' });
-    return { stopped: true };
+    return { stopped: true, ...(knownId && { removedContainerId: knownId }) };
   }
 
   async setEgress(sessionId, enabled) {

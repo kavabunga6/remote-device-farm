@@ -1,3 +1,4 @@
+import { MAX_NODE_SLOTS } from './node-policy.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -20,7 +21,7 @@ function fixture() {
     close() { this.readyState = 3; this.emit('close'); }
   }
   const context = vm.createContext({
-    diagnostic,
+    diagnostic, relayMedia: new Map(), VIDEO_PROTOCOL: 'rdf.video.v1',
     WebSocket: FakeWebSocket, config: { brokerUrl: 'ws://unused', token: 'unused', agentId: 'test' },
     console: { log() {}, warn() {} }, resendAlerts() {}, watchBrokerSocket() {},
     announce: () => new Promise(resolve => hellos.push(resolve)),
@@ -108,7 +109,7 @@ test('blocked cleanup cannot delay heartbeats or enqueue overlapping maintenance
   let release, reconciliations = 0, maintained = 0;
   const cleanup = new Promise(resolve => { release = resolve; });
   const context = vm.createContext({
-    diagnostic,
+    diagnostic, MAX_NODE_SLOTS,
     config: { agentId: 'node-1', name: 'Node' }, emulator: { policy: { slots: 1, revision: 1 } },
     metrics: async () => ({ kvm: true }), send: event => { messages.push(event); return true; },
     registry: { activeSessions: () => [{ sessionId: 'stopping-session' }], describeProviders: async () => [], maintainAll: async () => { maintained++; } },
@@ -119,6 +120,7 @@ test('blocked cleanup cannot delay heartbeats or enqueue overlapping maintenance
   vm.runInContext('let maintenanceTask; let closing = false; let socket = { readyState: 1 }; const WebSocket = { OPEN: 1 }; const heartbeatTasks = new WeakMap();\n' + announcementCode, context);
   for (let i = 0; i < 6; i++) await vm.runInContext("announce('heartbeat')", context);
   assert.equal(messages.filter(event => event.type === 'heartbeat').length, 6);
+  assert.equal(messages[0].metrics.maxNodeSlots, MAX_NODE_SLOTS);
   assert.equal(reconciliations, 1, 'cleanup remains single-flight across heartbeats');
   assert.equal(maintained, 0);
   release(); await flush();
@@ -131,7 +133,7 @@ test('blocked cleanup cannot delay heartbeats or enqueue overlapping maintenance
 test('slow heartbeat probes coalesce and cannot publish to a replacement socket', async () => {
   const messages = []; let resolveProbe, probes = 0;
   const context = vm.createContext({
-    diagnostic,
+    diagnostic, MAX_NODE_SLOTS,
     config: { agentId: 'node-1' }, emulator: { policy: { slots: 1 } },
     metrics: () => { probes++; return new Promise(resolve => { resolveProbe = resolve; }); },
     send: event => { messages.push(event); return true; },

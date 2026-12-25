@@ -35,6 +35,9 @@ export class ProviderRegistry {
       const current = existing.sessions.get(sessionId);
       if (current.cleanupPending) throw new Error(agentMessage('agent.2162454b0b76'));
       if (current.startupPending) throw new Error(agentMessage('agent.eb3597029ef9'));
+      if (params?.kind !== undefined && params.kind !== existing.kind) {
+        throw Object.assign(new Error(agentMessage('agent.5c9e04a77662')), { code: 'device_session_conflict' });
+      }
       return existing.describe(current);
     }
     return this.get(params?.kind ?? this.defaultKind).start(sessionId, params, options);
@@ -46,7 +49,13 @@ export class ProviderRegistry {
     const { provider, session } = this.require(sessionId);
     const op = provider.ops[action];
     if (!op) throw new Error(agentMessage('agent.unsupportedAction', { p0: action, p1: provider.kind }));
-    const required = [...provider.capabilityMap()].find(([, actions]) => actions.includes(action))?.[0];
+    let required = [...provider.capabilityMap()].find(([, actions]) => actions.includes(action))?.[0];
+    if (provider.platform === 'android') {
+      // Old app-begin requests always installed APKs. A file command has
+      // historically pushed bytes unless installation was requested.
+      if (action === 'app-begin') required = params?.install === false ? 'files' : 'install';
+      if (action === 'file') required = params?.install ? 'install' : 'files';
+    }
     if (required && !provider.sessionCapabilities(session).includes(required) && !(action === 'audio' && params?.enabled === false)) {
       const error = new Error(agentMessage('agent.1c2b5b00ab42'));
       error.code = 'device_capability_unavailable';
@@ -74,6 +83,7 @@ export class ProviderRegistry {
     const entry = provider?.sessions.get(sessionId);
     if (!entry) return;
     entry.cleanupPending = true;
+    if (provider.kind === 'emulator' && error.code === 'container_removal_pending') return;
     entry.cleanupFailures = (entry.cleanupFailures ?? 0) + 1;
     provider.onCleanupFailure?.(sessionId, entry, error);
   }

@@ -1,9 +1,12 @@
+import { hardwareModel, type HardwareModelId } from './generated/android-hardware.js';
+import { profileHardwareModels } from './profile-hardware.js';
 import { hasPermission } from './permissions.js';
 import { uiMessage } from './messages.js';
 import { ApiError } from './http-common.js';
 import { resolveStorage, type StorageRequest } from './storage.js';
 
 export type LaunchOptions = {
+  model?: HardwareModelId;
   cpu?: number; memoryMb?: number; guestCores?: number | null; guestMemoryMb?: number | null;
   diskGb?: number; sdCardMb?: number; emulatorParams?: string; privileged?: boolean;
 };
@@ -45,8 +48,13 @@ export function parseLaunchOptions(value: unknown): LaunchOptions {
   if (value === undefined) return {};
   if (!value || typeof value !== 'object' || Array.isArray(value)) invalid('launchOptions must be an object');
   const input = value as Record<string, unknown>;
-  if (Object.keys(input).some(key => !['cpu', 'memoryMb', 'guestCores', 'guestMemoryMb', 'diskGb', 'sdCardMb', 'emulatorParams', 'privileged'].includes(key))) invalid('Unknown launch option; Docker host arguments are not supported');
+  if (Object.keys(input).some(key => !['cpu', 'memoryMb', 'guestCores', 'guestMemoryMb', 'diskGb', 'sdCardMb', 'emulatorParams', 'privileged', 'model'].includes(key))) invalid('Unknown launch option; Docker host arguments are not supported');
   const result: LaunchOptions = {};
+  if (input.model !== undefined) {
+    const model = hardwareModel(input.model);
+    if (!model) invalid(uiMessage('hardware.incompatible', {}, 'en'));
+    result.model = model.id;
+  }
   for (const [key, min, max] of [['cpu', 1, 16], ['memoryMb', 1024, 65536], ['guestCores', 1, 16], ['guestMemoryMb', 1024, 64512]] as const) {
     const value = input[key];
     if (value === undefined) continue;
@@ -76,6 +84,9 @@ export function assertLaunchOptionsAccess(options: LaunchOptions, user: { role: 
   }
 }
 export function assertHostLaunchOptions(options: LaunchOptions, metrics: Record<string, unknown>): void {
+  if (options.model && metrics.androidHardwareModels !== true) {
+    throw new ApiError(409, 'hardware_unavailable', uiMessage('hardware.unsupported', {}, 'en'));
+  }
   if (options.privileged === true && metrics.privilegedEmulatorsAllowed !== true) {
     throw new ApiError(409, 'privileged_launch_unavailable', uiMessage('ui.96b8feeb12d9', {}, 'en'));
   }
@@ -123,6 +134,9 @@ export function mergeLaunchStorage(requested: unknown, storage: StorageRequest =
 /** Snapshot effective values once; later profile edits do not change queued or running resources. */
 export function resolveLaunchOptions(profile: Record<string, unknown>, requested: LaunchOptions, user: { role: string } = { role: 'user' }): ResolvedLaunchOptions {
   const options = parseLaunchOptions(requested);
+  if (options.model && !profileHardwareModels(profile).some(item => item.id === options.model)) {
+    invalid(uiMessage('hardware.incompatible', {}, 'en'));
+  }
   const normalized = normalizeProfileResources(profile);
   const cpu = options.cpu ?? Number(normalized.cpu);
   const memoryMb = options.memoryMb ?? Number(normalized.memory_mb);

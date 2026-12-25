@@ -167,6 +167,7 @@ export async function cleanupReferences(client: Pick<PoolClient, 'query'>): Prom
   const repository = `${settings.builtin_address}/${IMAGE_REPOSITORY}`;
   const rows = (await client.query(`SELECT image FROM profiles WHERE removed_at IS NULL OR id IN
       (SELECT profile_id FROM sessions WHERE state IN ('starting','running','stopping'))
+    UNION SELECT pinned_image AS image FROM virtual_devices WHERE pinned_image IS NOT NULL
     UNION SELECT launch_image AS image FROM sessions WHERE state IN ('starting','running','stopping') AND launch_image IS NOT NULL
     UNION SELECT repository || ':' || tag || '@' || digest AS image FROM emulator_images
     UNION SELECT image FROM image_prewarm_jobs WHERE state IN ('queued','pulling')`)).rows;
@@ -193,7 +194,7 @@ export async function registryCleanupCli(argv = process.argv.slice(2), env = pro
     // Shares the prewarm claim lock: a maintenance plan cannot race a new cache-pull lease.
     const lock = await client.query('SELECT pg_try_advisory_xact_lock(649736218) AS acquired');
     if (!lock.rows[0]?.acquired) throw new Error(diagnostic('registry-cleanup.cd0c105e5a'));
-    if (apply) await client.query('LOCK TABLE profiles,sessions,emulator_images,image_prewarm_jobs,hosts,registry_settings IN SHARE MODE');
+    if (apply) await client.query('LOCK TABLE profiles,virtual_devices,sessions,emulator_images,image_prewarm_jobs,hosts,registry_settings IN SHARE MODE');
     const refs = await cleanupReferences(client);
     const plan = await planRegistryCleanup(registry, refs);
     console.log(JSON.stringify({ mode: apply ? 'apply' : 'dry-run', ...plan }, null, 2));

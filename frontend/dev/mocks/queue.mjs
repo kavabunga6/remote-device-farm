@@ -16,6 +16,7 @@ function readJson(req) {
 }
 
 export default function handle(req, res, path, method, state, send) {
+  if (path === '/virtual-devices' && method === 'GET') { send(res, 200, { devices: [] }); return true; }
   if (path === '/queue' && method === 'GET') { send(res, 200, { entries: queue, maxEntries: 3 }); return true; }
   if (path === '/queue' && method === 'POST') {
     void readJson(req).then(body => {

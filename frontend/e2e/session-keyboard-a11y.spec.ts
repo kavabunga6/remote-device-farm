@@ -1,3 +1,4 @@
+import { openDeviceActions, selectDeviceView } from './device-workspace';
 import { expect, test, type Page } from '@playwright/test';
 import path from 'node:path';
 
@@ -69,6 +70,9 @@ for (const { width, height, theme, scale, language, labels } of [
   test(`share returns focus on Escape and Close while outside pointer keeps its target in ${theme}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await openSession(page, theme, scale, language);
+    // At laptop width the open sharing form covers the split pane's entire tab strip.
+    if (width < 1500) await selectDeviceView(page, 'tools');
+    await openDeviceActions(page);
     const trigger = page.getByRole('button', { name: labels.share });
     const dialog = page.getByRole('dialog');
     await trigger.click();
@@ -92,12 +96,12 @@ for (const { width, height, theme, scale, language, labels } of [
       trigger.addEventListener('focus', () => { trigger.dataset.outsideFocuses = String(Number(trigger.dataset.outsideFocuses) + 1); });
     });
     if (process.env.UI_CAPTURE_DIR) await page.screenshot({ path: path.join(process.env.UI_CAPTURE_DIR, 'share-fixed-' + theme + '.png') });
-    const outside = page.locator('[data-workspace-choice=tools]');
+    const outside = page.locator('#tool-tab-logs');
     await outside.click();
     await expect(dialog).toHaveCount(0);
     await expect(outside).toBeFocused();
-    await expect(page.locator('.session-layout')).toHaveAttribute('data-workspace-mode', 'tools');
-    await expect(trigger).toHaveAttribute('data-outside-focuses', '0');
+    await expect(page.locator('.share-button')).toHaveAttribute('data-outside-focuses', '0');
+    await expect(outside).toHaveAttribute('aria-selected', 'true');
   });
 }
 

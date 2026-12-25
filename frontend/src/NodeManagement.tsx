@@ -8,12 +8,12 @@ import { useAdminDialog } from './useAdminDialog';
 import './NodeManagement.css';
 import './AdminAgents.css';
 import { NodeDiagnostics, NodeFreshness } from './NodeHealth';
-import { previewNodeCapacity, profilesExceedingSlot } from './node-capacity';
+import { nodeSlotLimit, previewNodeCapacity, profilesExceedingSlot } from './node-capacity';
 import { HostCard } from './HostCard';
 import { AgentOnboardingDialog } from './AgentOnboardingDialog';
 import { HeadingSlot } from './HeadingSlot';
-import { hostSupportsGpu } from './launch-readiness';
-import { hostState, emulatorAvailable, slotOccupancyLevel } from './host-availability';
+import { nodePoolStats } from './node-statistics';
+import { slotOccupancyLevel } from './host-availability';
 import './slot-occupancy.css';
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : t('ui.8f9c4884b8f9');
@@ -75,6 +75,7 @@ function NodeDialog({ host, profiles, onClose, onRefresh }: { host: Host; profil
   };
   const active = Math.max(host.activeSessions, occupants.length);
   const capacity = previewNodeCapacity(host, { ...form, disabled });
+  const manualSlotLimit = nodeSlotLimit(host, false);
   const incompatible = profilesExceedingSlot(profiles, form.slotCpu, form.slotMemoryMb);
   const stateLabels = { starting: t('ui.a207dbeaf97a'), running: t('ui.0232a305412b'), stopping: t('ui.75adfadd9b91'), stopped: t('ui.d0dd0cfdf601'), error: t('ui.bf22dfeeba8b') };
   return <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !busy) onClose(); }}>
@@ -108,8 +109,8 @@ function NodeDialog({ host, profiles, onClose, onRefresh }: { host: Host; profil
                 </label>
               </div>
               {form.slotMode === 'manual' && <div className="node-manual-slots">
-                <label className="node-field" htmlFor="node-manual-slots"><span>{t('ui.0afb107fad6c')}</span><input id="node-manual-slots" type="number" min={0} max={32} value={form.manualSlots} onChange={event => set('manualSlots', Number(event.target.value))} required disabled={busy} /></label>
-                <p className="node-field-note">{t('ui.b96f119888f0')}</p>
+                <label className="node-field" htmlFor="node-manual-slots"><span>{t('ui.0afb107fad6c')}</span><input id="node-manual-slots" type="number" min={0} max={manualSlotLimit} value={form.manualSlots} onChange={event => set('manualSlots', Number(event.target.value))} required disabled={busy} /></label>
+                <p className="node-field-note">{t('ui.b96f119888f0', { p0: manualSlotLimit })}</p>
               </div>}
             </section>
             <section className="node-settings-section" aria-labelledby="node-resources-title">
@@ -181,17 +182,20 @@ function NodeDialog({ host, profiles, onClose, onRefresh }: { host: Host; profil
 
 
 function NodePoolSummary({ hosts }: { hosts: Host[] }) {
-  const online = hosts.filter(host => hostState(host) === 'online');
-  const disabled = hosts.filter(host => host.disabled).length;
-  const runnable = online.filter(host => emulatorAvailable(host));
-  const totalSlots = runnable.reduce((sum, host) => sum + host.maxSessions, 0);
-  const busySlots = runnable.reduce((sum, host) => sum + Math.min(host.activeSessions, host.maxSessions), 0);
-  const cuda = runnable.filter(host => hostSupportsGpu(host, 'cuda')).length;
-  const plain = runnable.filter(host => hostSupportsGpu(host, 'gpu')).length;
+  const stats = nodePoolStats(hosts);
   return <div className="node-pool-summary" aria-label={t('ui.5e90eda56e75')}>
-    <div className="node-pool-card"><span className="cap">{t('ui.5e90eda56e75')}</span><strong><TranslatedText message="copy.NodeManagement.15ae7f7d" values={{ p0: online.length }} /></strong><small><TranslatedText message="copy.NodeManagement.a673c0c6" values={{ p0: disabled, p1: hosts.length }} /></small></div>
-    <div className="node-pool-card slot-occupancy" data-occupancy={slotOccupancyLevel(busySlots, totalSlots)}><span className="cap">{t('ui.43ad61e9ff10')}</span><strong>{totalSlots - busySlots} / {totalSlots}</strong><small>{totalSlots ? Math.round((totalSlots - busySlots) / totalSlots * 100) + t('ui.d041472ab23e') : t('ui.563932f8be14')}</small></div>
-    <div className="node-pool-card"><span className="cap">{t('ui.ea49523d744c')}</span><strong className={cuda + plain ? 'accent' : ''}>{cuda ? t('technical.cuda') : plain ? t('ui.ea49523d744c') : t('ui.43e5ab70f691')}</strong><small>{cuda || plain ? [cuda ? t('copy.NodeManagement.c0fe325b', { p0: cuda }) : '', plain ? t('copy.NodeManagement.265933bf', { p0: plain }) : ''].filter(Boolean).join(' · ') : t('ui.efe166566939')}</small></div>
+    <div className="node-pool-card"><span className="cap">{t('ui.5e90eda56e75')}</span>
+      <strong><TranslatedText message="copy.NodeManagement.15ae7f7d" values={{ p0: stats.online }} /></strong>
+      <small>{t('nodes.pool.states', { offline: stats.offline, disabled: stats.disabled, total: hosts.length })}</small>
+    </div>
+    <div className="node-pool-card slot-occupancy" data-occupancy={slotOccupancyLevel(stats.total - stats.free, stats.total)}>
+      <span className="cap">{t('ui.43ad61e9ff10')}</span><strong>{stats.free} / {stats.total}</strong>
+      <small>{stats.total ? t('nodes.pool.freeOfTotal') : t('ui.563932f8be14')}</small>
+    </div>
+    <div className="node-pool-card"><span className="cap">{t('nodes.pool.gpuNodes')}</span>
+      <strong>{stats.gpuUnknown === hosts.length ? t('ui.76848548e29c') : stats.gpuDetected}</strong>
+      <small>{t('nodes.pool.gpuReady', { count: stats.gpuReady })}{stats.gpuUnknown > 0 && <> · {t('ui.76848548e29c')} ({stats.gpuUnknown})</>}</small>
+    </div>
   </div>;
 }
 

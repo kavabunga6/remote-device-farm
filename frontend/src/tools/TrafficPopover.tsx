@@ -15,12 +15,22 @@ export function TrafficPopover({ label, icon, open, onOpenChange, children }: {
       const rect = button.getBoundingClientRect(), width = Math.min(360, window.innerWidth - 24);
       popover.style.width = width + 'px';
       popover.style.left = Math.max(12, Math.min(rect.right - width, window.innerWidth - width - 12)) + 'px';
-      popover.style.top = Math.min(rect.bottom + 6, Math.max(12, window.innerHeight - popover.offsetHeight - 12)) + 'px';
+      const gap = 6, margin = 12;
+      const below = window.innerHeight - rect.bottom - gap - margin;
+      const above = rect.top - gap - margin;
+      const openAbove = popover.scrollHeight > below && above > below;
+      popover.style.maxHeight = Math.max(0, openAbove ? above : below) + 'px';
+      popover.style.top = openAbove ? 'auto' : Math.max(margin, rect.bottom + gap) + 'px';
+      popover.style.bottom = openAbove ? Math.max(margin, window.innerHeight - rect.top + gap) + 'px' : 'auto';
     };
     popover.showPopover(); place();
     popover.querySelector<HTMLElement>('[data-autofocus]')?.focus({ preventScroll: true });
     window.addEventListener('resize', place);
-    return () => window.removeEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
   }, [open]);
   useEffect(() => {
     const popover = panel.current;

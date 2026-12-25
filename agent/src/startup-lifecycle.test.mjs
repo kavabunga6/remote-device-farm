@@ -39,6 +39,12 @@ test('stop racing Docker create removes the new container before releasing its s
   const control = controlFixture({
     ensureImage: async () => {}, listManaged: async () => managed,
     createEmulator: async ({ sessionId }) => { entered.resolve(); await release.promise; managed = [{ Id: 'new-id', State: 'running', Labels: { 'remote-device-farm.session': sessionId } }]; return { containerId: 'new-id', name: 'rdf-' + sessionId }; },
+    inspect: async id => {
+      if (!managed.length) throw Object.assign(new Error('No such container'), { statusCode: 404 });
+      return { Id: id, State: { Status: 'running' }, Config: { Labels: {
+        'remote-device-farm.managed': 'true', 'remote-device-farm.agent': config.agentId, 'remote-device-farm.session': 'session-create',
+      } } };
+    },
     removeManaged: async () => { removed++; managed = []; },
   });
   const start = control.handle({ op: 'start', sessionId: 'session-create', profile, adbPublicKey: 'QUJDRA==' });
@@ -208,11 +214,61 @@ for (const cleanupFails of [false, true]) {
     assert.equal(slots.pending.size, 0);
     if (cleanupFails) {
       assert.equal(provider.sessions.get('session-exited').cleanupPending, true);
+      const [report] = provider.activeSessions();
+      assert.equal(report.preparing, true);
+      assert.equal(report.bootReady, false);
       await assert.rejects(provider.start('another-session', { profile }), /No free emulator slots/);
     } else assert.equal(provider.sessions.size, 0);
   });
 }
 
+
+test('active session readiness stays false throughout startup or cleanup, including stale boot probes', () => {
+  const provider = new EmulatorProvider({ config, adb: {}, streams: {}, appTransfers: {} });
+  for (const startupPending of [false, true]) {
+    for (const cleanupPending of [false, true]) {
+      for (const bootReady of [false, true]) {
+        provider.sessions.set('test', { startupPending, cleanupPending, bootReady });
+        const [report] = provider.activeSessions();
+        assert.equal(report.preparing, startupPending || cleanupPending);
+        assert.equal(report.bootReady, bootReady && !startupPending && !cleanupPending);
+      }
+    }
+  }
+});
+
+test('a delayed persistent start cannot race a delete before reaching agent-control', async () => {
+  const repository = 'farm.test/rdf-emulator';
+  const virtualDevice = { id: '47197501-3ef0-4dc8-9840-b722caf102aa', ownerId: '81877748-13e7-48d0-bcb0-34b0234258c4',
+    imageDigest: 'sha256:' + 'b'.repeat(64) };
+  const persistent = { profile: { ...profile, virtualDevice, image: repository + '@' + virtualDevice.imageDigest } };
+  for (const delay of ['metrics', 'key', 'delete']) {
+    const entered = deferred(), release = deferred(), calls = [];
+    async function pause(stage) {
+      if (stage === delay) { entered.resolve(); await release.promise; }
+    }
+    const provider = new EmulatorProvider({
+      config: { ...config, trustedPrefixes: [repository] }, slotReservations: new SlotReservations(),
+      metrics: async () => { await pause('metrics'); return host; },
+      adb: { publicKey: async () => { await pause('key'); return 'QUJDRA=='; } },
+      streams: {}, appTransfers: {},
+      control: {
+        start: async () => { calls.push('start'); throw new Error('test failure'); },
+        stop: async () => {},
+        virtualDeviceDelete: async () => { calls.push('delete'); await pause('delete'); return { deleted: true }; },
+      },
+    });
+    const remove = () => provider.nodeOps['virtual-device-delete']({ virtualDevice, confirmId: virtualDevice.id });
+    const start = () => provider.start('session-delayed', persistent);
+    const pending = delay === 'delete' ? remove() : assert.rejects(start(), /test failure/);
+    await entered.promise;
+    await assert.rejects(delay === 'delete' ? start() : remove(), /virtual_device_disk_busy/);
+    release.resolve();
+    await pending;
+    assert.deepEqual(calls, delay === 'delete' ? ['delete'] : ['start']);
+    assert.deepEqual(await remove(), { deleted: true });
+  }
+});
 
 test('a timed-out container status probe does not consume the following ADB readiness budget', { timeout: 2000 }, async () => {
   let statusTimeouts = 0, connects = 0, reads = 0;
@@ -228,4 +284,62 @@ test('a timed-out container status probe does not consume the following ADB read
   assert.equal(statusTimeouts, 2);
   assert.equal(connects, 1);
   assert.equal(reads, 1);
+});
+
+test('generated boot cancellations abort probes and hold the slot until cleanup settles', { timeout: 5000 }, async () => {
+  for (const stage of ['inventory', 'connect', 'getprop', 'snapshot', 'final-inventory', 'settings']) {
+    for (const failedRemoval of [false, true]) {
+      const sessionId = 'cancel-' + stage, controller = new AbortController();
+      const entered = deferred(), removing = deferred(), finish = deferred();
+      const slots = new SlotReservations(), events = [];
+      let inventories = 0, snapshots = 0, diagnostics;
+      async function checkpoint(name, signal) {
+        if (name !== stage) return;
+        entered.resolve();
+        await new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+      }
+      const provider = new EmulatorProvider({
+        config, slotReservations: slots, metrics: async () => host, streams: {}, appTransfers: {},
+        control: {
+          start: async () => ({ containerId: 'cid', name: 'device' }),
+          inventory: async options => {
+            assert.equal(options.sessionId, sessionId);
+            await checkpoint(inventories++ ? 'final-inventory' : 'inventory', options.signal);
+            return [{ containerId: 'cid', running: true }];
+          },
+          diagnostics: async (id, log, signal) => { snapshots++; await checkpoint('snapshot', signal); },
+          stop: async (id, options) => {
+            diagnostics = options.captureDiagnostics;
+            removing.resolve();
+            await finish.promise;
+            if (failedRemoval) throw Object.assign(new Error('pending'), { code: 'container_removal_pending' });
+          },
+        },
+        adb: {
+          publicKey: async () => 'QUJDRA==',
+          connect: async (serial, options) => checkpoint('connect', options.signal),
+          run: async (serial, args, options) => { await checkpoint(args[1], options.signal); return { exitCode: 0, stdout: '1' }; },
+        },
+      });
+      const result = assert.rejects(provider.start(sessionId, { profile }, {
+        signal: controller.signal, onProgress: event => events.push(event.stage),
+      }), /cancelled boot/);
+      await entered.promise;
+      controller.abort(new Error('cancelled boot'));
+      await removing.promise;
+      assert.equal(diagnostics, false);
+      assert.equal(snapshots, ['inventory', 'connect', 'getprop'].includes(stage) ? 0 : 1);
+      assert.equal(slots.pending.size, 1);
+      assert.equal(provider.activeSessions()[0].bootReady, false);
+      finish.resolve();
+      await result;
+      assert.equal(slots.pending.size, 0);
+      assert.equal(provider.sessions.has(sessionId), failedRemoval);
+      if (failedRemoval) {
+        assert.equal(provider.sessions.get(sessionId).cleanupFailures, 0);
+        assert.equal(provider.activeSessions()[0].preparing, true);
+      }
+      assert.equal(events.includes('ready'), false);
+    }
+  }
 });

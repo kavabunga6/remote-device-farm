@@ -2,16 +2,29 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
+import { decodeVideoFrame, encodeVideoFrame, legacyVideoJson, VIDEO_PROTOCOL } from './video-wire.mjs';
 const source = await readFile(new URL('./main.mjs', import.meta.url), 'utf8');
 const sendCode = source.slice(source.indexOf('function send(message) {'), source.indexOf('const metrics ='));
 function fixture() {
   const sent = [], requested = [], relayMedia = new Map(), relayNeedsKeyframe = new Set();
-  const socket = { readyState: 1, bufferedAmount: 0, send: raw => sent.push(JSON.parse(raw)) };
+  const socket = { readyState: 1, bufferedAmount: 0, send: raw => sent.push(Buffer.isBuffer(raw) ? raw : JSON.parse(raw)) };
   const context = vm.createContext({ socket, WebSocket: { OPEN: 1 }, relayMedia, relayNeedsKeyframe,
+    encodeVideoFrame, legacyVideoJson, VIDEO_PROTOCOL,
     streams: { streams: new Map([['s', { requestKeyframe: () => requested.push('s') }]]) } });
   vm.runInContext(sendCode, context);
   return { sent, requested, relayMedia, socket, send: message => context.send({ sessionId: 's', ...message }) };
 }
+
+test('raw scrcpy data defaults to JSON until a binary relay is requested', () => {
+  const f = fixture(), sessionId = '12345678-1111-4111-8111-111111111111';
+  const frame = { type: 'video-frame', sessionId, keyframe: true, timestamp: 2 ** 35, data: Buffer.from([1, 0, 255]) };
+  f.send(frame);
+  assert.equal(f.sent[0].data, frame.data.toString('base64'));
+  f.relayMedia.set(sessionId, VIDEO_PROTOCOL);
+  f.send(frame);
+  assert.deepEqual(decodeVideoFrame(f.sent[1]).data, frame.data);
+  assert.equal(decodeVideoFrame(f.sent[1]).timestamp, frame.timestamp);
+});
 
 test('RTC-only viewers do not duplicate H264/Opus through broker, retaining metadata and PCM fallback', () => {
   const f = fixture(); f.relayMedia.set('s', false);

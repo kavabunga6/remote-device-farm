@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { hardwareModel } from './generated/android-hardware.mjs';
 import { agentMessage } from './messages.mjs';
 // Catalog of Google emulator system images for the farm image (agent/emulator-image). The agent uses it for the
 // image catalog in the UI; deploy/emulator/build.sh uses the same CLI for manual and CI builds.
@@ -96,7 +97,7 @@ export function systemImageName(entry) {
   return SYSTEM_IMAGE_NAMES[entry.tag] ?? `${FLAVOR_NAMES[entry.flavor]} · ${entry.tag}`;
 }
 
-const SCREENS = { phone: '1080x2400', tablet: '2560x1600', tv: '1920x1080', automotive: '1408x792', wear: '454x454', desktop: '1920x1080' };
+const SCREENS = { phone: hardwareModel('phone-fhd').resolution, tablet: '2560x1600', tv: '1920x1080', automotive: '1408x792', wear: '454x454', desktop: '1920x1080' };
 const MODELS = { phone: 'Phone', tablet: 'Tablet', tv: 'TV 1080p', automotive: 'Automotive', wear: 'Wear round', desktop: 'Desktop' };
 const DEVICE_TYPES = { phone: 'mobile', tablet: 'mobile', tv: 'tv', automotive: 'automotive', wear: 'wear', desktop: 'desktop' };
 

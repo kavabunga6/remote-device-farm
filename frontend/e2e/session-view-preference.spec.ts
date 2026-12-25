@@ -11,6 +11,7 @@ test('selected workspace views survive reload in the same tab', async ({ page, c
   await expect(layout).toHaveAttribute('data-workspace-mode', 'split');
 
   for (const mode of ['screen', 'tools', 'split']) {
+    if (mode !== 'split') await layout.locator('.workspace-quick-views').click();
     await layout.locator(`[data-workspace-choice=${mode}]`).click();
     await page.reload();
     await expect(layout.locator('.workspace-grid')).toBeVisible();
@@ -107,7 +108,7 @@ test('Desk camera zoom and pan survive exit, reentry and reload until reset', as
 });
 
 test('Side by Side keeps both panels accessible at compact and desktop widths', async ({ page }) => {
-  await page.setViewportSize({ width: 1030, height: 900 });
+  await page.setViewportSize({ width: 900, height: 900 });
   await page.goto(sessionUrl);
   const layout = page.locator('.session-layout');
   const grid = layout.locator('.workspace-grid');

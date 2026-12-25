@@ -12,7 +12,7 @@ import type { Express, Response } from 'express';
 import { hashPassword, newToken, tokenHash } from '../auth.js';
 import { profileField } from '../user-profile.js';
 import { transaction } from '../db.js';
-import { desiredNodePolicy, parseNodeSettings } from '../node-policy.js';
+import { desiredNodePolicy, nodeSlotLimit, parseNodeSettings } from '../node-policy.js';
 import { listAgentInventory } from '../agent-inventory.js';
 import type { ServerContext } from '../server-context.js';
 import type { ImageManagement } from '../image-management.js';
@@ -55,7 +55,8 @@ export function registerAdminRoutes(app: Express, context: ServerContext, images
       const active = await client.query(
         `SELECT 1 FROM sessions WHERE host_id=$1 AND state IN ('starting','running','stopping') LIMIT 1`, [hostId]);
       const occupied = await client.query('SELECT 1 FROM host_slots WHERE host_id=$1 AND session_id IS NOT NULL LIMIT 1', [hostId]);
-      if (active.rowCount || occupied.rowCount) throw new ApiError(409, 'node_in_use', uiMessage('ui.338d03095bfd', {}, 'en'));
+      const linked = await client.query('SELECT 1 FROM virtual_devices WHERE host_id=$1 LIMIT 1', [hostId]);
+      if (linked.rowCount || active.rowCount || occupied.rowCount) throw new ApiError(409, 'node_in_use', uiMessage('ui.338d03095bfd', {}, 'en'));
     }
   }
   app.get('/api/hosts', requireAuth, route(async (_req, res) => {
@@ -105,8 +106,11 @@ export function registerAdminRoutes(app: Express, context: ServerContext, images
       const existing = await client.query('SELECT * FROM hosts WHERE id=$1 AND removed_at IS NULL FOR UPDATE', [hostId]);
       if (!existing.rows[0]) throw new ApiError(404, 'not_found', uiMessage('ui.aa0a65c4fcfd', {}, 'en'));
       const settings = parseNodeSettings(req.body || {}, existing.rows[0]);
-      if (Number(existing.rows[0].agent_policy_version) < 1 &&
-          (settings.slotMode === 'dynamic' || settings.manualSlots > Number(existing.rows[0].slots))) {
+      const currentHost = existing.rows[0];
+      const legacy = Number(currentHost.agent_policy_version) < 1;
+      if (legacy ? settings.slotMode === 'dynamic' || settings.manualSlots > Number(currentHost.slots)
+        : settings.slotMode === 'manual' && settings.manualSlots > nodeSlotLimit(currentHost, false) &&
+          settings.manualSlots !== Number(currentHost.manual_slots)) {
         throw new ApiError(409, 'agent_upgrade_required', uiMessage('ui.d0ce9b3e8723', {}, 'en'));
       }
       const result = await client.query(
@@ -287,7 +291,8 @@ export function registerAdminRoutes(app: Express, context: ServerContext, images
       const queued = await client.query(
         `SELECT 1 FROM queue_entries WHERE profile_id=$1 AND
           (state='waiting' OR (state='assigned' AND resolved_at IS NULL)) LIMIT 1`, [profileId]);
-      if (active.rowCount || queued.rowCount) throw new ApiError(409, 'profile_in_use',
+      const linked = await client.query('SELECT 1 FROM virtual_devices WHERE profile_id=$1 LIMIT 1', [profileId]);
+      if (linked.rowCount || active.rowCount || queued.rowCount) throw new ApiError(409, 'profile_in_use',
         uiMessage('ui.fb04ee6b8f6d', {}, 'en'));
       await client.query('UPDATE profiles SET removed_at=now(),enabled=false,recommended=false WHERE id=$1', [profileId]);
     });

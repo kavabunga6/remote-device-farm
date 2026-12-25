@@ -11,6 +11,8 @@
 #   RDF_SCREEN       WIDTHxHEIGHT, overrides the device preset size
 #   RDF_DENSITY      screen density, dpi, overrides the preset
 #   RDF_GPU          off | nvidia | dri                     (default off = SwiftShader software rendering)
+#   RDF_PERSISTENCE  avd-v1 only for agent-owned virtual device volumes
+#   RDF_REQUIRE_EXISTING  fail if the virtual device has lost its Android userdata
 #   RDF_EXTRA_ARGS   extra emulator flags, already checked by the farm
 # Everything else (ports, AVD layout, rendering, ADB authentication) is fixed by this script.
 set -Eeuo pipefail
@@ -95,17 +97,30 @@ umask 077
 od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > /android-home/.emulator_console_auth_token
 umask 022
 
-# ---- AVD: created fresh for every container; nothing survives a session ----
-rm -rf "$AVD_HOME"
-install -d "$AVD_HOME/rdf.avd"
+# ---- AVD: temporary by default. Keep credentials outside a persistent mount. ----
+initialize_avd=yes
+case "${RDF_PERSISTENCE:-}" in
+  "")
+    rm -rf "$AVD_HOME"
+    avd_output=$AVD_HOME sd_output=$SDCARD
+    ;;
+  avd-v1)
+    source /usr/local/lib/rdf-persistent-avd.sh
+    prepare_persistent_avd /rdf-data
+    ;;
+  *) fail "unsupported AVD storage format" ;;
+esac
+
+write_avd() {
+install -d "$avd_output/rdf.avd"
 playstore=no; [[ "$tag" == *playstore* || "$tag" == google-tv || "$tag" == *play* ]] && playstore=yes
-cat > "$AVD_HOME/rdf.ini" <<EOF
+cat > "$avd_output/rdf.ini" <<EOF
 avd.ini.encoding=UTF-8
 path=$AVD_HOME/rdf.avd
 path.rel=avd/rdf.avd
 target=$platform
 EOF
-cat > "$AVD_HOME/rdf.avd/config.ini" <<EOF
+cat > "$avd_output/rdf.avd/config.ini" <<EOF
 avd.ini.encoding=UTF-8
 AvdId=rdf
 avd.ini.displayname=Remote Device Farm
@@ -133,17 +148,24 @@ hw.gpu.mode=$gpu_mode
 hw.sdCard=$([[ "$sdcard" == 0 ]] && echo no || echo yes)
 fastboot.forceColdBoot=yes
 EOF
-sd_args=()
 if [[ "$sdcard" != 0 ]]; then
-  rm -f "$SDCARD"
-  "$SDK/emulator/mksdcard" "${sdcard}M" "$SDCARD"
-  printf 'sdcard.size=%sM\nsdcard.path=%s\n' "$sdcard" "$SDCARD" >> "$AVD_HOME/rdf.avd/config.ini"
-  sd_args=(-sdcard "$SDCARD")
+  rm -f "$sd_output"
+  "$SDK/emulator/mksdcard" "${sdcard}M" "$sd_output"
+  printf 'sdcard.size=%sM\nsdcard.path=%s\n' "$sdcard" "$SDCARD" >> "$avd_output/rdf.avd/config.ini"
 fi
+}
+
+if [[ "$initialize_avd" == yes ]]; then
+  write_avd
+  if [[ "${RDF_PERSISTENCE:-}" == avd-v1 ]]; then publish_persistent_avd; fi
+fi
+sd_args=()
+if [[ "$sdcard" != 0 ]]; then sd_args=(-sdcard "$SDCARD"); fi
 
 # ---- Extra flags: the farm validated them; split on whitespace, never through a shell ----
 read -r -a extra <<<"${RDF_EXTRA_ARGS:-}"
 for flag in "${extra[@]}"; do
+  if [[ "${RDF_PERSISTENCE:-}" == avd-v1 && "$flag" == -wipe-data ]]; then fail "wipe is disabled on persistent AVDs"; fi
   case "$flag" in -gpu|-memory|-cores|-partition-size|-sdcard|-avd|-ports|-port|-grpc|-skip-adb-auth|-ramdisk|-append-userspace-opt|-qemu) fail "flag $flag is set by the farm" ;; esac
 done
 
@@ -151,9 +173,11 @@ done
 xorg_pid=
 pids=()
 cleanup() {
-  trap - EXIT TERM INT
+  trap - EXIT
+  trap '' TERM INT
   for pid in "${pids[@]}" $xorg_pid; do kill -TERM "$pid" 2>/dev/null || true; done
   wait 2>/dev/null || true
+  if [[ "${RDF_PERSISTENCE:-}" == avd-v1 ]]; then sync -f /rdf-data; fi
 }
 trap cleanup EXIT
 trap 'exit 143' TERM INT

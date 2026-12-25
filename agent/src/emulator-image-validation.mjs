@@ -1,4 +1,5 @@
 import { diagnostic } from './diagnostics.mjs';
+import { mobileForm } from './generated/android-hardware.mjs';
 import { CONTRACT_ADB_OPTIONS } from './docker.mjs';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -84,7 +85,7 @@ export class EmulatorImageValidator {
     const resources=profile?.resources;
     const memoryMb=resources?.memoryMb ?? (small?4096:6144);
     const screen=profile?.android?.resolution;
-    const device=entry.device==='phone' && screen && Math.min(...screen.split('x').map(Number))>=1200 ? 'tablet' : entry.device;
+    const device = entry.device === 'phone' ? mobileForm(profile?.android?.deviceModel, screen) : entry.device;
     const body = {
       Image: metadata.Id, Entrypoint: ['/bin/bash'], Cmd: ['-c', script], Tty: true,
       Env: [`RDF_EXTRA_ARGS=${CONTRACT_ADB_OPTIONS}`, `RDF_DEVICE=${device}`, `RDF_GPU=${mode}`, `RDF_RAM_MB=${resources?.guestMemoryMb??(small?2048:4096)}`, `RDF_CORES=${resources?.guestCores??(small?2:4)}`, `RDF_DATA_MB=${(resources?.diskGb??8)*1024}`, 'NVIDIA_VISIBLE_DEVICES=' + (mode === 'nvidia' ? 'all' : 'void')],

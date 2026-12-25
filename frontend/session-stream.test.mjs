@@ -3,6 +3,9 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { encodeVideoFrame, VIDEO_PROTOCOL } from '../agent/src/video-wire.mjs';
+
+const sessionId = 'cbd55091-aaaa-4bbb-8ccc-000000000001';
 
 const bundle = await build({
   entryPoints: [fileURLToPath(new URL('./src/useSessionStream.ts', import.meta.url))],
@@ -12,11 +15,12 @@ const bundle = await build({
 
 // Run the hook's effects with isolated browser resources; no DOM or real codecs
 // are required to deliver close events and queued decoder callbacks.
-function mountStream({ videoConfigureError = false, renderError = false } = {}) {
+function mountStream({ videoConfigureError = false, renderError = false, preparing = false } = {}) {
   const effects = [];
   const layoutEffects = [];
   const updates = [];
   const timers = new Map();
+  const intervals = new Map();
   const videos = [];
   const audios = [];
   const sockets = [];
@@ -27,7 +31,7 @@ function mountStream({ videoConfigureError = false, renderError = false } = {}) 
     static CLOSED = 3;
     readyState = Socket.OPEN;
     sent = [];
-    constructor() { sockets.push(this); }
+    constructor(url, protocol) { this.protocol = protocol; sockets.push(this); }
     send(data) { this.sent.push(JSON.parse(data)); }
     close() { this.readyState = 2; }
     finishClose() { this.readyState = Socket.CLOSED; this.onclose?.(); }
@@ -63,7 +67,7 @@ function mountStream({ videoConfigureError = false, renderError = false } = {}) 
   };
   const module = { exports: {} };
   vm.runInNewContext(bundle.outputFiles[0].text, {
-    module, Error, atob, navigator: { onLine: true }, performance: { now: () => now },
+    module, Error, atob, ArrayBuffer, navigator: { onLine: true }, performance: { now: () => now },
     require: id => {
       if (id === 'react') return react;
       if (id === './api') return { sessionSocketUrl: id => 'ws://localhost/session/' + id };
@@ -72,19 +76,20 @@ function mountStream({ videoConfigureError = false, renderError = false } = {}) 
     WebSocket: Socket, VideoDecoder: Video, AudioDecoder: Audio, EncodedVideoChunk: class {},
     window: {
       VideoDecoder: Video, AudioDecoder: Audio, addEventListener() {}, removeEventListener() {},
-      setInterval: () => -1, clearInterval() {},
-      setTimeout: callback => { const id = nextTimer++; timers.set(id, callback); return id; },
+      setInterval: (callback, ms) => { intervals.set(ms, callback); return ms; },
+      clearInterval: id => intervals.delete(id),
+      setTimeout: callback => { const id = nextTimer++; timers.set(id, () => { timers.delete(id); callback(); }); return id; },
       clearTimeout: id => timers.delete(id),
     },
   });
-  const hook = module.exports.useSessionStream('session-one', true);
+  const hook = module.exports.useSessionStream(sessionId, true, 'websocket', { preparing });
   hook.canvasRef.current = {
     width: 10, height: 10,
     getContext: () => ({ drawImage: () => { if (renderError) throw new Error('Canvas unavailable'); } }),
   };
   const cleanups = effects.map(effect => effect());
   return {
-    hook, socket: sockets[0], videos, audios, timers, updates,
+    hook, socket: sockets[0], videos, audios, timers, intervals, updates,
     advance: ms => { now += ms; },
     flushLayout: () => layoutEffects.forEach(effect => effect()),
     unmount: () => cleanups.forEach(cleanup => cleanup?.()),
@@ -96,6 +101,157 @@ const audioConfig = { type: 'audio-config', codec: 'opus', data: 'AA==' };
 function frame() {
   return { displayWidth: 10, displayHeight: 10, closeCalls: 0, close() { this.closeCalls += 1; } };
 }
+
+const ready = { type: 'ready', inputEpoch: 'epoch', serverTime: 100_000 };
+
+for (const codec of ['h264', 'vp8']) test('binary ' + codec + ' requires session ownership and a displayed keyframe before touch', () => {
+  const stream = mountStream();
+  const tap = { kind: 'tap', x: 1, y: 1 };
+  const send = (id, keyframe) => stream.socket.onmessage({
+    data: Uint8Array.from(encodeVideoFrame({ type: 'video-frame', codec, sessionId: id,
+      keyframe, data: Buffer.from([1, 2, 3]), timestamp: 2000 })).buffer,
+  });
+  assert.equal(stream.socket.protocol, VIDEO_PROTOCOL);
+  assert.equal(stream.socket.binaryType, 'arraybuffer');
+  stream.socket.message(ready);
+  stream.socket.message({ ...videoConfig, codec });
+  send('cbd55091-aaaa-4bbb-8ccc-000000000002', true);
+  send(sessionId, false);
+  assert.equal(stream.videos[0].decoded, 0);
+  send(sessionId, true);
+  assert.equal(stream.videos[0].decoded, 1);
+  assert.equal(stream.hook.send(tap), false);
+  stream.videos[0].callbacks.output(frame());
+  assert.equal(stream.hook.send(tap), true);
+  stream.unmount();
+});
+
+test('only a decoded image or rendered video enables pointer input, while early keys stay available', () => {
+  const stream = mountStream();
+  const tap = { kind: 'tap', x: 1, y: 1 };
+  stream.socket.message(ready);
+  assert.equal(stream.hook.send({ kind: 'key', keyCode: 4 }), true);
+  assert.equal(stream.hook.send(tap), false);
+  const image = { complete: false, naturalWidth: 10, naturalHeight: 10 };
+  stream.hook.imageRef.current = image;
+  stream.socket.message({ type: 'frame', data: 'PNG' });
+  stream.hook.onImageResult(image);
+  stream.hook.onImageResult({ ...image, complete: true });
+  assert.equal(stream.hook.send(tap), false);
+  assert.equal(stream.timers.size, 1);
+  image.complete = true;
+  stream.hook.onImageResult(image);
+  assert.equal(stream.hook.send(tap), true);
+  assert.equal(stream.timers.size, 0);
+  stream.socket.message({ type: 'frame', data: 'ROTATED', width: 20, height: 10 });
+  assert.equal(stream.hook.send(tap), false);
+  stream.hook.onImageResult(image);
+  assert.equal(stream.hook.send(tap), true);
+  stream.socket.message(videoConfig);
+  stream.hook.onImageResult(image);
+  assert.equal(stream.hook.send(tap), false);
+  assert.equal(stream.hook.send({ kind: 'touch', action: 'up' }), true);
+  stream.videos[0].callbacks.output(frame());
+  assert.equal(stream.hook.send(tap), true);
+  assert.equal(stream.timers.size, 0);
+  stream.unmount();
+});
+
+test('failed or missing first WebSocket frames recover even on a connected control channel', () => {
+  for (const reason of ['timeout', 'error', 'bad-image']) {
+    const stream = mountStream();
+    stream.socket.message(ready);
+    if (reason === 'timeout') stream.timers.values().next().value();
+    if (reason === 'error') stream.socket.message({ type: 'error' });
+    if (reason === 'bad-image') {
+      const image = { complete: true, naturalWidth: 0, naturalHeight: 0 };
+      stream.hook.imageRef.current = image;
+      stream.socket.message({ type: 'frame', data: 'BROKEN' });
+      stream.hook.onImageResult(image);
+    }
+    assert.equal(stream.socket.readyState, 2);
+    assert.equal(stream.timers.size, 1);
+    stream.unmount();
+    assert.equal(stream.timers.size, 0);
+  }
+});
+
+test('preparing Android waits for a running session before allocating a socket or starting the frame timeout', () => {
+  const preparing = mountStream({ preparing: true });
+  assert.equal(preparing.socket, undefined);
+  assert.equal(preparing.timers.size, 0);
+  assert.equal(preparing.intervals.size, 0);
+  preparing.unmount();
+  assert.equal(preparing.timers.size, 0);
+});
+
+test('minute-spaced Android heartbeats keep a healthy stream but require a new pong before input', () => {
+  const stream = mountStream();
+  const { socket } = stream;
+  const key = { kind: 'key', keyCode: 4 };
+  socket.message(ready);
+  socket.message(videoConfig);
+  stream.videos[0].callbacks.output(frame());
+  for (let minute = 1; minute <= 3; minute++) {
+    const previous = socket.sent.filter(item => item.type === 'ping').at(-1);
+    stream.advance(60_000);
+    stream.intervals.get(2000)();
+    assert.equal(socket.readyState, 1);
+    const probe = socket.sent.at(-1);
+    assert.equal(probe.type, 'ping'); assert.notEqual(probe.id, previous.id);
+    socket.message({ type: 'pong', id: previous.id, serverTime: ready.serverTime });
+    assert.equal(stream.hook.send(key), false);
+    socket.message({ type: 'pong', id: probe.id, serverTime: ready.serverTime + minute * 60_000 });
+    assert.equal(stream.hook.send(key), true);
+    assert.equal(socket.sent.at(-1).epoch, ready.inputEpoch);
+  }
+  assert.equal(stream.videos.length, 1);
+  assert.equal(stream.videos[0].closeCalls, 0);
+  stream.unmount();
+});
+
+for (const interval of [2000, 60_000]) test(`an unanswered wake probe still closes Android with ${interval} ms timer spacing`, () => {
+  const stream = mountStream();
+  stream.socket.message(ready);
+  stream.advance(60_000);
+  stream.intervals.get(2000)();
+  assert.equal(stream.socket.readyState, 1);
+  for (let elapsed = 0; elapsed < 8000; elapsed += interval) {
+    stream.advance(interval); stream.intervals.get(2000)();
+  }
+  assert.equal(stream.socket.readyState, 2);
+  assert.equal(stream.intervals.size, 0);
+  stream.unmount();
+});
+
+test('late pong updates liveness without consuming the next input deadline', () => {
+  const stream = mountStream();
+  stream.socket.message(ready);
+  const ping = stream.socket.sent.find(message => message.type === 'ping');
+  stream.advance(1002);
+  stream.socket.message({ type: 'pong', id: ping.id, serverTime: ready.serverTime + 2 });
+  assert.equal(stream.hook.send({ kind: 'key', keyCode: 4 }), true);
+  assert.equal(stream.socket.sent.at(-1).deadline, ready.serverTime + 1002 + 1400);
+  stream.unmount();
+});
+
+test('out-of-order pongs cannot roll the clock back or keep a stale channel alive', () => {
+  const stream = mountStream();
+  stream.socket.message(ready);
+  const old = stream.socket.sent.at(-1);
+  stream.advance(2000);
+  stream.intervals.get(2000)();
+  const current = stream.socket.sent.at(-1);
+  stream.socket.message({ type: 'pong', id: current.id, serverTime: ready.serverTime + 2000 });
+  stream.advance(3000);
+  stream.socket.message({ type: 'pong', id: old.id, serverTime: ready.serverTime - 100_000 });
+  assert.equal(stream.hook.send({ kind: 'key', keyCode: 4 }), true);
+  assert.equal(stream.socket.sent.at(-1).deadline, ready.serverTime + 5000 + 1400);
+  stream.advance(5000);
+  assert.equal(stream.hook.send({ kind: 'key', keyCode: 4 }), false);
+  stream.unmount();
+  assert.equal(stream.intervals.size, 0);
+});
 
 test('a stalled H.264 decoder recovers on a fresh keyframe while audio and the socket stay live', () => {
   const stream = mountStream();
@@ -293,4 +449,47 @@ test('audio output queued before disconnect or unmount closes without publishing
     assert.equal(stream.updates.length, updatesBefore);
     stream.unmount();
   }
+});
+
+test('generated video packets reject malformed headers, foreign frames and stale callbacks', () => {
+  let seed = 0x349e120;
+  const byte = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) >>> 24;
+  const tap = { kind: 'tap', x: 1, y: 1 };
+  const stream = mountStream();
+  stream.socket.message(ready);
+  stream.socket.message(videoConfig);
+  const decoder = stream.videos[0];
+  const send = data => stream.socket.onmessage({ data });
+  for (const text of ['null', '[]', '{}', 'false', '{', 'invalid']) send(text);
+  for (let step = 0; step < 128; step++) {
+    const generation = step % 2 ? sessionId : undefined;
+    const packet = Uint8Array.from(encodeVideoFrame({
+      type: 'video-frame', codec: 'h264', sessionId, generation, timestamp: step === 0 ? 0 : Number.MAX_SAFE_INTEGER - step,
+      keyframe: true, data: Buffer.from(Array.from({ length: 1 + byte() }, byte)),
+    }));
+    const header = generation ? 85 : 49;
+    const truncated = [0, 4, 13, 48, 49, header - 1, header, byte() % header];
+    for (const length of truncated) send(packet.slice(0, length).buffer);
+    const invalid = [[byte() % 4, 0], [4, 8 + byte() % 248], [5, 255], [13 + byte() % 36, 0]];
+    if (generation) invalid.push([49 + byte() % 36, 0]);
+    for (const [offset, value] of invalid) {
+      const bytes = packet.slice();
+      bytes[offset] = value;
+      send(bytes.buffer);
+    }
+    assert.equal(decoder.decoded, step);
+    assert.equal(stream.hook.send(tap), false);
+    send(packet.buffer);
+    assert.equal(decoder.decoded, step + 1);
+  }
+  const visible = frame();
+  decoder.callbacks.output(visible);
+  assert.equal(visible.closeCalls, 1);
+  assert.equal(stream.hook.send(tap), true);
+  stream.unmount();
+  const late = frame(), before = stream.updates.length;
+  decoder.callbacks.output(late);
+  assert.equal(late.closeCalls, 1);
+  assert.equal(stream.hook.send(tap), false);
+  assert.equal(stream.updates.length, before);
 });

@@ -63,7 +63,10 @@ export function createSessionRtc(callbacks: Callbacks, audioEnabled: boolean) {
       if (canvas) {
         if (canvas.width !== video.videoWidth) canvas.width = video.videoWidth;
         if (canvas.height !== video.videoHeight) canvas.height = video.videoHeight;
-        canvas.getContext('2d')?.drawImage(video, 0, 0);
+        const context = canvas.getContext('2d');
+        if (!context) { fail(t('ui.3a6ec360f375'), true); return; }
+        try { context.drawImage(video, 0, 0); }
+        catch { fail(t('ui.3a6ec360f375')); return; }
         callbacks.frame(video.videoWidth, video.videoHeight);
       }
     }
@@ -73,7 +76,7 @@ export function createSessionRtc(callbacks: Callbacks, audioEnabled: boolean) {
   const sendPing = () => {
     if (closed || channel?.readyState !== 'open') return;
     const now = performance.now();
-    if (now - (authenticated ? control.lastPongAt : openedAt) >= HEARTBEAT_TIMEOUT_MS) {
+    if (control.heartbeatExpired(now, openedAt)) {
       fail(t('ui.cbdd82ab2c19'));
       return;
     }
@@ -97,6 +100,10 @@ export function createSessionRtc(callbacks: Callbacks, audioEnabled: boolean) {
         connection.ontrack = event => {
           if (closed) return;
           if (event.track.kind === 'video') {
+            // Let the receiver use its minimum safe playout delay for interactive video.
+            if (event.receiver && 'jitterBufferTarget' in event.receiver) {
+              try { event.receiver.jitterBufferTarget = 0; } catch { /* Optional receiver hint. */ }
+            }
             video.srcObject = new MediaStream([event.track]);
             void video.play().then(() => { if (videoFrame === undefined && animationFrame === undefined) draw(); }).catch(() => fail(t('ui.e5a40249020b')));
           } else {

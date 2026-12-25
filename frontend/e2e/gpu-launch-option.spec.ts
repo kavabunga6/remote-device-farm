@@ -48,7 +48,7 @@ test('GPU toggle keeps one image and resource limit and sends the chosen mode', 
   const gpu = modal.getByRole('switch', { name: 'Ускорение GPU' });
   const launch = modal.getByRole('button', { name: 'Запустить', exact: true });
   await expect(gpu).toBeEnabled();
-  await expect(gpu).not.toBeChecked();
+  await expect(gpu).toBeChecked();
   await modal.locator('#create-tab-settings').click();
   await modal.locator('.create-container-details summary').click();
   await openLaunchSection(modal, 'connection');
@@ -102,8 +102,7 @@ test('missing host capability disables GPU with the specific reason and recovers
   state.gpuHost = true;
   await page.clock.fastForward(10_000);
   await expect(gpu).toBeEnabled();
-  await expect(gpu).not.toBeChecked();
-  await gpu.check();
+  await expect(gpu).toBeChecked();
   await expect(modal.getByRole('button', { name: 'Запустить', exact: true })).toBeEnabled();
 });
 
@@ -111,6 +110,7 @@ test('GPU remains switchable off if a selected host loses the capability', async
   await page.clock.install();
   const { modal, state } = await fixture(page);
   const gpu = modal.getByRole('switch', { name: 'Ускорение GPU' });
+  await gpu.uncheck();
   await gpu.check();
   state.gpuHost = false;
   await page.clock.fastForward(10_000);
@@ -155,6 +155,25 @@ test('changing the profile preserves acceleration when the node supports GPU', a
   await expect(modal.getByRole('button', { name: 'Запустить', exact: true })).toBeEnabled();
 });
 
+test('manual GPU opt-out persists across profiles and reloads until switched back on', async ({ page }) => {
+  await page.addInitScript(id => localStorage.setItem('rdf.lastLaunch', JSON.stringify({ profileId: id, gpuMode: 'software' })), profile.id);
+  const { modal } = await fixture(page, { extraProfiles: [{ id: 'alternate', name: 'Android 12' }] });
+  const gpu = modal.getByRole('switch', { name: 'Ускорение GPU' });
+  await expect(gpu).toBeChecked();
+  await gpu.uncheck();
+  await modal.getByRole('combobox', { name: 'Устройство', exact: true }).selectOption('alternate');
+  await expect(gpu).not.toBeChecked();
+  const reopen = async () => {
+    await page.reload();
+    await page.getByRole('button', { name: 'Новая сессия', exact: true }).first().click();
+  };
+  await reopen();
+  await expect(gpu).not.toBeChecked();
+  await gpu.check();
+  await reopen();
+  await expect(gpu).toBeChecked();
+});
+
 test('remembered launch GPU survives legacy profile metadata', async ({ page }) => {
   await page.addInitScript(id => localStorage.setItem('rdf.lastLaunch', JSON.stringify({ profileId: id, gpuMode: 'nvidia' })), profile.id);
   const { modal } = await fixture(page, { profile: { gpuSupport: 'none' } });
@@ -170,6 +189,7 @@ test('a busy compatible GPU node offers a GPU queue instead of using a free inco
     { id: 'gpu-busy', name: 'Занятый CUDA узел', gpuHost: true, gpuCapabilities: ['cuda'], slots: 1, usedSlots: 1 },
   ] });
   const gpu = modal.getByRole('switch', { name: 'Ускорение GPU' });
+  await expect(gpu).not.toBeChecked();
   await gpu.check();
   const queue = modal.getByRole('button', { name: 'Встать в очередь', exact: true });
   await expect(queue).toBeEnabled();

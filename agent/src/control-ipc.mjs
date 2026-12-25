@@ -5,6 +5,7 @@ import { validateNetworkInspectorParams } from './network-inspector.mjs';
 import { agentMessage } from './messages.mjs';
 import { chmod, mkdir, rm } from 'node:fs/promises';
 import { validateNodePolicy } from './node-policy.mjs';
+import { validateDiskDeletion, validateVirtualDevice } from './virtual-disk.mjs';
 import { validateRegistryAuth } from './config.mjs';
 import { validateEmuConsoleArgs } from './emu-console.mjs';
 import { normalizeStartupProgress, progressReporter } from './startup-progress.mjs';
@@ -24,7 +25,8 @@ function validateBuildRequest(request) {
     throw new Error(diagnostic('control-ipc.b5a7ee0fa8'));
   }
   if (!target || typeof target !== 'object' || Array.isArray(target) || Object.keys(target).some((key) => !['repository', 'auth'].includes(key)) ||
-      typeof target.repository !== 'string' || !/^[a-z0-9.-]+(:[0-9]{1,5})?(\/[a-z0-9._-]+){1,5}$/i.test(target.repository)) {
+      typeof target.repository !== 'string' || !/^[a-z0-9.-]+(:[0-9]{1,5})?(\/[a-z0-9._-]+){1,5}$/i.test(target.repository) ||
+      target.repository.split('/').some(part => part === '.' || part === '..')) {
     throw new Error(diagnostic('control-ipc.55febffc78'));
   }
   validateRegistryAuth(target.auth);
@@ -32,14 +34,15 @@ function validateBuildRequest(request) {
 
 export function validateControlRequest(request) {
   if (!request || typeof request !== 'object' || Array.isArray(request) ||
-      typeof request.op !== 'string' || !['hostInfo', 'recover', 'inventory', 'start', 'stop', 'diagnostics', 'containerPerformance', 'setEgress', 'emuConsole', 'networkInspector', 'cameraImage', 'setPolicy', 'apksimBuildStatus', 'apksimBuild', 'emulatorCatalog', 'emulatorCatalogStatus', 'emulatorBuild', 'emulatorCancel', 'emulatorJobs', 'prewarmImage', 'imageCache', 'imageCacheRemove'].includes(request.op)) {
+      typeof request.op !== 'string' || !['virtualDeviceStatus', 'virtualDeviceDelete', 'hostInfo', 'recover', 'inventory', 'start', 'stop', 'diagnostics', 'containerPerformance', 'setEgress', 'emuConsole', 'networkInspector', 'cameraImage', 'setPolicy', 'apksimBuildStatus', 'apksimBuild', 'emulatorCatalog', 'emulatorCatalogStatus', 'emulatorBuild', 'emulatorCancel', 'emulatorJobs', 'prewarmImage', 'imageCache', 'imageCacheRemove'].includes(request.op)) {
     throw new Error(diagnostic('control-ipc.6b12683987'));
   }
   const fields = {
     imageCache: ['op','protectedRefs'], imageCacheRemove:['op','ids','protectedRefs'],
-    hostInfo: ['op'], recover: ['op'], inventory: ['op'],
+    virtualDeviceStatus: ['op'], virtualDeviceDelete: ['op', 'virtualDevice', 'confirmId'],
+    hostInfo: ['op'], recover: ['op'], inventory: ['op', 'sessionId'],
     start: ['op', 'sessionId', 'profile', 'adbPublicKey'],
-    stop: ['op', 'sessionId'], diagnostics: ['op', 'sessionId'], setEgress: ['op', 'sessionId', 'enabled'],
+    stop: ['op', 'sessionId', 'captureDiagnostics'], diagnostics: ['op', 'sessionId'], setEgress: ['op', 'sessionId', 'enabled'],
     containerPerformance: ['op', 'sessionId'],
     emuConsole: ['op', 'sessionId', 'args'],
     cameraImage: ['op', 'sessionId', 'params'], networkInspector: ['op', 'sessionId', 'params'],
@@ -49,10 +52,11 @@ export function validateControlRequest(request) {
     emulatorCatalogStatus: ['op'], emulatorCatalog: ['op', 'refresh', 'proxy'], emulatorBuild: ['op', 'packages', 'target', 'proxy'], emulatorJobs: ['op', 'acknowledged', 'jobId'], emulatorCancel: ['op', 'jobId'],
   }[request.op];
   if (Object.keys(request).some((key) => !fields.includes(key)) ||
-      fields.some((key) => key !== 'acknowledged' && key !== 'proxy' && !(request.op === 'emulatorJobs' && key === 'jobId') && !Object.hasOwn(request, key))) {
+      fields.some((key) => key !== 'acknowledged' && key !== 'proxy' && key !== 'captureDiagnostics' && !(request.op === 'inventory' && key === 'sessionId') && !(request.op === 'emulatorJobs' && key === 'jobId') && !Object.hasOwn(request, key))) {
     throw new Error(diagnostic('control-ipc.6c51bf0621'));
   }
-  if (fields.includes('sessionId') &&
+  if (request.op === 'stop' && Object.hasOwn(request, 'captureDiagnostics') && typeof request.captureDiagnostics !== 'boolean') throw new Error(diagnostic('control-ipc.6c51bf0621'));
+  if (Object.hasOwn(request, 'sessionId') &&
       (typeof request.sessionId !== 'string' || !/^[a-zA-Z0-9-]{8,64}$/.test(request.sessionId))) {
     throw new Error(diagnostic('control-ipc.2aa56153a9'));
   }
@@ -60,6 +64,7 @@ export function validateControlRequest(request) {
     if(!Array.isArray(request.protectedRefs) || request.protectedRefs.length>1000 || request.protectedRefs.some(ref=>typeof ref!=='string'||ref.length>512))throw new Error(diagnostic('control-ipc.45e450463f'));
     if(request.op==='imageCacheRemove' && (!Array.isArray(request.ids)||!request.ids.length||request.ids.length>100||request.ids.some(id=>typeof id!=='string'||!/^sha256:[a-f0-9]{64}$/.test(id))))throw new Error(diagnostic('control-ipc.c252c9352e'));
   }
+  if (request.op === 'virtualDeviceDelete') validateDiskDeletion(request);
   if (request.op === 'networkInspector') validateNetworkInspectorParams(request.params);
   if (request.op === 'setEgress' && typeof request.enabled !== 'boolean') throw new Error(diagnostic('control-ipc.3cc5b36350'));
   if (request.op === 'cameraImage' && (!request.params || !['status', 'set', 'reset', 'show'].includes(request.params.op) || Object.keys(request.params).some(k => !['op', 'imageBase64'].includes(k)) || (request.params.op === 'set' && (typeof request.params.imageBase64 !== 'string' || request.params.imageBase64.length > 350000)))) throw new Error(agentMessage('agent.camera.invalidRequest'));
@@ -78,9 +83,10 @@ export function validateControlRequest(request) {
   if (request.op === 'emulatorJobs' && request.acknowledged !== undefined && (!Array.isArray(request.acknowledged) || request.acknowledged.length > 50 || request.acknowledged.some(id => typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,64}$/.test(id)))) throw new Error(diagnostic('control-ipc.bd727c5d26'));
   if (request.op === 'start' &&
       (!request.profile || typeof request.profile !== 'object' || Array.isArray(request.profile) ||
-       Object.keys(request.profile).some((key) => !['image', 'cpu', 'memoryMb', 'guestMemoryMb', 'guestCores', 'diskGb', 'sdcardGb', 'sdCardMb', 'emulatorParams', 'containerEnv', 'dockerOptions', 'gpuMode', 'gpuBackend', 'deviceType', 'resolution', 'registryAuth'].includes(key)))) {
+       Object.keys(request.profile).some((key) => !['virtualDevice', 'image', 'cpu', 'memoryMb', 'guestMemoryMb', 'guestCores', 'diskGb', 'sdcardGb', 'sdCardMb', 'emulatorParams', 'containerEnv', 'dockerOptions', 'gpuMode', 'gpuBackend', 'deviceType', 'form', 'model', 'resolution', 'density', 'registryAuth'].includes(key)))) {
     throw new Error(diagnostic('control-ipc.dc8c1d2ec2'));
   }
+  if (request.op === 'start' && request.profile.virtualDevice !== undefined) validateVirtualDevice(request.profile.virtualDevice);
   if (request.op === 'start' &&
       (typeof request.adbPublicKey !== 'string' || request.adbPublicKey.length > 4096 ||
        !/^[A-Za-z0-9+/=]+(?: [^\r\n\0]{1,128})?\n?$/.test(request.adbPublicKey))) {
@@ -141,7 +147,11 @@ export class ControlClient {
             if (response?.type === 'log' && ['start', 'stop', 'diagnostics', 'recover'].includes(op)) { onLog?.(response.event); continue; }
             if (!response || typeof response !== 'object' || typeof response.ok !== 'boolean') throw new Error(diagnostic('control-ipc.877c9a98b5'));
             if (response.ok) finish(null, response.data);
-            else finish(new Error(String(response.error || 'Agent control request failed')));
+            else {
+              const error = new Error(String(response.error || 'Agent control request failed'));
+              if (op === 'stop' && response.code === 'container_removal_pending') error.code = response.code;
+              finish(error);
+            }
           }
           if (buffer.length > responseLimit) throw new Error(diagnostic('control-ipc.16b23bdbf4'));
         } catch (error) { finish(error); }
@@ -153,13 +163,15 @@ export class ControlClient {
 
   imageCache(protectedRefs) { return this.request('imageCache',{protectedRefs},60000); }
   imageCacheRemove(ids,protectedRefs) { return this.request('imageCacheRemove',{ids,protectedRefs},60000); }
+  virtualDeviceStatus() { return this.request('virtualDeviceStatus'); }
+  virtualDeviceDelete(virtualDevice, confirmId) { return this.request('virtualDeviceDelete', { virtualDevice, confirmId }, 55_000); }
   hostInfo() { return this.request('hostInfo'); }
   recover(options = {}) { return this.request('recover', {}, 120_000, options); }
-  inventory(options = {}) { return this.request('inventory', {}, DEFAULT_TIMEOUT_MS, options); }
+  inventory({ sessionId, ...options } = {}) { return this.request('inventory', { sessionId }, DEFAULT_TIMEOUT_MS, options); }
   start(sessionId, profile, adbPublicKey, onProgress, options = {}) { return this.request('start', { sessionId, profile, adbPublicKey }, 60 * 60_000, { ...options, onProgress }); }
-  diagnostics(sessionId, onLog) { return this.request('diagnostics', { sessionId }, 15_000, { onLog }); }
+  diagnostics(sessionId, onLog, signal) { return this.request('diagnostics', { sessionId }, 15_000, { onLog, signal }); }
   containerPerformance(sessionId) { return this.request('containerPerformance', { sessionId }, 5000); }
-  stop(sessionId, options = {}) { return this.request('stop', { sessionId }, 120_000, options); }
+  stop(sessionId, { captureDiagnostics, ...options } = {}) { return this.request('stop', { sessionId, captureDiagnostics }, 120_000, options); }
   setEgress(sessionId, enabled) { return this.request('setEgress', { sessionId, enabled }, 60_000); }
   networkInspector(sessionId, params) { return this.request('networkInspector', { sessionId, params }, 60_000); }
   cameraImage(sessionId, params) { return this.request('cameraImage', { sessionId, params }, 60_000); }
@@ -214,7 +226,8 @@ export async function createControlServer(control, socketPath = CONTROL_SOCKET) 
         });
       }, signal: controller.signal }))
         .then((data) => socket.end(JSON.stringify({ ok: true, data }) + '\n'))
-        .catch((error) => socket.end(JSON.stringify({ ok: false, error: error.message || 'Control operation failed' }) + '\n'));
+        .catch((error) => socket.end(JSON.stringify({ ok: false, error: error.message || 'Control operation failed',
+          code: error.code === 'container_removal_pending' ? error.code : undefined }) + '\n'));
     });
     socket.on('error', () => {});
   });

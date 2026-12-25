@@ -1,6 +1,8 @@
 import { diagnostic } from './diagnostics.js';
+import { uiMessage } from './messages.js';
 import WebSocket from 'ws';
 import { randomUUID } from 'node:crypto';
+import { encodeVideoFrame, legacyVideoJson, VIDEO_PROTOCOL } from '../../agent/src/video-wire.mjs';
 import { INPUT_MAX_AGE_MS, readInputMetadata, StreamInputError, type InputMetadata } from './stream-input.js';
 interface StreamCommands {
   hasAgent(hostId: string): boolean;
@@ -13,6 +15,7 @@ const MAX_VIEWER_MEDIA_BUFFER = 256 * 1024;
 /** Viewer transport, expiring input and media backpressure share one resource owner. */
 export class AgentStreams {
   private readonly viewers = new Map<string, Set<WebSocket>>();
+  private readonly streamStarts = new Map<string, object>();
   private readonly viewersWaitingForKeyframe = new WeakSet<WebSocket>();
   private readonly lastKeyframeRequest = new Map<string, number>();
   private readonly viewerTransports = new WeakMap<WebSocket, 'webrtc' | 'websocket'>();
@@ -70,8 +73,6 @@ export class AgentStreams {
   }
 
   addViewer(sessionId: string, hostId: string, socket: WebSocket, inputReady?: { inputEpoch: string; serverTime: number; inputMaxAgeMs: number }): void {
-    const stopping = this.streamStopTimers.get(sessionId);
-    if (stopping) { clearTimeout(stopping); this.streamStopTimers.delete(sessionId); }
     let set = this.viewers.get(sessionId);
     let viewerCount = 0;
     for (const viewers of this.viewers.values()) viewerCount += viewers.size;
@@ -79,6 +80,9 @@ export class AgentStreams {
       socket.close(1013, 'viewer limit reached');
       return;
     }
+    // A rejected viewer cannot take ownership of a scheduled capture stop.
+    const stopping = this.streamStopTimers.get(sessionId);
+    if (stopping) { clearTimeout(stopping); this.streamStopTimers.delete(sessionId); }
     if (!set) { set = new Set(); this.viewers.set(sessionId, set); }
     set.add(socket);
     this.sessionHosts.set(sessionId, hostId);
@@ -92,6 +96,7 @@ export class AgentStreams {
       current?.delete(socket);
       if (current && !current.size) {
         this.viewers.delete(sessionId);
+        this.streamStarts.delete(sessionId);
         this.lastKeyframeRequest.delete(sessionId);
         if (this.transport.hasAgent(hostId)) void this.transport.command(hostId, sessionId, 'stream-start', { relayMedia: false }).catch(() => {});
         const timer = setTimeout(() => {
@@ -139,10 +144,16 @@ export class AgentStreams {
   refreshStream(sessionId: string, hostId: string): void {
     const viewers = this.viewers.get(sessionId);
     if (!viewers?.size) return;
-    const relayMedia = [...viewers].some(viewer => viewer.readyState === WebSocket.OPEN && this.viewerTransports.get(viewer) !== 'webrtc');
-    void this.transport.command(hostId, sessionId, 'stream-start', { relayMedia }).catch(error => {
-      for (const viewer of this.viewers.get(sessionId) || []) {
-        if (viewer.readyState === WebSocket.OPEN) viewer.send(JSON.stringify({ type: 'error', message: error.message }));
+    const sockets = [...viewers];
+    const demand = {}; this.streamStarts.set(sessionId, demand);
+    const relayMedia = sockets.some(viewer => viewer.readyState === WebSocket.OPEN && this.viewerTransports.get(viewer) !== 'webrtc');
+    const binary = relayMedia && sockets.some(viewer => viewer.protocol === VIDEO_PROTOCOL && viewer.readyState === WebSocket.OPEN);
+    void this.transport.command(hostId, sessionId, 'stream-start',
+      { relayMedia, ...(binary ? { videoTransport: VIDEO_PROTOCOL } : {}) }).catch(() => {
+      if (this.stopped || this.streamStarts.get(sessionId) !== demand) return;
+      for (const viewer of sockets) {
+        if (this.streamStarts.get(sessionId) === demand && this.viewers.get(sessionId) === viewers && viewers?.has(viewer) &&
+            viewer.readyState === WebSocket.OPEN) viewer.send(JSON.stringify({ type: 'error', message: uiMessage('api.provider_unavailable') }));
       }
     });
   }
@@ -150,7 +161,7 @@ export class AgentStreams {
   relay(sessionId: string, hostId: string, message: Record<string, unknown>): void {
     const viewers = this.viewers.get(sessionId);
     if (!viewers?.size) return;
-    const json = JSON.stringify(message);
+    let json: string | undefined, packet: Buffer | undefined;
     for (const viewer of viewers) {
       if (viewer.readyState !== WebSocket.OPEN) continue;
       if (this.viewerTransports.get(viewer) === 'webrtc' &&
@@ -172,12 +183,16 @@ export class AgentStreams {
       } else if (['frame', 'audio-frame'].includes(String(message.type)) && viewer.bufferedAmount > MAX_VIEWER_MEDIA_BUFFER) {
         continue;
       }
-      viewer.send(json);
+      if (message.type === 'video-frame' && viewer.protocol === VIDEO_PROTOCOL) {
+        packet ??= encodeVideoFrame(message);
+        if (packet) { viewer.send(packet); continue; }
+      }
+      viewer.send(json ??= legacyVideoJson(message));
     }
-
   }
 
   closeSession(sessionId: string): void {
+    this.streamStarts.delete(sessionId);
     const stopping = this.streamStopTimers.get(sessionId);
     if (stopping) { clearTimeout(stopping); this.streamStopTimers.delete(sessionId); }
     this.sessionHosts.delete(sessionId); this.lastKeyframeRequest.delete(sessionId);
@@ -190,6 +205,7 @@ export class AgentStreams {
     this.streamStopTimers.clear();
     const sockets = [...this.viewers.values()].flatMap(viewers => [...viewers]);
     this.viewers.clear(); this.sessionHosts.clear(); this.lastKeyframeRequest.clear();
+    this.streamStarts.clear();
     for (const viewer of sockets) { this.clearViewerDrainPoll(viewer); viewer.terminate(); }
   }
 }

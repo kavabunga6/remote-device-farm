@@ -86,6 +86,7 @@ test('database references include disabled profiles, live removed profiles, curr
       INSERT INTO registry_settings VALUES(true,'builtin','farm.example.com');
       CREATE TABLE profiles(id text,image text,removed_at timestamptz,enabled boolean);
       CREATE TABLE sessions(profile_id text,state text,launch_image text);
+      CREATE TABLE virtual_devices(pinned_image text);
       CREATE TABLE emulator_images(repository text,tag text,digest text);
       CREATE TABLE image_prewarm_jobs(image text,state text);
       CREATE TABLE hosts(removed_at timestamptz,last_seen_at timestamptz);
@@ -96,7 +97,10 @@ test('database references include disabled profiles, live removed profiles, curr
     await db.query("INSERT INTO emulator_image_job_receipts VALUES($1,$2,'done'),($1,$3,'failed'),('other.example/rdf-emulator',$4,'done')", [repository, A, B, D]);
     await db.query("INSERT INTO image_prewarm_jobs VALUES($1,'queued'),($2,'pulling'),($3,'failed')", [repository + ':prewarm@' + D, repository + ':other@' + A, repository + ':ignore@' + B]);
     const client = { query: async (sql: string, values?: unknown[]) => db.query(sql, values) } as unknown as PoolClient;
+    const retained = repository + '@sha256:' + 'f'.repeat(64);
+    await db.query('INSERT INTO virtual_devices VALUES($1)', [retained]);
     const refs = await cleanupReferences(client);
+    assert.ok(refs.images.includes(retained));
     assert.ok(refs.images.includes(repository + '@' + A));
     assert.ok(refs.images.includes(repository + '@' + B));
     assert.ok(refs.images.includes(repository + '@sha256:' + 'e'.repeat(64)), 'immutable launch image survives later profile changes');

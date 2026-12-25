@@ -1,0 +1,7 @@
+.stream-fps {
+  margin-inline-start: auto;
+  min-width: max(87px, 5.4375rem);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.stream-fps svg { color: var(--accent); }

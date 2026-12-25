@@ -1,7 +1,7 @@
 import { uiMessage } from './messages.js';
 import { ApiError } from './http-common.js';
 
-export const MAX_NODE_SLOTS = 32;
+export const MAX_NODE_SLOTS = 128;
 export type SlotMode = 'manual' | 'dynamic';
 export type NodePolicy = { revision: number; slots: number; slotCpu: number; slotMemoryMb: number };
 
@@ -32,6 +32,13 @@ export function parseNodeSettings(input: Record<string, unknown>, current: HostR
     slotMode: mode as SlotMode, manualSlots, slotCpu, slotMemoryMb, disabled };
 }
 
+// A v1 policy agent without a reported limit accepts at most 32 slots.
+export function nodeSlotLimit(row: HostRow, dynamic: boolean): number {
+  const metrics = row.metrics as HostRow | undefined;
+  const maximum = boundedInteger(metrics?.maxNodeSlots, 1, MAX_NODE_SLOTS) ?? 32;
+  return dynamic ? Math.min(maximum, boundedInteger(metrics?.dynamicSlotLimit, 1, MAX_NODE_SLOTS) ?? 32) : maximum;
+}
+
 export function desiredNodePolicy(row: HostRow): NodePolicy {
   const slotCpu = boundedInteger(row.slot_cpu, 1, 16) ?? 4;
   const slotMemoryMb = boundedInteger(row.slot_memory_mb, 1024, 65536) ?? 4096;
@@ -43,8 +50,8 @@ export function desiredNodePolicy(row: HostRow): NodePolicy {
       const memoryMb = boundedInteger(metrics.memoryAllocatableMb ?? metrics.memoryTotalMb, 1024, 1_000_000_000) ?? 0;
       const cpuForFarm = Math.max(0, cpu - Math.max(1, Math.ceil(cpu * 0.2)));
       const memoryForFarm = Math.max(0, memoryMb - Math.ceil(memoryMb * 0.2));
-      slots = Math.min(Math.floor(cpuForFarm / slotCpu), Math.floor(memoryForFarm / slotMemoryMb), MAX_NODE_SLOTS);
-    } else slots = boundedInteger(row.manual_slots, 0, MAX_NODE_SLOTS) ?? 1;
+      slots = Math.min(Math.floor(cpuForFarm / slotCpu), Math.floor(memoryForFarm / slotMemoryMb), nodeSlotLimit(row, true));
+    } else slots = Math.min(boundedInteger(row.manual_slots, 0, MAX_NODE_SLOTS) ?? 1, nodeSlotLimit(row, false));
   }
   return { revision: boundedInteger(row.policy_revision, 0, 1_000_000_000) ?? 0,
     slots, slotCpu, slotMemoryMb };

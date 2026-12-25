@@ -203,6 +203,21 @@ test('all direct input rejections use input-error and release only their control
 });
 
 
+test('pong follows SCTP receive, uses send time, and cannot outlive the peer', async t => {
+  const f = fixture(t);
+  await f.offer(); const dc = channel(); f.pcs[0].onDataChannel.emit(dc);
+  const ping = id => dc.onMessage.emit(JSON.stringify({ type: 'ping', id }));
+  ping('first');
+  assert.equal(dc.sent.at(-1).type, 'ready');
+  f.setNow(100005);
+  await until(() => dc.sent.at(-1).type === 'pong');
+  assert.deepEqual(dc.sent.at(-1), { type: 'pong', id: 'first', serverTime: 100005 });
+  ping('late');
+  await f.rtc.close(SESSION, PEER);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(dc.sent.filter(m => m.type === 'pong').length, 1);
+});
+
 test('lease activity counts only successful device inputs, never pings, client sequence values or failed actions', async t => {
   let fail = false;
   const f = fixture(t, {input: async () => {if (fail) throw new Error('rejected');}});
@@ -219,6 +234,56 @@ test('lease activity counts only successful device inputs, never pings, client s
   assert.deepEqual(f.rtc.renew(SESSION, PEER), {renewed: true, inputActivity: 1});
 });
 
+
+test('control readiness preserves the first keyframe and queued deltas even across repeated connected events', async t => {
+  const gate = deferred();
+  const f = fixture(t, {peer: () => ({send: () => gate.promise})});
+  t.after(() => gate.resolve()); await f.offer();
+  const peer = f.rtc.peers.get(PEER), pc = f.pcs[0];
+  pc.connectionStateChange.emit('connected');
+  f.rtc.publish(frame(true));
+  f.rtc.publish(frame(false, 1030000));
+  pc.onDataChannel.emit(channel());
+  pc.connectionStateChange.emit('connected');
+  assert.equal(peer.videoQueue.length, 1);
+  assert.equal(f.keyframes.length, 1);
+  gate.resolve(); await until(() => !peer.videoBusy);
+  assert.equal(peer.needsKeyframe, false);
+  assert.equal(pc.packets.filter(value => value.packet.header.marker).length, 2);
+  f.setNow(101100);
+  pc.connectionStateChange.emit('connected');
+  assert.equal(f.keyframes.length, 1);
+  assert.equal(peer.needsKeyframe, false);
+  pc.connectionState = 'disconnected'; pc.connectionStateChange.emit('disconnected');
+  pc.connectionState = 'connected'; pc.connectionStateChange.emit('connected');
+  assert.equal(f.keyframes.length, 2);
+  assert.equal(peer.needsKeyframe, true);
+  f.rtc.publish(frame(false, 1060000));
+  assert.equal(pc.packets.filter(value => value.packet.header.marker).length, 2);
+  f.rtc.publish(frame(true, 1090000)); await until(() => !peer.videoBusy);
+  assert.equal(peer.needsKeyframe, false);
+});
+
+test('an additional RTC subscriber waits for its own first keyframe without stalling the active viewer', async t => {
+  const f = fixture(t);
+  await f.offer();
+  f.rtc.publish(frame(true));
+  await until(() => !f.rtc.peers.get(PEER).videoBusy);
+  f.pcs[0].onDataChannel.emit(channel());
+  assert.equal(f.keyframes.length, 0);
+  const other = '22222222-2222-3333-4444-555555555555';
+  await f.offer(false, other);
+  f.pcs[1].onDataChannel.emit(channel());
+  f.pcs[1].connectionStateChange.emit('connected');
+  f.rtc.publish(frame(false, 1030000));
+  await until(() => !f.rtc.peers.get(PEER).videoBusy);
+  const counts = () => f.pcs.map(pc => pc.packets.filter(value => value.packet.header.marker).length);
+  assert.deepEqual(counts(), [2, 0]);
+  assert.equal(f.keyframes.length, 1);
+  f.rtc.publish(frame(true, 1060000));
+  await until(() => [...f.rtc.peers.values()].every(peer => !peer.videoBusy));
+  assert.deepEqual(counts(), [3, 1]);
+});
 
 test('a receiver PLI during an in-flight delta survives completion of that older frame', async t => {
   const gate = deferred(); let hold = false;

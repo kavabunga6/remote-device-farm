@@ -6,7 +6,16 @@ import { protoBytes, protoFields } from './emulator-rtc-signaling.mjs';
 
 function event() { const handlers = []; return { subscribe: fn => handlers.push(fn), emit: (...args) => handlers.forEach(fn => fn(...args)) }; }
 const key = Buffer.from([0x10, 0, 0, 0x9d, 1, 0x2a, 0x38, 4, 0x60, 9, 42]);
-function fixture(options = {}) {
+const landscapeKey = Buffer.from(key);
+landscapeKey.writeUInt16LE(2400, 6);
+landscapeKey.writeUInt16LE(1080, 8);
+const delta = Buffer.from([1, 42]);
+function pngSeed(width, height) {
+  const dimension = value => [128 | (value & 127), value >> 7];
+  return Buffer.concat([protoBytes(1, Buffer.from([24, ...dimension(width), 32, ...dimension(height)])),
+    protoBytes(4, Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))]);
+}
+function fixture({ sdp = 'm=video 9 RTP/AVP 96\r\na=ssrc:42\r\n', ...options } = {}) {
   const messages = [], inputs = [], geometry = [], rpc = [];
   let ready, rotation = 0, failPaste = false, closed = 0;
   const answered = new Promise(resolve => { ready = resolve; });
@@ -24,15 +33,30 @@ function fixture(options = {}) {
       if (failPaste && method === 'sendKey' && bytes.includes(Buffer.from('v'))) throw new Error('paste failed');
       return Buffer.alloc(0);
     }, setGeometry: g => geometry.push(g), sendTouch: p => { inputs.push(p); return true; }, releaseInput: async () => {}, close: async () => { closed++; } };
-  const signaling = { start: async receive => receive({ type: 'offer', sdp: 'a=ssrc:42\r\n' }),
-    snapshot: async () => Buffer.concat([protoBytes(1, Buffer.from([24, 0xe0, 3, 32, 0x80, 6])), protoBytes(4, Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))]),
+  const signaling = { start: async receive => receive({ type: 'offer', sdp }),
+    snapshot: async () => pngSeed(480, 768),
     send: async () => ready(), close: async () => { closed++; } };
   const stream = new NativeEmulatorStream({ sessionId: 'native-test', serial: 'rdf-11111111-1111-4111-8111-111111111111:5555',
     emit: message => messages.push(message), createPeer: () => pc, createSignaling: () => signaling, createTouch: () => control, ...options });
   let seq = 0;
-  const frame = (timestamp = 0, data = key) => track.onReceiveRtp.emit({ header: { timestamp, sequenceNumber: seq++, marker: true }, payload: Buffer.concat([Buffer.from([0x10]), data]) });
+  const frame = (timestamp = 0, data = key, ssrc = 42) => track.onReceiveRtp.emit({ header: { timestamp, sequenceNumber: seq++, marker: true, ssrc }, payload: Buffer.concat([Buffer.from([0x10]), data]) });
   return { stream, answered, pc, frame, messages, inputs, geometry, rpc, control, closed: () => closed, rotation: value => { rotation = value; }, failPaste: () => { failPaste = true; } };
 }
+
+test('native keyframe requests use video SDP before RTP and follow the video source afterwards', async () => {
+  let now = 0;
+  const f = fixture({ now: () => now, sdp: 'm=audio 9 RTP/AVP 111\r\na=ssrc:7 cname:audio\r\nm=video 9 RTP/AVP 96\r\na=ssrc:42 cname:video\r\n' });
+  const starting = f.stream.start(); await f.answered;
+  const requested = [];
+  f.stream.videoReceiver.sendRtcpPLI = async ssrc => { requested.push(ssrc); };
+  f.stream.requestKeyframe();
+  f.frame(0, key, 74);
+  await starting;
+  now += 600;
+  f.stream.requestKeyframe();
+  assert.deepEqual(requested, [42, 74]);
+  await f.stream.close();
+});
 
 test('an advertised audio track does not claim playback; missing Opus uses a stable fallback source', async () => {
   const f = fixture({ audioEnabled: true });
@@ -146,8 +170,103 @@ test('a static screen receives one native PNG seed, then switches to the unchang
   await f.stream.snapshot(); await starting;
   assert.deepEqual(f.messages.map(m => m.type), ['video-config', 'frame']);
   assert.equal(f.messages[1].mime, 'image/png');
+  assert.deepEqual([f.messages[1].width, f.messages[1].height], [480, 768]);
   f.frame(); assert.equal(f.messages.at(-1).codec, 'vp8');
   assert.equal(f.messages.filter(m => m.type === 'frame').length, 1);
+  await f.stream.close();
+});
+
+test('a scaled PNG after idle uses VP8 touch coordinates and rechecks even a half turn', async t => {
+  let now = 0;
+  const f = fixture({ now: () => now }); t.after(() => f.stream.close());
+  const starting = f.stream.start(); await f.answered; f.frame(); await starting;
+  f.stream.signaling.snapshot = async () => pngSeed(461, 1024);
+  now += 1100;
+  await f.stream.snapshot();
+  const seed = f.messages.at(-1);
+  assert.equal(seed.type, 'frame');
+  assert.deepEqual([seed.width, seed.height], [1080, 2400]);
+  for (const rotation of [0, 2]) {
+    f.rotation(rotation);
+    for (const action of ['down', 'up']) {
+      await f.stream.touch({ action, pointerId: 0, x: seed.width / 2, y: seed.height / 2 });
+      assert.deepEqual(f.inputs.at(-1), { action, pointerId: 0, x: 540, y: 1200, width: 1080, height: 2400 });
+    }
+    assert.equal(f.geometry.at(-1).rotation, rotation);
+  }
+  f.frame(3000, delta);
+  assert.equal(f.messages.at(-1).type, 'video-frame');
+  assert.equal(f.messages.at(-1).keyframe, false);
+});
+
+test('rotation drops a mismatched seed and a pending old-viewport down until fresh VP8 dimensions arrive', async t => {
+  let now = 0;
+  const f = fixture({ now: () => now }); t.after(() => f.stream.close());
+  const starting = f.stream.start(); await f.answered; f.frame(); await starting;
+  f.stream.signaling.snapshot = async () => pngSeed(1024, 461);
+  now += 1100;
+  await f.stream.snapshot();
+  assert.equal(f.messages.some(message => message.type === 'frame'), false);
+  assert.equal(f.stream.videoConfig.width, 1080);
+  const rpc = f.control.rpc;
+  f.control.rpc = async (...args) => { f.rotation(1); f.frame(3000, landscapeKey); return rpc(...args); };
+  await assert.rejects(f.stream.touch({ action: 'down', x: 540, y: 1200, pointerId: 0 }));
+  assert.deepEqual(f.inputs, []);
+  f.control.rpc = rpc;
+  now += 1100;
+  await f.stream.snapshot();
+  const seed = f.messages.at(-1);
+  assert.equal(seed.type, 'frame');
+  assert.deepEqual([seed.width, seed.height], [2400, 1080]);
+  await f.stream.touch({ action: 'down', pointerId: 0, x: 1200, y: 540 });
+  assert.equal(f.geometry.at(-1).rotation, 1);
+  assert.equal(f.inputs.at(-1).width, 2400);
+});
+
+test('a late PNG cannot overwrite a newer VP8 redraw even after the screen goes idle again', async t => {
+  let now = 0;
+  const f = fixture({ now: () => now }); t.after(() => f.stream.close());
+  const starting = f.stream.start(); await f.answered; f.frame(); await starting;
+  now += 1100;
+  let finish;
+  f.stream.signaling.snapshot = () => new Promise(resolve => { finish = resolve; });
+  const seed = f.stream.snapshot();
+  f.frame(3000, delta);
+  now += 1100;
+  finish(pngSeed(461, 1024)); await seed;
+  assert.equal(f.messages.at(-1).type, 'video-frame');
+  assert.equal(f.messages.at(-1).keyframe, false);
+});
+
+test('a new viewer asks for a PLI without interrupting existing deltas, while source loss still requires a keyframe', async t => {
+  let allowed = true;
+  const f = fixture({ canEmitVideo: () => allowed }); t.after(() => f.stream.close());
+  const starting = f.stream.start(); await f.answered; f.frame(); await starting;
+  const requests = [];
+  f.stream.videoReceiver.sendRtcpPLI = async ssrc => { requests.push(ssrc); };
+  f.stream.resendConfig(true);
+  f.frame(3000, delta);
+  assert.deepEqual(requests, [42]);
+  assert.equal(f.messages.at(-1).keyframe, false);
+  allowed = false;
+  f.frame(6000, delta);
+  allowed = true;
+  f.stream.resendConfig(true);
+  const count = f.messages.length;
+  f.frame(9000, delta);
+  assert.equal(f.messages.length, count);
+  f.frame(12000);
+  assert.equal(f.messages.at(-1).keyframe, true);
+});
+
+test('a stale touch is rejected if the orientation sample consumes its deadline', async () => {
+  let now = 1000;
+  const f = fixture({ now: () => now });
+  const starting = f.stream.start(); await f.answered; f.frame(); await starting;
+  const rpc = f.control.rpc;
+  f.control.rpc = (...args) => { now += 60; return rpc(...args); };
+  await assert.rejects(f.stream.touch({ action: 'down', x: 10, y: 20, pointerId: 0, inputDeadline: 1050 }));
+  assert.equal(f.inputs.length, 0);
   await f.stream.close();
 });
 

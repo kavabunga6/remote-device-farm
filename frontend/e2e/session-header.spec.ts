@@ -1,3 +1,4 @@
+import { selectDeviceView, openDeviceActions } from './device-workspace';
 import { expect, test } from '@playwright/test';
 import { writeFileSync } from 'node:fs';
 
@@ -21,10 +22,10 @@ for (const [width, height, theme, scale] of [[1366, 768, 'light', 1], [1920, 108
     await expect(page.getByRole('button', { name: 'Включить или выключить звук Android', exact: true })).toBeEnabled();
     await page.evaluate(() => document.fonts.ready);
     await expect(page.locator('.session-media-badge[data-media=video]')).toHaveAttribute('data-state', 'live');
-    await expect(page.locator('.session-media-badge[data-media=audio]')).toHaveAttribute('data-state', 'waiting');
+    await expect(page.locator('.device-audio[data-media=audio]')).toHaveAttribute('data-state', 'waiting');
     await page.screenshot({ path: `../.tmp-ui/media-status/${width}-${theme}-${scale}-initial.png` });
-    const geometry = await page.locator('.session-heading').evaluate(element => {
-      const selectors = ['.session-title-row','.session-status-row','.session-status-items','.status-badge','.session-media-status','.session-media-badge[data-media=video]','.session-media-badge[data-media=audio]','.adb-title-badge','.session-metadata','.workspace-mode-bar'];
+    const geometry = await page.locator('.session-layout').evaluate(element => {
+      const selectors = ['.session-title-row','.device-status','.device-identity','.stream-fps','.device-audio','.session-media-badge[data-media=video]','.adb-title-badge','.session-metadata','.workspace-mode-bar'];
       return Object.fromEntries(selectors.map(selector => {
         const node = element.querySelector(selector)!; const rect = node.getBoundingClientRect();
         return [selector, { x:rect.x,y:rect.y,width:rect.width,height:rect.height }];
@@ -42,16 +43,19 @@ for (const [width, height, theme, scale] of [[1366, 768, 'light', 1], [1920, 108
       return Math.max(...heights) - Math.min(...heights);
     })).toBeLessThanOrEqual(1);
     if (width > 650) await expect.poll(() => header.evaluate(el => el.getBoundingClientRect().height)).toBeLessThanOrEqual(74 * scale);
-    if (width > 650) await expect.poll(() => page.evaluate(() => {
-      const status = document.querySelector('.session-heading .status-badge')!.getBoundingClientRect();
-      const modes = document.querySelector('.workspace-mode-bar')!.getBoundingClientRect();
-      const header = document.querySelector('.session-heading')!.getBoundingClientRect();
-      const badges = [...document.querySelectorAll('.session-status-items .session-badge')].map(el => el.getBoundingClientRect());
-      const centers = badges.map(rect => rect.top + rect.height / 2);
-      return Math.max(Math.max(...centers) - Math.min(...centers), Math.max(...badges.map(rect => rect.height)) - Math.min(...badges.map(rect => rect.height)), Math.abs(status.top + status.height / 2 - modes.top - modes.height / 2), Math.abs(header.right - modes.right));
+    await expect.poll(() => page.evaluate(() => {
+      const align = (selectors: string) => {
+        const rects = Array.from(document.querySelectorAll(selectors), el => el.getBoundingClientRect());
+        const spread = (values: number[]) => Math.max(...values) - Math.min(...values);
+        return Math.max(spread(rects.map(rect => rect.top)), spread(rects.map(rect => rect.bottom)), spread(rects.map(rect => rect.height)));
+      };
+      return Math.max(align('.back-link,.workspace-mode-buttons,.session-options,.session-top-actions > .button'),
+        align('.workspace-mode-buttons > button'), align('.device-status .session-badge,.device-identity,.stream-fps'),
+        innerWidth > 650 ? align('.device-status,.session-tool-tabs-strip') : 0);
     })).toBeLessThanOrEqual(1);
 
     for (const name of ['Экран', 'Инструменты', 'Рядом']) {
+      if (name !== 'Рядом') await modes.locator('.workspace-quick-views').click();
       await modes.getByRole('button', { name, exact: true }).click();
       await expect(page.getByRole('heading', { level: 1 })).toBeInViewport();
       if (width > 650) await expect.poll(() => page.evaluate(() => {
@@ -80,12 +84,29 @@ for (const [width, height, theme, scale] of [[1366, 768, 'light', 1], [1920, 108
     await page.locator('.session-metadata summary').click();
     await expect(page.locator('.session-metadata-body')).toContainText('Трансляция');
     await expect(page.locator('.session-metadata-body')).toContainText('Звук');
+    const metadata = (await page.locator('.session-metadata-body').boundingBox())!;
+    const heading = (await header.boundingBox())!;
+    expect(metadata.y).toBeGreaterThanOrEqual(heading.y + heading.height);
+    expect(metadata.x + metadata.width).toBeLessThanOrEqual(heading.x + heading.width + 1);
     expect(await page.locator('.workspace-grid').evaluate(el => el.getBoundingClientRect().top)).toBe(before);
     await page.locator('.session-metadata summary').click();
+    await openDeviceActions(page);
     await page.getByRole('button', { name: 'Переименовать сессию' }).click();
     await expect(page.getByRole('textbox', { name: 'Название сессии', exact: true })).toBeInViewport();
     if (width > 650) expect(await header.evaluate(el => el.getBoundingClientRect().height)).toBeLessThanOrEqual(74 * scale);
     await page.getByRole('textbox', { name: 'Название сессии', exact: true }).press('Escape');
+
+    const connection = page.locator('.session-media-badge[data-media=video]');
+    if (width > 650) await connection.click();
+    else await connection.press('Enter');
+    const transport = page.locator('#session-transport');
+    await expect(transport).toBeVisible();
+    await expect(transport).toBeInViewport({ ratio: 1 });
+    await expect(transport).toHaveCSS('appearance', 'none');
+    await expect(transport).toHaveCSS('background-image', /linear-gradient/);
+    expect(await transport.evaluate(el => parseFloat(getComputedStyle(el).paddingInlineEnd))).toBeGreaterThanOrEqual(40);
+    await page.keyboard.press('Escape');
+    await expect(transport).toBeHidden();
   });
 }
 
@@ -101,7 +122,7 @@ test('a saved bottom dock opens Side by Side and Desk can become default', async
   const defaultButton = layout.locator('.workspace-default-view');
   await expect(layout).toHaveAttribute('data-workspace-mode', 'split');
   await expect(defaultButton).toHaveAttribute('aria-pressed', 'true');
-  await layout.getByRole('button', { name: 'Инструменты', exact: true }).click();
+  await selectDeviceView(page, 'tools');
   await expect(layout).toHaveAttribute('data-workspace-mode', 'tools');
   await expect(defaultButton).toBeDisabled();
 
@@ -134,6 +155,7 @@ test('ADB settings keep connection commands accessible from the compact header',
   await expect(menu.locator('.adb-copy-command')).toContainText('Скопировано');
   await menu.getByRole('button', { name: 'Закрыть настройки ADB' }).click();
   await expect(menu).toHaveCount(0);
+  await openDeviceActions(page);
   await page.getByRole('button', { name: /Поделиться/ }).click();
   await expect(page.getByRole('dialog', { name: 'Доступ к сессии' })).toBeVisible();
 });
@@ -192,7 +214,7 @@ test('Android mute sends its key while stream audio uses the audio API', async (
   await androidMute.click();
   await expect.poll(() => inputs).toEqual([expect.objectContaining({ type: 'input', kind: 'key', keyCode: 164, epoch: expect.any(String), seq: 1, deadline: expect.any(Number) })]);
   expect(audioRequests).toEqual([]);
-  const audio = page.locator('.session-media-badge[data-media=audio]');
+  const audio = page.locator('.device-audio[data-media=audio]');
   await expect(audio).toHaveAttribute('data-state', 'disabled');
   await page.getByRole('button', { name: 'Включить звук трансляции', exact: true }).click();
   await expect.poll(() => audioRequests).toEqual([{ enabled: true }]);

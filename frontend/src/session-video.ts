@@ -16,6 +16,24 @@ const KEYFRAME_REQUEST_INTERVAL_MS = 1000;
 
 /** Owns one connection's image and encoded video decoder resources. */
 export class SessionVideo {
+  static readonly protocol = 'rdf.video.v1';
+
+  // This transport only accepts encoded video. Keep metadata, audio and input
+  // on the JSON path, and never reconstruct a command from a binary frame.
+  static readFrame(packet: ArrayBuffer, sessionId: string) {
+    if (!(packet instanceof ArrayBuffer) || packet.byteLength <= 49) return;
+    const header = new DataView(packet);
+    if (header.getUint32(0) !== 0x52444656) return;
+    const flags = header.getUint8(4), offset = flags & 4 ? 85 : 49;
+    if (flags > 7 || packet.byteLength <= offset || packet.byteLength - offset > 9_000_000) return;
+    const id = String.fromCharCode(...new Uint8Array(packet, 13, 36));
+    const timestamp = Number(header.getBigUint64(5));
+    if (id !== sessionId || !Number.isSafeInteger(timestamp)) return;
+    const generation = flags & 4 ? String.fromCharCode(...new Uint8Array(packet, 49, 36)) : undefined;
+    if (generation !== undefined && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(generation)) return;
+    return { message: { type: 'video-frame', sessionId: id, generation, timestamp, keyframe: Boolean(flags & 1),
+      codec: flags & 2 ? 'vp8' : 'h264' }, bytes: new Uint8Array(packet, offset) };
+  }
   private decoder: VideoDecoder | null = null;
   private configBytes: Uint8Array | null = null;
   private configKey: string | null = null;
@@ -33,10 +51,10 @@ export class SessionVideo {
     this.pendingSince = null;
     this.lastKeyframeRequestAt = -Infinity;
   }
-  handle(message: StreamMessage): void {
+  handle(message: StreamMessage, bytes?: Uint8Array<ArrayBuffer>): void {
     if (message.type === 'frame') this.image(message);
     else if (message.type === 'video-config') this.configure(message);
-    else if (message.type === 'video-frame') this.decode(message);
+    else if (message.type === 'video-frame') this.decode(message, bytes);
   }
   private image(message: StreamMessage): void {
     if (!message.data) return;
@@ -74,13 +92,15 @@ export class SessionVideo {
       const width = frame.displayWidth || frame.codedWidth, height = frame.displayHeight || frame.codedHeight;
       if (canvas.width !== width) canvas.width = width;
       if (canvas.height !== height) canvas.height = height;
-      canvas.getContext('2d')?.drawImage(frame, 0, 0, width, height);
+      const context = canvas.getContext('2d');
+      if (!context) { this.owner.fail(t('ui.6afd1f9a6d5d'), true); return; }
+      context.drawImage(frame, 0, 0, width, height);
       this.owner.frame('video', width, height, this.config?.codec === 'vp8' ? 'native' : 'scrcpy');
     } catch (error) { this.owner.fail(t('copy.session-video.3f00f5e6', { p0: errorText(error) })); }
     finally { frame.close(); }
   }
-  private decode(message: StreamMessage): void {
-    if (!message.data || this.decoder?.state !== 'configured') return;
+  private decode(message: StreamMessage, bytes?: Uint8Array<ArrayBuffer>): void {
+    if ((!bytes && !message.data) || this.decoder?.state !== 'configured') return;
     try {
       const now = performance.now();
       // Accepted chunks can leave the decode queue before the decoder produces a frame.
@@ -99,7 +119,7 @@ export class SessionVideo {
         this.decoder.reset(); this.decoder.configure(this.config);
         this.dropping = false; this.pendingSince = null;
       }
-      const packet = decodeBase64(message.data);
+      const packet = bytes ?? decodeBase64(message.data!);
       this.pendingSince ??= now;
       this.decoder.decode(new EncodedVideoChunk({ type: message.keyframe ? 'key' : 'delta', timestamp: message.timestamp ?? 0,
         data: message.keyframe && this.configBytes ? joinBytes(this.configBytes, packet) : packet }));

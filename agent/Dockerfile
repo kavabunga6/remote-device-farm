@@ -22,7 +22,8 @@ RUN mkdir -p /opt/scrcpy \
 
 RUN groupadd --gid 10001 rdf \
     && useradd --uid 10001 --gid 10001 --home-dir /home/agent --create-home --shell /usr/sbin/nologin rdf \
-    && mkdir -p /home/agent/.android /run/agent-control \
+    && mkdir -p /home/agent/.android /run/agent-control /var/lib/rdf-transfers \
+    && chown 10001:10001 /var/lib/rdf-transfers && chmod 0700 /var/lib/rdf-transfers \
     && chown -R 10001:10001 /home/agent/.android \
     && chown 0:10001 /run/agent-control \
     && chmod 0770 /run/agent-control

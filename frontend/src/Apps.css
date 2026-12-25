@@ -18,7 +18,8 @@
 .apps-uploads li.is-error .apps-upload-note{color:var(--error);font-weight:600}
 .apps-uploads progress{width:40%;accent-color:var(--accent)}
 .apps-result{padding:10px 12px;border-radius:10px;background:var(--accent-soft);color:var(--accent-strong);border:1px solid color-mix(in srgb,var(--accent) 35%,transparent);font-size:0.8438rem;font-weight:600}
-.apps-error{padding:10px 12px;font-size:0.8438rem}
+.apps-error{padding:10px 12px;font-size:0.8438rem;overflow-wrap:anywhere}
+.apps-error strong+div{margin-top:4px}
 .apps-hint,.apps-empty{margin:0;font-size:0.8438rem;color:#7f938d;line-height:1.5}
 .apps-empty{padding:22px 12px;text-align:center;border:1px dashed #cdd9d6;border-radius:12px}
 .apps-item{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid #dbe6e3;border-radius:12px;background:#fff}

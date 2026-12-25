@@ -100,7 +100,7 @@ export class WebRtcManager {
       iceUseIpv6: false, iceUseTcp: false, bundlePolicy: 'max-bundle', maxMessageSize: 8192,
     });
     const peer = { pc, peerId, sessionId, serial, canControl: canControl === true, closed: false,
-      lastLease: this.now(), lastControl: this.now(), inputActivity: 0, needsKeyframe: true, lastKeyframeAt: 0, keyframeRequestRevision: 0,
+      lastLease: this.now(), lastControl: this.now(), inputActivity: 0, needsKeyframe: true, lastKeyframeAt: -Infinity, keyframeRequestRevision: 0,
       videoSeq: randomInt(65536), audioSeq: randomInt(65536), windowAt: this.now(), count: 0,
       videoBusy: false, audioBusy: false, videoGeneration: 0, videoQueue: [], audioQueue: [],
       lastVideoTimestamp: null, lastAudioTimestamp: null, audioNextTimestamp: null, audioGeneration: 0, channel: null };
@@ -123,7 +123,13 @@ export class WebRtcManager {
       peer.videoSender.onPictureLossIndication.subscribe(() => this.requestKeyframe(peer));
       pc.onDataChannel.subscribe(channel => this.bindControl(peer, channel));
       pc.connectionStateChange.subscribe(state => {
-        if (state === 'connected') { peer.lastControl = this.now(); this.requestKeyframe(peer); }
+        if (state === 'connected') { peer.lastControl = this.now(); this.bootstrapVideo(peer); }
+        else if (state === 'disconnected') {
+          // A real media gap needs a fresh reference chain on reconnection.
+          peer.videoGeneration++;
+          peer.videoQueue.length = 0;
+          peer.needsKeyframe = true;
+        }
         else if (state === 'failed' || state === 'closed') void this.closePeer(peer);
       });
       await timeout((async () => {
@@ -156,7 +162,7 @@ export class WebRtcManager {
     const ready = () => {
       peer.lastControl = this.now();
       this.send(peer, { type: 'ready', inputEpoch: peer.peerId, serverTime: this.now(), inputMaxAgeMs: INPUT_MAX_AGE_MS });
-      this.requestKeyframe(peer);
+      this.bootstrapVideo(peer);
     };
     channel.stateChange.subscribe(state => {
       if (state === 'open') ready();
@@ -174,7 +180,14 @@ export class WebRtcManager {
       peer.lastControl = this.now();
       if (message.type === 'ping') {
         if (typeof message.id === 'string' && message.id.length <= 80 || Number.isSafeInteger(message.id)) {
-          this.send(peer, { type: 'pong', id: message.id, serverTime: this.now() });
+          // Let werift finish processing this SCTP packet (including its SACK)
+          // before sending application data. A synchronous first pong can be
+          // delivered only after a retransmission. Input dispatch stays direct.
+          const id = message.id;
+          setImmediate(() => {
+            if (!peer.closed && this.now() - peer.lastLease <= LEASE_MS)
+              this.send(peer, { type: 'pong', id, serverTime: this.now() });
+          });
         }
         return;
       }
@@ -204,10 +217,26 @@ export class WebRtcManager {
     if (!peer.closed && peer.channel?.readyState === 'open' && peer.channel.bufferedAmount < 32 * 1024) peer.channel.send(JSON.stringify(data));
   }
 
+  hasPendingKeyframe(peer) {
+    return (peer.videoBusy && peer.videoSendingKeyframe &&
+      peer.videoSendingGeneration === peer.videoGeneration && peer.videoSendingRevision === peer.keyframeRequestRevision) ||
+      peer.videoQueue.some(item => item.event.keyframe);
+  }
+
+  bootstrapVideo(peer) {
+    // ICE connected and control ready can race the first IDR. Neither event
+    // reports a loss, so never invalidate an in-flight or delivered keyframe.
+    if (peer.pc.connectionState === 'connected' && peer.needsKeyframe && !this.hasPendingKeyframe(peer)) this.probeKeyframe(peer);
+  }
+
   requestKeyframe(peer) {
     peer.needsKeyframe = true;
     peer.videoQueue.length = 0;
     peer.keyframeRequestRevision++;
+    this.probeKeyframe(peer);
+  }
+
+  probeKeyframe(peer) {
     if (this.now() - peer.lastKeyframeAt < 1000) return;
     peer.lastKeyframeAt = this.now();
     Promise.resolve(this.streams.requestKeyframe(peer.sessionId, peer.serial)).catch(() => {});
@@ -278,7 +307,8 @@ export class WebRtcManager {
     const limits = MEDIA_LIMITS[kind];
     const queue = peer[`${kind}Queue`];
     const timestampKey = kind === 'video' ? 'lastVideoTimestamp' : 'lastAudioTimestamp';
-    const bytes = typeof event.data === 'string' ? Buffer.byteLength(event.data, 'base64') : 0;
+    const bytes = Buffer.isBuffer(event.data) ? event.data.length :
+      typeof event.data === 'string' ? Buffer.byteLength(event.data, 'base64') : 0;
     const position = kind === 'video' ? event.timestamp : event.audioSamplePosition;
     if (!Number.isSafeInteger(position) || position < 0 || !bytes || bytes > limits.bytes ||
         (peer[timestampKey] != null && position <= peer[timestampKey])) {
@@ -294,10 +324,7 @@ export class WebRtcManager {
           queue.reduce((sum, item) => sum + item.bytes, bytes) > limits.bytes)) this.invalidateVideo(peer);
       // An in-flight or queued IDR may establish the dependency chain once
       // sent. After PLI/config/overflow its revision no longer qualifies.
-      const keyframeAhead = (peer.videoBusy && peer.videoSendingKeyframe &&
-        peer.videoSendingGeneration === peer.videoGeneration && peer.videoSendingRevision === peer.keyframeRequestRevision) ||
-        queue.some(item => item.event.keyframe);
-      if (peer.needsKeyframe && !event.keyframe && !keyframeAhead) { this.requestKeyframe(peer); return; }
+      if (peer.needsKeyframe && !event.keyframe && !this.hasPendingKeyframe(peer)) { this.probeKeyframe(peer); return; }
     } else {
       // Preserve short bursts; when congested retain only still-fresh audio.
       // Audio packets are independently decodable, unlike dependent P frames.
@@ -338,7 +365,7 @@ export class WebRtcManager {
     try {
       const sender = peer[`${kind}Sender`];
       if (!sender.codec || peer.closed) return;
-      let bytes = Buffer.from(event.data, 'base64');
+      let bytes = Buffer.isBuffer(event.data) ? event.data : Buffer.from(event.data, 'base64');
       if (kind === 'video' && event.keyframe) {
         const config = this.videoConfigs.get(peer.sessionId);
         if (config?.data) bytes = Buffer.concat([Buffer.from(config.data, 'base64'), bytes]);

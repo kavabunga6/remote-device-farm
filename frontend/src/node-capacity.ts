@@ -5,6 +5,11 @@ import type { Host, NodeSettingsInput, Profile } from './api';
 const boundedInteger = (value: unknown, min: number, max: number) =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= max ? value : null;
 
+export function nodeSlotLimit(host: Host, dynamic: boolean) {
+  const maximum = boundedInteger(host.maxNodeSlots, 1, 128) ?? 32;
+  return dynamic ? Math.min(maximum, boundedInteger(host.dynamicSlotLimit, 1, 128) ?? 32) : maximum;
+}
+
 export function previewNodeCapacity(host: Host, settings: Partial<NodeSettingsInput>) {
   // Mirrors desiredNodePolicy on the server. Use total allocatable capacity,
   // not the changing free memory figure; existing sessions are never evicted.
@@ -14,14 +19,17 @@ export function previewNodeCapacity(host: Host, settings: Partial<NodeSettingsIn
   const memoryBudgetMb = Math.max(0, memoryMb - Math.ceil(memoryMb * .2));
   const slotCpu = boundedInteger(settings.slotCpu ?? host.slotCpu, 1, 16);
   const slotMemoryMb = boundedInteger(settings.slotMemoryMb ?? host.slotMemoryMb, 1024, 65536);
-  const manualSlots = boundedInteger(settings.manualSlots ?? host.manualSlots, 0, 32);
+  const manualSlots = boundedInteger(settings.manualSlots ?? host.manualSlots, 0, nodeSlotLimit(host, false));
   const dynamic = (settings.slotMode ?? host.slotMode) === 'dynamic';
   if (slotCpu === null || slotMemoryMb === null || (!dynamic && manualSlots === null)) return null;
   const cpuSlots = Math.floor(cpuBudget / slotCpu);
   const memorySlots = Math.floor(memoryBudgetMb / slotMemoryMb);
-  let slots = dynamic ? Math.min(cpuSlots, memorySlots, 32) : manualSlots!;
+  const cap = nodeSlotLimit(host, true);
+  let slots = dynamic ? Math.min(cpuSlots, memorySlots, cap) : manualSlots!;
   const limit: string[] = dynamic
-    ? [...(cpuSlots <= Math.min(memorySlots, 32) ? ['CPU'] : []), ...(memorySlots <= Math.min(cpuSlots, 32) ? [t('ui.63e0c823d377')] : []), ...(32 <= Math.min(cpuSlots, memorySlots) ? [t('ui.06bc36ec9298')] : [])]
+    ? [...(cpuSlots <= Math.min(memorySlots, cap) ? ['CPU'] : []),
+      ...(memorySlots <= Math.min(cpuSlots, cap) ? [t('ui.63e0c823d377')] : []),
+      ...(cap <= Math.min(cpuSlots, memorySlots) ? [t('ui.06bc36ec9298', { p0: cap })] : [])]
     : [t('ui.79915b2878e8')];
   // Legacy agents cannot grow beyond their reported capacity or stored slot cap.
   if (!host.policySupported) {

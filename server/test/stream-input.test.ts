@@ -4,6 +4,8 @@ import { EventEmitter } from 'node:events';
 import WebSocket from 'ws';
 import type { Pool } from 'pg';
 import { AgentHub } from '../src/agent.js';
+import { AgentStreams } from '../src/agent-streams.js';
+import { encodeVideoFrame, decodeVideoFrame, VIDEO_PROTOCOL } from '../../agent/src/video-wire.mjs';
 import { readInputMetadata, streamHeartbeat } from '../src/stream-input.js';
 const EPOCH = '11111111-1111-4111-8111-111111111111';
 class Socket extends EventEmitter {
@@ -85,6 +87,47 @@ test('brief viewer reconnect cancels deferred stream stop; no viewers stop media
   assert.equal(commands.some(item => item.action === 'stream-stop'), false);
   second.close(); t.mock.timers.tick(15000);
   assert.equal(commands.filter(item => item.action === 'stream-stop').length, 1);
+  await hub.dispose();
+});
+
+test('rejected reconnect at the global limit does not cancel the last viewer stop', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { hub, commands } = hubFixture();
+  const first = new Socket(); hub.addViewer('s', 'h', first.ws); first.close();
+  for (let i = 0; i < 128; i++) hub.addViewer('other-' + Math.floor(i / 8), 'h', new Socket().ws);
+  const rejected = new Socket(); hub.addViewer('s', 'h', rejected.ws);
+  assert.equal(rejected.readyState, WebSocket.CLOSED);
+  t.mock.timers.tick(15000);
+  assert.equal(commands.filter(item => item.action === 'stream-stop').length, 1);
+  await hub.dispose();
+});
+
+test('binary and legacy viewers share one stream and recover independently at a keyframe', async () => {
+  const { hub, commands } = hubFixture(), streams = new AgentStreams(hub);
+  const legacy = new Socket(), modern = Object.assign(new Socket(), { protocol: VIDEO_PROTOCOL });
+  const packets: Buffer[] = [];
+  modern.send = (value: string | Buffer) => { if (Buffer.isBuffer(value)) packets.push(value); };
+  streams.addViewer(EPOCH, 'h', legacy.ws);
+  assert.equal(commands.at(-1)?.params.videoTransport, undefined);
+  streams.addViewer(EPOCH, 'h', modern.ws);
+  assert.equal(commands.at(-1)?.params.videoTransport, VIDEO_PROTOCOL);
+  const data = Buffer.from([0, 0, 1, 101, 42]);
+  const key = { type: 'video-frame', codec: 'h264', sessionId: EPOCH, keyframe: true, timestamp: 111, data };
+  const packet = encodeVideoFrame(key)!;
+  streams.relay(EPOCH, 'h', decodeVideoFrame(packet)!);
+  assert.equal(packets[0], packet);
+  assert.equal(legacy.sent.at(-1)?.data, data.toString('base64'));
+  modern.bufferedAmount = 300_000;
+  streams.relay(EPOCH, 'h', { ...key, keyframe: false });
+  modern.bufferedAmount = 0;
+  streams.relay(EPOCH, 'h', { ...key, keyframe: false });
+  assert.equal(packets.length, 1);
+  assert.equal(legacy.sent.length, 4);
+  streams.relay(EPOCH, 'h', { ...key, data: data.toString('base64') });
+  assert.deepEqual(packets, [packet, packet]);
+  modern.close();
+  assert.equal(commands.at(-1)?.params.videoTransport, undefined);
+  streams.dispose();
   await hub.dispose();
 });
 

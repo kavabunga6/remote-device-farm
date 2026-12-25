@@ -42,3 +42,24 @@ test('device capability denial is enforced by the provider dispatch, including s
   assert.equal(await registry.execute('audio', 'session', { enabled: false }), 'audio');
   assert.equal(await registry.execute('adb', 'session', {}), 'shell');
 });
+
+test('ordinary Android uploads require files while APK installation requires install, including chunked commands', () => {
+  class Provider extends DeviceProvider {
+    constructor() {
+      super({ kind: 'usb-android', platform: 'android' });
+      this.sessions.set('download', { capabilities: ['files'] });
+      this.sessions.set('installer', { capabilities: ['install'] });
+    }
+    get ops() { return { file: () => 'ok', 'app-begin': () => 'ok' }; }
+  }
+  const registry = new ProviderRegistry([new Provider()]);
+  for (const action of ['file', 'app-begin']) {
+    assert.equal(registry.execute(action, 'download', { install: false }), 'ok');
+    assert.equal(registry.execute(action, 'installer', { install: true }), 'ok');
+    assert.throws(() => registry.execute(action, 'download', { install: true }), { code: 'device_capability_unavailable' });
+    assert.throws(() => registry.execute(action, 'installer', { install: false }), { code: 'device_capability_unavailable' });
+  }
+  assert.equal(registry.execute('file', 'download', {}), 'ok');
+  assert.equal(registry.execute('app-begin', 'installer', {}), 'ok');
+  assert.throws(() => registry.execute('app-begin', 'download', {}), { code: 'device_capability_unavailable' });
+});

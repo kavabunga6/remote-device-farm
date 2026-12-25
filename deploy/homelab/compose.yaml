@@ -186,10 +186,12 @@ services:
     user: "10001:10001"
     environment:
       HOME: /home/agent
+      AGENT_TRANSFER_DIR: /var/lib/rdf-transfers
       AGENT_HOST_IP: 192.0.2.10
     volumes:
       - agent_adb_keys:/home/agent/.android
       - agent_control_ipc:/run/agent-control:ro
+      - agent_transfers:/var/lib/rdf-transfers
     networks:
       - app
     cpus: ${RDF_AGENT_CPUS:?Set measured RDF_AGENT_CPUS}
@@ -214,4 +216,5 @@ volumes:
   registry_control:
   registry_data:
   agent_control_ipc:
+  agent_transfers:
   agent_adb_keys:

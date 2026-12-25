@@ -5,7 +5,7 @@ import type { Config } from './config.js';
 import type { AgentHub } from './agent.js';
 import { recordAuditEvent } from './audit.js';
 import { notifyUser } from './notifications.js';
-import type { Session } from './http-common.js';
+import { ApiError, type Session } from './http-common.js';
 
 export type LifecyclePolicy = { idleMinutes: number; maxHours: number };
 
@@ -27,6 +27,15 @@ export function sessionDeadlines(
 
 export function withDeadlines(session: Session, policy: LifecyclePolicy): Session {
   return { ...session, ...sessionDeadlines(session, policy) };
+}
+
+// ADB traffic may keep an otherwise idle Android lease alive. Its absolute
+// lifetime and explicit client lease are hard limits even between reaper scans.
+export function assertAndroidLease(session: Session, now = Date.now()): void {
+  if (session.leaseExpiresAt != null && !(Date.parse(session.leaseExpiresAt) > now))
+    throw new ApiError(409, 'session_lease_expired', uiMessage('ui.612767b028f1', {}, 'en'));
+  if (session.expiresAt != null && !(Date.parse(session.expiresAt) > now))
+    throw new ApiError(409, 'session_inactive', uiMessage('ui.9fa6e8e66b25'));
 }
 
 // Writes "last activity" at most once per interval per session, so input storms stay cheap.
@@ -66,7 +75,7 @@ export async function findExpiredSessions(
   const now = Date.now();
   for (const row of rows) {
     const id = String(row.id);
-    const overLifetime = policy.maxHours > 0 && new Date(String(row.created_at)).getTime() < now - policy.maxHours * 3_600_000;
+    const overLifetime = policy.maxHours > 0 && new Date(row.created_at).getTime() < now - policy.maxHours * 3_600_000;
     // ADB traffic prevents idle release; only an explicit heartbeat extends a client lease.
     if (!row.lease_expired && !overLifetime && isBusy(id)) continue;
     expired.push({ id, hostId: String(row.host_id), ownerId: String(row.owner_user_id),
@@ -75,7 +84,7 @@ export async function findExpiredSessions(
   return expired;
 }
 
-export async function releaseExpired(pool: Pool, hub: AgentHub, expired: ExpiredSession, policy: LifecyclePolicy): Promise<boolean> {
+async function claimExpired(pool: Pool, expired: ExpiredSession, policy: LifecyclePolicy): Promise<boolean> {
   // Record the cause with the stop claim so reconciliation can finish the teardown later.
   const marked = await pool.query(
     `WITH stopping AS (
@@ -91,7 +100,10 @@ export async function releaseExpired(pool: Pool, hub: AgentHub, expired: Expired
      ) SELECT id FROM stopping`,
     [expired.id, expired.reason, policy.idleMinutes, policy.maxHours],
   );
-  if (!marked.rows.length) return false;
+  return marked.rows.length > 0;
+}
+
+async function finishExpired(pool: Pool, hub: AgentHub, expired: ExpiredSession): Promise<boolean> {
   try {
     if (expired.reason === 'lease_expired') await hub.command(expired.hostId, expired.id, 'kill', {}, 30_000);
     else {
@@ -117,6 +129,10 @@ export async function releaseExpired(pool: Pool, hub: AgentHub, expired: Expired
   return true;
 }
 
+export async function releaseExpired(pool: Pool, hub: AgentHub, expired: ExpiredSession, policy: LifecyclePolicy): Promise<boolean> {
+  return await claimExpired(pool, expired, policy) && finishExpired(pool, hub, expired);
+}
+
 export function startSessionReaper(
   pool: Pool, hub: AgentHub, policy: LifecyclePolicy, isBusy: (sessionId: string) => boolean, everyMs = 15_000,
 ): () => Promise<void> {
@@ -128,7 +144,12 @@ export function startSessionReaper(
     running = (async () => {
       for (const expired of await findExpiredSessions(pool, policy, isBusy)) {
         if (stopped) break;
-        await releaseExpired(pool, hub, expired, policy);
+        if (expired.reason === 'idle' && isBusy(expired.id)) continue;
+        if (await claimExpired(pool, expired, policy)) {
+          hub.scheduleSessionCleanup(expired.hostId, expired.id, async () => {
+            await finishExpired(pool, hub, expired);
+          });
+        }
       }
     })().catch(() => console.error(diagnostic('session-lifecycle.0308002137'))).finally(() => { running = null; });
   }, everyMs);

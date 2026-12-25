@@ -15,14 +15,21 @@ const KEYS = new Map([[3, 'GoHome'], [4, 'GoBack'], [19, 'ArrowUp'], [20, 'Arrow
 KEYS.set(23, Buffer.from([8, 1, 16, 2, 24, 0xe8, 0x01]));
 const opusHead = Buffer.alloc(19); opusHead.write('OpusHead'); opusHead[8] = 1; opusHead[9] = 2; opusHead.writeUInt32LE(48000, 12);
 
+// A scaled PNG can round one edge to the nearest pixel. A rotated or
+// differently cropped image must not use the previous video's touch space.
+function sameViewport(a, b) {
+  return Math.sign(a.width - a.height) === Math.sign(b.width - b.height) &&
+    Math.abs(a.width * b.height - a.height * b.width) <= Math.max(a.width, a.height, b.width, b.height);
+}
+
 export class NativeEmulatorStream {
-  constructor({ sessionId, serial, emit, canEmitVideo = () => true, audioEnabled = false, onFailure,
+  constructor({ sessionId, serial, emit, canEmitVideo = () => true, rawVideo = false, audioEnabled = false, onFailure,
     createPeer = options => new RTCPeerConnection(options), createSignaling = options => new EmulatorRtcSignaling(options),
     createTouch = options => new EmulatorTouchController(options), startTimeoutMs = 20000, now = Date.now }) {
-    Object.assign(this, { sessionId, serial, emit, canEmitVideo, audioEnabled, onFailure, createPeer, createSignaling, createTouch, startTimeoutMs, now });
+    Object.assign(this, { sessionId, serial, emit, canEmitVideo, rawVideo, audioEnabled, onFailure, createPeer, createSignaling, createTouch, startTimeoutMs, now });
     this.mode = 'emulator-rtc'; this.inputEpoch = 0; this.closed = false; this.audioAvailable = false; this.audioCodec = 'opus';
     this.audioClock = new OpusRtpClock(); this.signalTail = Promise.resolve(); this.signalCount = 0;
-    this.lastPli = -Infinity; this.videoNeedsKeyframe = true;
+    this.lastPli = -Infinity; this.videoNeedsKeyframe = true; this.seedNeedsKeyframe = false;
     this.pendingInputs = new Set(); this.inputReset = null;
     this.frames = new NativeVp8Frames({ requestKeyframe: () => this.requestKeyframe() });
   }
@@ -81,7 +88,10 @@ export class NativeEmulatorStream {
         for (const transceiver of this.pc.getTransceivers()) transceiver.setDirection('recvonly');
         const transceiver = this.pc.getTransceivers().find(item => item.kind === 'video');
         this.videoReceiver = transceiver?.receiver;
-        this.videoSsrc = Number(message.sdp.match(/a=ssrc:(\d+)/)?.[1]);
+        // Audio can be listed before video. Use only a video source for PLI,
+        // then prefer the actual incoming RTP source over the SDP hint.
+        const video = message.sdp.split(/^m=/m).find(section => section.startsWith('video '));
+        this.videoSsrc ??= Number(video?.match(/^a=ssrc:(\d+)\b/m)?.[1]);
         await this.pc.setLocalDescription(await this.pc.createAnswer()); this.assertOpen();
         await this.signaling.send({ type: 'answer', sdp: this.pc.localDescription.sdp });
       } else if (message.candidate) {
@@ -92,6 +102,7 @@ export class NativeEmulatorStream {
     }).catch(error => this.fail(error)).finally(() => { this.signalCount--; });
   }
   videoPacket(packet) {
+    if (Number.isInteger(packet.header.ssrc)) this.videoSsrc = packet.header.ssrc;
     const frame = this.frames.push(packet);
     if (!frame) return;
     this.lastVideoAt = this.now();
@@ -102,9 +113,15 @@ export class NativeEmulatorStream {
       this.markReady();
     }
     if (!this.canEmitVideo(this.sessionId)) { this.videoNeedsKeyframe = true; return; }
-    if (this.videoNeedsKeyframe && !frame.keyframe) { this.requestKeyframe(); return; }
-    if (frame.keyframe) this.videoNeedsKeyframe = false;
-    this.emit({ type: 'video-frame', codec: 'vp8', sessionId: this.sessionId, data: frame.data.toString('base64'), keyframe: frame.keyframe, timestamp: frame.timestamp });
+    if (frame.keyframe) this.videoNeedsKeyframe = this.seedNeedsKeyframe = false;
+    else if (this.videoNeedsKeyframe || this.seedNeedsKeyframe) {
+      this.requestKeyframe();
+      // Only a dropped source frame invalidates everyone's reference chain.
+      // A PNG recipient needs a new keyframe, but RTC peers can keep decoding.
+      if (this.videoNeedsKeyframe) return;
+    }
+    this.emit({ type: 'video-frame', codec: 'vp8', sessionId: this.sessionId,
+      data: this.rawVideo ? frame.data : frame.data.toString('base64'), keyframe: frame.keyframe, timestamp: frame.timestamp });
   }
   markReady() {
     if (!this.started) { this.started = true; clearTimeout(this.startTimer); this.resolveReady(); }
@@ -122,14 +139,31 @@ export class NativeEmulatorStream {
     this.snapshotFlight = (async () => {
       // The emulator may not resend a static framebuffer after SDP negotiation.
       // Seed the viewer once, without a redraw or a permanent screenshot poll.
+      const videoAtRequest = this.lastVideoAt;
       const image = protoFields(await this.signaling.snapshot(), 8 * 1024 * 1024); this.assertOpen();
+      // Even if the RPC took longer than the idle threshold, a newer video
+      // frame must not be overwritten by the older PNG.
+      if (videoAtRequest !== this.lastVideoAt) return;
       const format = protoFields(image.get(1)), data = image.get(4), width = format.get(3), height = format.get(4);
       if (!Buffer.isBuffer(data) || !data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ||
           !Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > 8192 || height > 8192) throw new Error(diagnostic('native.rtc.input'));
       if (this.lastVideoAt !== undefined && this.now() - this.lastVideoAt < 1000) return;
-      this.videoConfig ??= { type: 'video-config', codec: 'vp8', data: null, width, height, nativeTouches: true };
+      if (this.lastVideoAt === undefined) {
+        this.videoConfig = { type: 'video-config', codec: 'vp8', data: null, width, height, nativeTouches: true };
+      } else if (!sameViewport(this.videoConfig, { width, height })) {
+        // Rotation raced the seed. Wait for the matching VP8 metadata rather
+        // than changing the touch coordinates of viewers on the old video.
+        this.requestKeyframe();
+        return;
+      }
       this.resendConfig();
-      if (this.canEmitVideo(this.sessionId)) this.emit({ type: 'frame', sessionId: this.sessionId, mime: 'image/png', width, height, data: data.toString('base64'), nativeTouches: true });
+      if (this.canEmitVideo(this.sessionId)) {
+        // getScreenshot is bounded to 1024 px. The browser maps pointer
+        // coordinates from these logical dimensions, not the PNG's pixels.
+        this.seedNeedsKeyframe = true;
+        this.emit({ type: 'frame', sessionId: this.sessionId, mime: 'image/png', width: this.videoConfig.width,
+          height: this.videoConfig.height, data: data.toString('base64'), nativeTouches: true });
+      }
       this.markReady();
     })().finally(() => { this.snapshotFlight = null; });
     return this.snapshotFlight;
@@ -147,7 +181,8 @@ export class NativeEmulatorStream {
     if (this.closed) return;
     if (this.videoConfig) this.emit({ ...this.videoConfig, sessionId: this.sessionId });
     if (this.audioEnabled && this.audioAvailable) this.emit({ type: 'audio-config', sessionId: this.sessionId, codec: 'opus', sampleRate: 48000, channels: 2, data: opusHead.toString('base64') });
-    if (request) { this.videoNeedsKeyframe = true; this.requestKeyframe(); this.scheduleSnapshot(); }
+    // The relay and each RTC peer gate their own first frame on a keyframe.
+    if (request) { this.requestKeyframe(); this.scheduleSnapshot(); }
   }
   requestKeyframe() {
     if (this.closed || !this.videoReceiver || !Number.isInteger(this.videoSsrc) || this.now() - this.lastPli < 500) return false;
@@ -186,9 +221,17 @@ export class NativeEmulatorStream {
   touch(params) { const epoch = this.inputEpoch; return this.trackInput(() => this.performTouch(params, epoch)); }
   async performTouch(params, epoch) {
     this.assertOpen(epoch);
+    const viewport = this.videoConfig;
+    if (!viewport) throw new Error(diagnostic('native.rtc.input'));
+    // A half turn does not change VP8 dimensions. Sample the one-pixel
+    // orientation on down, never for individual drag points.
     if (params.action === 'down') await this.geometry();
     this.assertOpen(epoch);
-    if (!this.touchControl.sendTouch({ ...params, width: this.videoConfig.width, height: this.videoConfig.height })) throw new Error(diagnostic('native.rtc.input'));
+    if (viewport !== this.videoConfig && !sameViewport(viewport, this.videoConfig)) throw new Error(diagnostic('native.rtc.input'));
+    if (params.action !== 'up' && params.inputDeadline !== undefined && this.now() >= params.inputDeadline) {
+      throw new Error(diagnostic('native.rtc.input'));
+    }
+    if (!this.touchControl.sendTouch({ ...params, width: viewport.width, height: viewport.height })) throw new Error(diagnostic('native.rtc.input'));
     return { ok: true };
   }
   input(params, epoch = this.inputEpoch) { return this.trackInput(() => this.performInput(params, epoch)); }

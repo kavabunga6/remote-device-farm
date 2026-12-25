@@ -39,7 +39,13 @@ const runtime = fs.readFileSync(path.join(root, 'shared/device-contract-runtime.
   .replace('// @device-contract-declarations', declarations);
 const header = '// Generated from shared/device-contract.schema.json and device-contract-runtime.ts.\n// Run node scripts/sync-device-contract.mjs to update.\n';
 const javascript = ts.transpileModule(runtime, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } }).outputText.replaceAll('\r\n', '\n');
+const hardware = fs.readFileSync(path.join(root, 'shared/android-hardware.ts'), 'utf8').replaceAll('\r\n', '\n');
+const hardwareHeader = '// Generated from shared/android-hardware.ts by scripts/sync-device-contract.mjs.\n';
 const files = {
+  'server/src/generated/android-hardware.ts': hardwareHeader + hardware,
+  'agent/src/generated/android-hardware.mjs': hardwareHeader + ts.transpileModule(hardware, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 },
+  }).outputText.replaceAll('\r\n', '\n'),
   'server/src/generated/device-contract.ts': header + runtime,
   'frontend/src/generated/device-contract.ts': header + runtime,
   'agent/src/generated/device-contract.mjs': header + javascript,

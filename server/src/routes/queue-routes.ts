@@ -1,12 +1,10 @@
+import { queueAdbKey, validateQueuedProfile } from '../queue-validation.js';
 import { diagnostic } from '../diagnostics.js';
 import { uiMessage } from '../messages.js';
 import { assertUserActive } from '../user-removal.js';
-import { hostGpuBackend } from '../gpu-modes.js';
-import { assertLaunchOverridesAllowed } from '../launch-permissions.js';
-import { assertHostLaunchOptions, assertLaunchOptionsAccess, mergeLaunchStorage, resolveLaunchOptions } from '../launch-options.js';
-import { assertProfileHostArchitecture } from '../profile-host.js';
+import { assertLaunchOptionsAccess, mergeLaunchStorage } from '../launch-options.js';
 import { parseStorageRequest } from '../storage.js';
-import { parseRequestedGpuMode, resolveProfileLaunch } from '../profile-launch.js';
+import { parseRequestedGpuMode } from '../profile-launch.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Express } from 'express';
 import { recordAuditEvent } from '../audit.js';
@@ -15,8 +13,7 @@ import { ApiError, boundedString, isUuid, route } from '../http-common.js';
 import { configureNotifications, currentWebhookPolicy, markNotificationsRead, NOTIFICATION_KINDS, unreadNotifications, type NotificationKind } from '../notifications.js';
 import { MAX_QUEUE_ENTRIES_PER_USER, queuePosition, startQueueDispatcher, type QueueDispatcher } from '../queue-dispatcher.js';
 import type { ServerContext } from '../server-context.js';
-import { assertProfileAllowed } from '../session-policy.js';
-import { parseSessionAdbKeyId, selectedAdbKey } from '../user-adb-keys.js';
+import { parseSessionAdbKeyId } from '../user-adb-keys.js';
 import { parseLeaseTtlSeconds } from '../session-lease.js';
 import { parseProfileSelector, selectProfileId } from '../profile-selector.js';
 import { deliverWebhook, parseWebhookUrl, WebhookUrlError } from '../webhooks.js';
@@ -109,11 +106,11 @@ export function registerQueueRoutes(app: Express, context: ServerContext, option
   app.post('/api/queue', requireAuth, route(async (req, res) => {
     const user = current(res).user;
     const body = (req.body ?? {}) as Record<string, unknown>;
+    const launchOptions = mergeLaunchStorage(body.launchOptions, parseStorageRequest(body));
     const profileId = body.profileId === undefined && body.profile !== undefined
-      ? await selectProfileId(pool, user, parseProfileSelector(body.profile))
+      ? await selectProfileId(pool, user, parseProfileSelector(body.profile), launchOptions.model)
       : boundedString(body.profileId, 100);
     const requestedGpuMode = parseRequestedGpuMode(body.gpuMode);
-    const launchOptions = mergeLaunchStorage(body.launchOptions, parseStorageRequest(body));
     assertLaunchOptionsAccess(launchOptions, user);
     const requestedAdbKeyId = body.adbKeyId === undefined ? undefined : parseSessionAdbKeyId(body.adbKeyId);
     const leaseTtlSeconds = parseLeaseTtlSeconds(body.leaseTtlSeconds);
@@ -143,32 +140,8 @@ export function registerQueueRoutes(app: Express, context: ServerContext, option
           return { id: String(prior.rows[0].id), created: false };
         }
       }
-      const preferred = requestedAdbKeyId === undefined
-        ? await client.query('SELECT default_adb_key_id FROM user_preferences WHERE user_id=$1', [user.id]) : null;
-      const adbKeyId = requestedAdbKeyId === undefined ? (preferred?.rows[0]?.default_adb_key_id as string | undefined) ?? null : requestedAdbKeyId;
-      await selectedAdbKey(client, user.id, adbKeyId);
-      await assertProfileAllowed(client, user, profileId);
-      const profile = await client.query('SELECT * FROM profiles WHERE id=$1 AND enabled=true FOR SHARE', [profileId]);
-      if (!profile.rowCount) throw new ApiError(404, 'profile_not_found', uiMessage('ui.999930725d06', {}, 'en'));
-      await assertLaunchOverridesAllowed(client, user, profile.rows[0]!, launchOptions);
-      const resolvedOptions = resolveLaunchOptions(profile.rows[0]!, launchOptions, user);
-      const launch = resolveProfileLaunch({ ...profile.rows[0]!, memory_mb: resolvedOptions.memoryMb }, requestedGpuMode);
-      if (hostId) {
-        const host = await client.query('SELECT id,metrics,slot_cpu,slot_memory_mb FROM hosts WHERE id=$1 AND removed_at IS NULL', [hostId]);
-        if (!host.rowCount) throw new ApiError(404, 'host_not_found', uiMessage('ui.b7a0091f953e', {}, 'en'));
-        assertProfileHostArchitecture(profile.rows[0]!, host.rows[0].metrics ?? {});
-        assertHostLaunchOptions(launchOptions, host.rows[0].metrics ?? {});
-        if (launch.gpuMode === 'nvidia' && !hostGpuBackend(host.rows[0]?.metrics)) {
-          throw new ApiError(409, 'gpu_unavailable', uiMessage('ui.f6db63e49d3b', {}, 'en'));
-        }
-        if (resolvedOptions.cpu > Number(host.rows[0].slot_cpu) || launch.memoryMb > Number(host.rows[0].slot_memory_mb)) {
-          throw new ApiError(409, 'profile_too_large', uiMessage('ui.5ae180683b19', {}, 'en'));
-        }
-      }
-      const count = await client.query("SELECT count(*)::integer AS total FROM queue_entries WHERE user_id=$1 AND (state='waiting' OR (state='assigned' AND resolved_at IS NULL))", [user.id]);
-      if (Number(count.rows[0]?.total || 0) >= MAX_QUEUE_ENTRIES_PER_USER) {
-        throw new ApiError(409, 'queue_full', uiMessage('ui.6c148d99dd3d', { p0: MAX_QUEUE_ENTRIES_PER_USER }, 'en'));
-      }
+      const { resolvedOptions, launch } = await validateQueuedProfile(client, user, profileId, hostId, launchOptions, requestedGpuMode);
+      const adbKeyId = await queueAdbKey(client, user, requestedAdbKeyId);
       await client.query(
         `INSERT INTO queue_entries(id,user_id,profile_id,host_id,label,expires_at,gpu_mode,adb_key_id,request_key,request_fingerprint,lease_ttl_seconds,launch_options,disk_gb,sdcard_gb)
          VALUES($1,$2,$3,$4,$5,now() + make_interval(mins => $6::integer),$7,$8,$9,$10,$11,$12,$13,$14)`,

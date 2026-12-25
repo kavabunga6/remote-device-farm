@@ -1,7 +1,10 @@
+import { MAX_NODE_SLOTS } from './node-policy.mjs';
 import { agentIdentity, agentBrokerUrl } from './connection-config.mjs';
+import { hardwareModel } from './generated/android-hardware.mjs';
 import { diagnostic } from './diagnostics.mjs';
 import os from 'node:os';
 import { GPU_BACKENDS, validateDockerOptions } from './docker-options.mjs';
+import { validateDiskProfile } from './virtual-disk.mjs';
 import { validateContainerEnv } from './container-env.mjs';
 import path from 'node:path';
 import { validateEmulatorParams } from './emulator-params.mjs';
@@ -106,7 +109,20 @@ export function validateProfile(profile, allowedPrefixes = [], trustedPrefixes =
   if (deviceType !== null && !['mobile', 'tv', 'wear', 'automotive', 'desktop'].includes(deviceType)) throw new Error(diagnostic('config.7e13aba6db'));
   const resolution = profile.resolution == null ? null : String(profile.resolution);
   if (resolution !== null && !/^[1-9][0-9]{1,4}x[1-9][0-9]{1,4}$/.test(resolution)) throw new Error(diagnostic('config.872c97e09f'));
+  const virtualDevice = profile.virtualDevice === undefined ? null : validateDiskProfile(profile, trustedPrefixes);
+  const form = profile.form;
+  if (form !== undefined && ((deviceType ?? 'mobile') !== 'mobile' || (form !== 'phone' && form !== 'tablet'))) {
+    throw new Error(diagnostic('config.7e13aba6db'));
+  }
+  const model = hardwareModel(profile.model);
+  if (profile.model !== undefined || profile.density !== undefined) {
+    if (!model || deviceType !== 'mobile' || form !== model.form ||
+        profile.resolution !== model.resolution || profile.density !== model.density) {
+      throw new Error(diagnostic('config.872c97e09f'));
+    }
+  }
   return { image, cpu, memoryMb, guestMemoryMb, guestCores, diskGb,
+    ...(form ? { form } : {}), ...(model ? { model: model.id, density: model.density } : {}), ...(virtualDevice ? { virtualDevice } : {}),
     ...(sdCardMb === null ? {} : { sdCardMb }), emulatorParams: checkedParams, containerEnv, dockerOptions, gpuMode,
     gpuBackend: gpuMode === 'nvidia' ? gpuBackend : null, deviceType, resolution, ...(registryAuth ? { registryAuth } : {}) };
 }
@@ -143,8 +159,16 @@ export function loadConfig(env = process.env) {
   if (!agentId || !identifierPattern.test(agentId)) throw new Error(diagnostic('config.fee2f7bc20'));
   const selfContainerId = env.AGENT_SELF_CONTAINER_ID || os.hostname();
   if (!identifierPattern.test(selfContainerId)) throw new Error(diagnostic('config.fb11cd1562'));
-  const slots = Number(env.AGENT_SLOTS ?? Math.max(1, Math.floor(os.cpus().length / 2)));
-  if (!Number.isInteger(slots) || slots < 1 || slots > 128) throw new Error(diagnostic('config.746bdb70c0'));
+  const slots = Number(env.AGENT_SLOTS ?? Math.max(1, Math.min(32, Math.floor(os.cpus().length / 2))));
+  if (!Number.isInteger(slots) || slots < 1 || slots > MAX_NODE_SLOTS) throw new Error(diagnostic('config.746bdb70c0'));
+  const dynamicSlotLimit = Number(env.AGENT_DYNAMIC_SLOT_LIMIT ?? 32);
+  if (!Number.isInteger(dynamicSlotLimit) || dynamicSlotLimit < 1 || dynamicSlotLimit > MAX_NODE_SLOTS) {
+    throw new Error(diagnostic('config.dynamicSlotLimit'));
+  }
+  const adbTunnelsPerHost = Number(env.ADB_TUNNELS_PER_HOST ?? 32);
+  if (!Number.isInteger(adbTunnelsPerHost) || adbTunnelsPerHost < 1 || adbTunnelsPerHost > 256) {
+    throw new Error(diagnostic('config.adbTunnelsPerHost'));
+  }
   const allowedPrefixes = (env.AGENT_ALLOWED_IMAGE_PREFIXES || '').split(',').map((x) => x.trim()).filter(Boolean);
   const nvidiaXorgModuleDir = validateNvidiaXorgModuleDir(env.AGENT_NVIDIA_XORG_MODULE_DIR);
   const driDevice = validateDriDevice(env.AGENT_DRI_DEVICE);
@@ -172,7 +196,7 @@ export function loadConfig(env = process.env) {
     agentId,
     name: env.AGENT_NAME || os.hostname(),
     selfContainerId,
-    slots,
+    slots, dynamicSlotLimit, adbTunnelsPerHost,
     allowedPrefixes,
     trustedPrefixes: [farmRegistryPrefix(brokerUrl)].filter(Boolean),
     nvidiaXorgModuleDir,

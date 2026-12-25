@@ -45,6 +45,19 @@ test('checker uses immutable image and isolated bounded resources, and removes o
   assert.deepEqual(docker.calls.filter(c=>c.method==='DELETE').map(c=>c.path),['/containers/checker-id?force=1&v=1','/networks/network-id']);
 });
 
+test('image checks use the same explicit form as launches, including a 1440x3200 phone', async () => {
+  for (const deviceModel of ['Phone', 'Tablet']) {
+    for (const resolution of ['1080x2400', '1440x3200', '2560x1600']) {
+      const docker = fakeDocker();
+      await new EmulatorImageValidator({ docker, agentId: 'builder' }).run('registry/image:34', {
+        entry, profile: { android: { deviceModel, resolution } },
+      });
+      assert(docker.body.Env.includes('RDF_DEVICE=' + deviceModel.toLowerCase()));
+      assert(docker.body.Env.includes('RDF_SCREEN=' + resolution));
+    }
+  }
+});
+
 test('bad image, nonzero checker exit, and cleanup failure cannot become successful validation',async()=>{
   for(const options of [{output:'ERROR | image.validation: boot failed',exitCode:64},{exitCode:64},{cleanupFails:true}]) {
     const docker=fakeDocker(options);const checker=new EmulatorImageValidator({docker,agentId:'builder'});

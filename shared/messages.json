@@ -5864,8 +5864,8 @@
     "en": "memory"
   },
   "ui.06bc36ec9298": {
-    "ru": "лимит 32 слота",
-    "en": "32-slot limit"
+    "ru": "лимит слотов: {p0}",
+    "en": "{p0}-slot limit"
   },
   "ui.79915b2878e8": {
     "ru": "задано вручную",
@@ -6128,8 +6128,8 @@
     "en": "Slot count"
   },
   "ui.b96f119888f0": {
-    "ru": "От 0 до 32. Уменьшение лимита не останавливает работающие устройства.",
-    "en": "0–32. Reducing the limit does not stop running devices."
+    "ru": "От 0 до {p0}. Уменьшение лимита не останавливает работающие устройства.",
+    "en": "0–{p0}. Reducing the limit does not stop running devices."
   },
   "ui.cb0911aadd37": {
     "ru": "Ресурсы одного слота",
@@ -7496,8 +7496,8 @@
     "en": "File cannot be transferred"
   },
   "ui.0244ca56afe2": {
-    "ru": "Размер файла должен быть от 1 байта до 50 МиБ.",
-    "en": "File size must be between 1 byte and 50 MiB."
+    "ru": "Браузер не смог точно определить размер файла.",
+    "en": "The browser could not determine the exact file size."
   },
   "ui.4b0aa1987966": {
     "ru": "Передаём файл",
@@ -15306,5 +15306,133 @@
   "apksim.googleTab": {
     "en": "Google AVD",
     "ru": "Google AVD"
+  },
+  "hardware.default": {
+    "ru": "Как в профиле",
+    "en": "Profile default"
+  },
+  "hardware.incompatible": {
+    "ru": "Аппаратная модель несовместима с этим образом.",
+    "en": "This hardware model is incompatible with the image."
+  },
+  "hardware.unsupported": {
+    "ru": "Агент не поддерживает выбор модели телефона.",
+    "en": "This agent does not support phone model selection."
+  },
+  "hardware.upgrade": {
+    "ru": "Обновите агент или выберите модель из профиля.",
+    "en": "Update the agent or use the profile default."
+  },
+  "vd.title": {
+    "ru": "Виртуальные телефоны",
+    "en": "Virtual phones"
+  },
+  "vd.create": {
+    "ru": "Создать телефон",
+    "en": "Create phone"
+  },
+  "vd.disk": {
+    "ru": "Сохранять данные на узле",
+    "en": "Keep data on this node"
+  },
+  "vd.clean": {
+    "ru": "После остановки данные удаляются",
+    "en": "Data is cleared on stop"
+  },
+  "vd.saved": {
+    "ru": "Локальный диск",
+    "en": "Local disk"
+  },
+  "vd.any": {
+    "ru": "Автоматически",
+    "en": "Automatic"
+  },
+  "vd.confirm": {
+    "ru": "Удалить телефон и все его данные без возможности восстановления?",
+    "en": "Permanently delete the phone and all its data?"
+  },
+  "vd.busy": {
+    "ru": "Сначала дождитесь остановки телефона.",
+    "en": "Wait for the phone to stop first."
+  },
+  "vd.incompatible": {
+    "ru": "Проверьте совместимость образа и агента с выбранным режимом.",
+    "en": "Check that the image and agent support this mode."
+  },
+  "vd.deleting": {
+    "ru": "Ожидает подтверждения удаления",
+    "en": "Awaiting deletion confirmation"
+  },
+  "vd.failed": {
+    "ru": "Запуск не выполнен",
+    "en": "Launch failed"
+  },
+  "vd.owned": {
+    "ru": "Сначала удалите виртуальные телефоны этой учётной записи.",
+    "en": "Delete the virtual phones of this account first."
+  },
+  "session.endShort": {
+    "ru": "Завершить",
+    "en": "End"
+  },
+  "session.viewOptions": {
+    "ru": "Варианты отображения",
+    "en": "View options"
+  },
+  "session.moreTabs": {
+    "ru": "Ещё",
+    "en": "More"
+  },
+  "api.upload_storage_full": {
+    "ru": "Недостаточно места на сервере, узле или устройстве. Освободите место и повторите передачу.",
+    "en": "The server, node or device is out of space. Free up space and retry the transfer."
+  },
+  "api.upload_agent_upgrade_required": {
+    "ru": "Для передачи больших файлов обновите агент узла.",
+    "en": "Update the node agent to transfer large files."
+  },
+  "api.apk_abi_mismatch": {
+    "ru": "Приложение не поддерживает архитектуру устройства. Выберите APK с подходящими библиотеками.",
+    "en": "The app does not support this device’s architecture. Choose an APK with compatible native libraries."
+  },
+  "technical.vp8": {
+    "ru": "VP8",
+    "en": "VP8"
+  },
+  "technical.fps": {
+    "ru": "FPS",
+    "en": "FPS"
+  },
+  "session.workspace.minimizeWindow": {
+    "ru": "Свернуть окно «{name}»",
+    "en": "Minimize {name}"
+  },
+  "session.workspace.restoreWindow": {
+    "ru": "Развернуть окно «{name}»",
+    "en": "Restore {name}"
+  },
+  "session.workspace.minimizedWindows": {
+    "ru": "Свёрнутые окна",
+    "en": "Minimized windows"
+  },
+  "queue.partialJoined": {
+    "ru": "Подтверждено заявок в очереди: {queued} из {total}. Проверьте остальные заявки в списке очереди.",
+    "en": "Confirmed queued requests: {queued} of {total}. Check the queue for the remaining requests."
+  },
+  "nodes.pool.states": {
+    "ru": "Не в сети: {offline} · Отключено: {disabled} · Всего: {total}",
+    "en": "Offline: {offline} · Disabled: {disabled} · Total: {total}"
+  },
+  "nodes.pool.freeOfTotal": {
+    "ru": "Свободно / всего",
+    "en": "Free / total"
+  },
+  "nodes.pool.gpuNodes": {
+    "ru": "Узлы с GPU",
+    "en": "Nodes with a GPU"
+  },
+  "nodes.pool.gpuReady": {
+    "ru": "Готовы к запуску с GPU: {count}",
+    "en": "Ready for GPU sessions: {count}"
   }
 }

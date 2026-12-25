@@ -6,7 +6,7 @@ import { ApiError, isUuid, route } from '../http-common.js';
 import type { ServerContext } from '../server-context.js';
 import { parseAdbPublicKey } from '../adb-wire.js';
 import { generateAdbKeyPair } from '../adb-key.js';
-import { allocateAdbPortAccess, type AdbKeyRecord } from '../adb-access.js';
+import { allocateAdbPortAccess, isAdbPortInRange, type AdbKeyRecord } from '../adb-access.js';
 import type { AdbPortBroker } from '../adb-port.js';
 import { selectedAdbKey } from '../user-adb-keys.js';
 
@@ -162,12 +162,15 @@ export function registerAdbPortRoutes(app: Express, context: ServerContext, brok
     const session = await ownedSession(req.params.id!, current(res));
     if (!config.adbPorts) throw new ApiError(503, 'adb_port_disabled', uiMessage('ui.c617b1f2321a', {}, 'en'));
     const result = await pool.query(
-      'SELECT port,expires_at,fingerprint,owner_user_id FROM adb_port_access WHERE session_id=$1 ' +
-      'AND (expires_at IS NULL OR expires_at>now())',
-      [session.id],
+      `SELECT a.port,a.expires_at,a.fingerprint,a.owner_user_id FROM adb_port_access a
+       JOIN sessions s ON s.id=a.session_id
+       WHERE a.session_id=$1 AND s.state='running' AND (a.expires_at IS NULL OR a.expires_at>now())
+       AND (s.lease_expires_at IS NULL OR s.lease_expires_at>now())
+       AND ($2::integer <= 0 OR s.created_at > now() - make_interval(hours => $2::integer))`,
+      [session.id, config.maxSessionHours ?? 0],
     );
     const access = result.rows[0];
-    res.json({ access: access && access.owner_user_id === current(res).user.id
+    res.json({ access: session.state === 'running' && context.hub.hasAgent(session.hostId) && access && access.owner_user_id === current(res).user.id && isAdbPortInRange(config.adbPorts, Number(access.port))
       ? { sessionId: session.id, host: config.adbPorts.host, port: access.port,
           expiresAt: access.expires_at ? new Date(access.expires_at).toISOString() : null,
           fingerprint: access.fingerprint }
@@ -192,6 +195,8 @@ export function registerAdbPortRoutes(app: Express, context: ServerContext, brok
       expiresAt = new Date(Date.now() + LEASE_MS);
     }
     const access = await transaction(pool, async client => {
+      const running = await client.query("SELECT 1 FROM sessions WHERE id=$1 AND state='running' FOR SHARE", [session.id]);
+      if (!running.rowCount) throw new ApiError(409, 'session_not_ready', uiMessage('ui.b9683f8115fc', {}, 'en'));
       let selected = key;
       if (!selected) {
         selected = await selectedAdbKey(client, userId,

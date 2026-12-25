@@ -1,10 +1,12 @@
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { FloatingWindowMove, FloatingWindowResizeHandles } from './FloatingWorkspaceControls';
+import { DeskWindowMinimize } from './DeskMinimizedWindows';
 import { getDirection, t } from './i18n';
 import { Icon } from './icons';
 import type { DeskLayoutTemplate } from './deskLayoutTemplate';
-import { constrainWidgetBounds, type useFloatingSessionWorkspace, type WidgetBounds } from './useFloatingSessionWorkspace';
+import type { useFloatingSessionWorkspace } from './useFloatingSessionWorkspace';
+import { constrainWidgetBounds, type WidgetBounds } from './deskWindowGeometry';
 
 type Placements<T extends string> = Partial<Record<T, WidgetBounds>>;
 
@@ -71,16 +73,18 @@ export function deskWidgetPlacement(viewport: HTMLElement, canvas: HTMLElement, 
   });
 }
 
-export function DeskToolWidget({ id, label, placement, active, preview, dock, canvas, registerWidget, onDock, onBoundsChange, children }: {
+export function DeskToolWidget({ id, label, placement, active, minimized = false, onMinimize, preview, dock, canvas, registerWidget, onDock, onBoundsChange, children }: {
   id: string;
   label: string;
   placement?: WidgetBounds;
   active: boolean;
+  minimized?: boolean;
+  onMinimize?: () => void;
   preview?: RefObject<HTMLDivElement | null>;
   dock: RefObject<HTMLElement | null>;
   canvas: RefObject<HTMLDivElement | null>;
   registerWidget: ReturnType<typeof useFloatingSessionWorkspace>['registerWidget'];
-  onDock: () => void;
+  onDock?: () => void;
   onBoundsChange: (bounds: WidgetBounds) => void;
   children: ReactNode;
 }) {
@@ -89,26 +93,27 @@ export function DeskToolWidget({ id, label, placement, active, preview, dock, ca
   const name = `widget:${id}` as const;
   const labelId = `tool-tab-${id}`;
   const direction = getDirection();
+  const dockable = Boolean(onDock);
   const handlers = useRef({ onBoundsChange, onDock });
   const geometry = useRef<{ placement: WidgetBounds; bounds: WidgetBounds } | null>(null);
   useLayoutEffect(() => { handlers.current = { onBoundsChange, onDock }; }, [onBoundsChange, onDock]);
-  useLayoutEffect(() => { host.hidden = !active; }, [active, host]);
+  useLayoutEffect(() => { host.hidden = !active || minimized; }, [active, minimized, host]);
+  useLayoutEffect(() => () => host.remove(), [host]);
 
   useLayoutEffect(() => {
     const parent = placement ? canvas.current : preview ? preview.current : dock.current;
     if (!parent) return;
     host.className = placement || preview ? 'tool-panel terminal-panel desk-widget' : 'desk-tool-host';
-    parent.append(host);
+    if (host.parentElement !== parent) parent.append(host);
     if (preview) {
       host.dataset.widgetPreview = id;
       host.dir = direction;
       return () => {
-        host.remove();
         delete host.dataset.widgetPreview;
         host.removeAttribute('dir');
       };
     }
-    if (!placement) return () => host.remove();
+    if (!placement) return;
 
     host.dataset.window = name;
     host.dir = direction;
@@ -119,23 +124,24 @@ export function DeskToolWidget({ id, label, placement, active, preview, dock, ca
         geometry.current = { placement, bounds: next };
         handlers.current.onBoundsChange(next);
       },
-      onDock: () => handlers.current.onDock(),
+      onDock: dockable ? () => handlers.current.onDock?.() : undefined,
     });
     return () => {
       unregister();
-      host.remove();
       delete host.dataset.window;
       host.removeAttribute('dir');
       host.removeAttribute('aria-labelledby');
     };
-  }, [canvas, direction, dock, host, id, labelId, name, placement, preview, registerWidget]);
+  }, [canvas, direction, dock, dockable, host, id, labelId, name, placement, preview, registerWidget]);
 
   return createPortal(<>
     {(placement || preview) && <div className="desk-widget-header" data-window-move={placement ? name : undefined}>
       <FloatingWindowMove name={name} />
       <span className="desk-widget-title" id={placement ? labelId : undefined}>{label}</span>
-      <button type="button" className="desk-widget-dock" title={t('session.workspace.dockTool')}
+      {onMinimize && <DeskWindowMinimize name={name} label={label} onMinimize={onMinimize}/>}
+      {onDock && <button type="button" className="desk-widget-dock" title={t('session.workspace.dockTool')}
         aria-label={t('session.workspace.dockTool')} onClick={onDock}><Icon name="layers" size={16} /></button>
+      }
     </div>}
     <Fragment key="body">{children}</Fragment>
     {placement && <FloatingWindowResizeHandles name={name} />}

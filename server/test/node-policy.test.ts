@@ -96,3 +96,36 @@ test('new agent applies policy by ACK and stale heartbeat cannot overwrite slots
     assert.equal((await db.query<{ slots: number }>("SELECT slots FROM hosts WHERE id='new-1'")).rows[0]?.slots, 3);
   } finally { await db.close(); }
 });
+
+test('migrating a populated node keeps its settings, validates 0..128 and preserves the 20% reserve', async () => {
+  const db = new PGlite();
+  try {
+    for (const migration of ['001_init', '005_host_settings', '011_node_management']) {
+      await db.exec(await readFile(new URL('../migrations/' + migration + '.sql', import.meta.url), 'utf8'));
+    }
+    await db.query("INSERT INTO hosts(id,name,manual_slots,slots) VALUES('scale','Host',32,32)");
+    const update = (slots: number) => db.query("UPDATE hosts SET manual_slots=$1 WHERE id='scale'", [slots]);
+    await assert.rejects(update(33), { code: '23514' });
+    await db.exec(await readFile(new URL('../migrations/068_node_capacity.sql', import.meta.url), 'utf8'));
+    assert.deepEqual((await db.query("SELECT manual_slots, slots FROM hosts WHERE id='scale'")).rows,
+      [{ manual_slots: 32, slots: 32 }]);
+    const current = { ...row, metrics: { ...row.metrics, maxNodeSlots: 128 } };
+    for (let slots = -1; slots <= 129; slots++) {
+      if (slots < 0 || slots > 128) {
+        await assert.rejects(update(slots), { code: '23514' });
+        assert.throws(() => parseNodeSettings({ manualSlots: slots }, current));
+        continue;
+      }
+      await update(slots);
+      assert.equal(parseNodeSettings({ manualSlots: slots }, current).manualSlots, slots);
+      assert.equal(desiredNodePolicy({ ...current, manual_slots: slots }).slots, slots);
+      assert.equal(desiredNodePolicy({ ...row, manual_slots: slots }).slots, Math.min(slots, 32));
+      const cpu = slots * 5;
+      const metrics = { maxNodeSlots: 128, cpuAllocatableCores: cpu, memoryAllocatableMb: 1_000_000 };
+      assert.equal(desiredNodePolicy({ ...row, slot_mode: 'dynamic', metrics }).slots, Math.min(32, slots));
+      assert.equal(desiredNodePolicy({ ...row, slot_mode: 'dynamic', metrics: { ...metrics, dynamicSlotLimit: 128 } }).slots, slots);
+      assert.equal(desiredNodePolicy({ ...row, slot_mode: 'dynamic', metrics: { ...metrics,
+        dynamicSlotLimit: 128, memoryAllocatableMb: slots * 5120, cpuAllocatableCores: 2048 } }).slots, slots);
+    }
+  } finally { await db.close(); }
+});

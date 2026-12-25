@@ -1,6 +1,8 @@
 import { diagnostic } from './diagnostics.mjs';
 import { agentMessage } from './messages.mjs';
 import { installApkSet } from './apk-sets.mjs';
+import { installApkFiles } from './apk-install.mjs';
+import { pushAndroidFile } from './android-upload.mjs';
 import { loadAdbTokenSigner } from './adb-device-auth.mjs';
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -191,9 +193,9 @@ export class AdbClient {
     return parseDeviceInfo(result.stdout);
   }
 
-  async screenshot(serial) {
-    await this.connect(serial);
-    const result = await this.run(serial, ['exec-out', 'screencap', '-p'], { timeoutMs: 30000, maxOutputBytes: 16 * 1024 * 1024, encoding: null });
+  async screenshot(serial, { signal } = {}) {
+    await this.connect(serial, { signal });
+    const result = await this.run(serial, ['exec-out', 'screencap', '-p'], { timeoutMs: 30000, maxOutputBytes: 16 * 1024 * 1024, encoding: null, signal });
     if (result.exitCode !== 0) throw new Error(result.stderr.toString('utf8') || diagnostic('adb.4417364beb'));
     const png = result.stdout;
     if (png.length < 24 || !png.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) throw new Error(diagnostic('adb.277c4f6fe1'));
@@ -227,17 +229,38 @@ export class AdbClient {
     return { ok: true };
   }
 
-  async rotate(serial, orientation) {
+  async rotate(serial, orientation, { emulator = false } = {}) {
     if (!['portrait', 'landscape'].includes(orientation)) throw new Error(diagnostic('adb.558ee42f5d'));
     await this.connect(serial);
-    const rotation = orientation === 'portrait' ? '0' : '1';
-    const a = await this.run(serial, ['shell', 'settings', 'put', 'system', 'accelerometer_rotation', '0']);
-    const b = await this.run(serial, ['shell', 'settings', 'put', 'system', 'user_rotation', rotation]);
-    if (a.exitCode !== 0 || b.exitCode !== 0) throw new Error(a.stderr || b.stderr || diagnostic('adb.2d3e7bd0f1'));
+    let naturalLandscape = false;
+    if (emulator) {
+      const size = await this.run(serial, ['shell', 'wm', 'size']);
+      const dimensions = /Physical size:\s*(\d+)x(\d+)/i.exec(size.stdout ?? '');
+      if (size.exitCode !== 0 || !dimensions) throw new Error(size.stderr || diagnostic('adb.2d3e7bd0f1'));
+      naturalLandscape = Number(dimensions[1]) > Number(dimensions[2]);
+    }
+    const rotation = (orientation === 'landscape') === naturalLandscape ? '0' : '1';
+    let commands = [
+      ['settings', 'put', 'system', 'accelerometer_rotation', '0'],
+      ['settings', 'put', 'system', 'user_rotation', rotation],
+    ];
+    if (emulator) {
+      const help = await this.run(serial, ['shell', 'wm', 'help']);
+      if (/^\s*fixed-to-user-rotation\b/m.test(help.stdout) && /^\s*user-rotation\b/m.test(help.stdout)) {
+        // A launcher may ignore the user's rotation lock unless it applies to the display itself.
+        commands = [['wm', 'fixed-to-user-rotation', 'enabled'], ['wm', 'user-rotation', 'lock', rotation]];
+      }
+    }
+    for (const command of commands) {
+      const result = await this.run(serial, ['shell', ...command]);
+      if (result.exitCode !== 0) throw new Error(result.stderr || diagnostic('adb.2d3e7bd0f1'));
+    }
     return { orientation };
   }
 
   async file(serial, { name, contentBase64, install = false }) {
+    // Keep old brokers' single-message uploads bounded. Large files use
+    // app-begin/chunk/finish, which reserve space on the transfer volume.
     if (typeof name !== 'string' || !name || name === '.' || name === '..' ||
         Buffer.byteLength(name, 'utf8') > 240 || /[\\/\p{C}]/u.test(name)) {
       throw new Error(diagnostic('adb.39c988b77a'));
@@ -252,10 +275,8 @@ export class AdbClient {
     try {
       await writeFile(local, data, { mode: 0o600 });
       if (install && !/\.apk$/i.test(name)) return await installApkSet(this, serial, { name, local, directory }, this.execute);
-      const remote = `/sdcard/Download/${name}`;
-      const result = await this.run(serial, install ? ['install', '-r', local] : ['push', local, remote], { timeoutMs: 120000 });
-      if (result.exitCode !== 0) throw new Error(result.stderr || result.stdout || diagnostic('adb.27f9d627f4'));
-      return { path: install ? null : remote, installed: Boolean(install), output: result.stdout };
+      if (install) return { path: null, ...await installApkFiles(this, serial, [local], { timeoutMs: 120000 }) };
+      return await pushAndroidFile(this, serial, local, name, 120000);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

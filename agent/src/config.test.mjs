@@ -163,3 +163,24 @@ test('SD card size is optional, disabled explicitly, or bounded in MiB', () => {
     assert.throws(() => validateProfile({ ...profile, sdCardMb }), /sdCardMb/);
   }
 });
+
+test('agent bounds dynamic slots independently of its ADB transport budget', () => {
+  const env = { AGENT_BROKER_URL: 'ws://broker/agent/connect', AGENT_TOKEN: 'a'.repeat(32), AGENT_ID: 'agent-1' };
+  const defaults = loadConfig(env);
+  assert.equal(defaults.adbTunnelsPerHost, 32);
+  assert.equal(defaults.dynamicSlotLimit, 32);
+  for (const [name, maximum, field] of [
+    ['AGENT_DYNAMIC_SLOT_LIMIT', 128, 'dynamicSlotLimit'],
+    ['ADB_TUNNELS_PER_HOST', 256, 'adbTunnelsPerHost'],
+    ['AGENT_SLOTS', 128, 'slots'],
+  ]) {
+    for (let value = 0; value <= maximum + 1; value++) {
+      const parse = () => loadConfig({ ...env, [name]: String(value) });
+      if (value > 0 && value <= maximum) assert.equal(parse()[field], value);
+      else assert.throws(parse, new RegExp(name));
+    }
+    for (const invalid of ['-1', '1.2', '', 'NaN']) {
+      assert.throws(() => loadConfig({ ...env, [name]: invalid }), new RegExp(name));
+    }
+  }
+});

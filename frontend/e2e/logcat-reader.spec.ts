@@ -1,3 +1,4 @@
+import { selectDeviceView } from './device-workspace';
 import { expect, test, type Page } from '@playwright/test';
 const id = 'cbd55091-aaaa-bbbb-cccc-000000000001';
 const rows = (start: number, count: number) => Array.from({ length: count }, (_, n) => ({
@@ -20,7 +21,7 @@ async function fixture(page: Page, width = 1366, height = 768, theme = 'light', 
       app: packageName ? { packageName, uid: 10100, pids: [301], sharedPackages: [] } : null } });
   });
   await page.goto('/#/session/' + id);
-  if (width < 1201) await page.locator('[data-workspace-choice=tools]').click();
+  if (width < 1201) await selectDeviceView(page, 'tools');
   await page.locator('#tool-tab-logs').click();
   await expect(page.locator('.log-row')).toHaveCount(2000); await page.evaluate(() => document.fonts.ready);
   await expect(page.locator('.log-panel')).toBeVisible();
@@ -64,13 +65,16 @@ test('pause stops polling, resume catches up, and error navigation scrolls only 
   await page.getByRole('button', { name: 'Продолжить', exact: true }).click();
   await expect.poll(feed.requests).toBeGreaterThan(count);
   const top = await page.locator('.log-panel .log-head').evaluate(e => e.getBoundingClientRect().top);
+  await page.locator('.log-menu>summary').click();
   await page.getByRole('button', { name: 'Следующая ошибка', exact: true }).click();
   await expect(page.locator('.log-row.current')).toHaveCount(1);
   await expect(page.locator('.log-reader-bar')).toContainText('Чтение истории');
   expect(await page.locator('.log-panel .log-head').evaluate(e => e.getBoundingClientRect().top)).toBe(top);
   expect(await page.evaluate(() => scrollY)).toBe(0);
+  await page.locator('.log-menu>summary').click();
   await page.getByRole('combobox', { name: 'Приложение', exact: true }).selectOption('com.example.very.long.application.name');
   await expect(page.locator('.log-app-state')).toContainText('Приложение запущено');
+  await page.locator('.log-menu>summary').press('Escape');
   await page.getByRole('combobox', { name: 'Уровень', exact: true }).selectOption('E');
   await expect(page.locator('.log-row')).not.toHaveCount(0);
   await expect(page.locator('.log-row:not(.level-E):not(.level-F)')).toHaveCount(0);
@@ -87,13 +91,13 @@ test('pause stops polling, resume catches up, and error navigation scrolls only 
 test('screen-only view pauses hidden log requests and tools resume the feed', async ({ page }) => {
   const feed = await fixture(page);
   const panel = page.locator('.log-panel');
-  await page.getByRole('button', { name: 'Экран', exact: true }).click();
+  await selectDeviceView(page, 'screen');
   await expect(panel).toBeHidden();
   const before = feed.requests();
   await page.clock.runFor(6000);
   expect(feed.requests()).toBe(before);
 
-  await page.getByRole('button', { name: 'Инструменты', exact: true }).click();
+  await selectDeviceView(page, 'tools');
   await expect(panel).toBeVisible();
   await feed.push(2500, 1);
   await expect(panel.locator('.log-row').last()).toContainText('Entry 2500:');
@@ -124,11 +128,11 @@ test('Logcat aligns compact tools with the output and wraps search as the floati
     const layout = await panel.evaluate(element => {
       const rect = (selector: string) => element.querySelector(selector)!.getBoundingClientRect();
       const log = rect('.log-viewport');
-      const filters = rect('.log-filters');
+      const filters = rect('.log-head>.log-filter-field');
       const search = rect('.log-search-field');
-      const controls = Array.from(element.querySelectorAll('.log-filter-field select,.log-app-select-row>.log-control'), item => item.getBoundingClientRect());
-      const rows = Array.from(element.querySelectorAll('.log-head,.log-query-tools,.log-reader-bar'));
-      const headerControls = Array.from(element.querySelectorAll('.log-head .log-control'))
+      const controls = Array.from(element.querySelectorAll('.log-head>.log-filter-field select,.log-live,.log-wrap,.log-menu>summary'), item => item.getBoundingClientRect());
+      const rows = Array.from(element.querySelectorAll('.log-head,.log-reader-bar:not([data-following])'));
+      const headerControls = Array.from(element.querySelectorAll('.log-head .log-control:not(.log-menu-actions *)'))
         .filter(control => control.getClientRects().length)
         .map(control => control.getBoundingClientRect());
       return {
@@ -141,7 +145,7 @@ test('Logcat aligns compact tools with the output and wraps search as the floati
         toolbarDrift: Math.max(...headerControls.map(control => control.top)) - Math.min(...headerControls.map(control => control.top)),
         searchGap: search.top - filters.bottom,
         searchBeside: search.left >= filters.right - 1,
-        searchFullWidth: Math.abs(search.left - log.left) <= 1 && Math.abs(search.right - log.right) <= 1,
+        searchFullWidth: Math.abs(search.left - rect('.log-live').left) <= 1 && Math.abs(search.right - rect('.log-menu').right) <= 1,
       };
     });
     expect(layout.edgeDrift).toBeLessThanOrEqual(1);
@@ -178,8 +182,8 @@ test('Large Arabic Logcat controls fit the workspace and keep the minimum widget
   const layout = await panel.evaluate(element => {
     const search = element.querySelector('.log-search-field')!.getBoundingClientRect();
     const query = element.querySelector('.log-query-tools')!.getBoundingClientRect();
-    const filters = element.querySelector('.log-filters')!.getBoundingClientRect();
-    const overflow = Math.max(...Array.from(element.querySelectorAll('.log-head,.log-query-tools,.log-reader-bar'),
+    const filters = element.querySelector('.log-head>.log-filter-field')!.getBoundingClientRect();
+    const overflow = Math.max(...Array.from(element.querySelectorAll('.log-head,.log-query-tools,.log-reader-bar:not([data-following])'),
       row => row.scrollWidth - row.clientWidth));
     return { overflow, searchGap: search.top - filters.bottom, widthDrift: Math.abs(search.width - query.width),
       documentOverflow: document.documentElement.scrollWidth - innerWidth };
@@ -194,6 +198,7 @@ test('Large Arabic Logcat controls fit the workspace and keep the minimum widget
   const widget = page.locator('[data-window="widget:logs"]');
   await expect(widget).toBeVisible();
   expect(await widget.boundingBox()).toMatchObject({ width: 400, height: 360 });
+  await widget.locator('.log-viewport').press('Home');
   await expect(widget.locator('.log-reader-bar')).toBeInViewport({ ratio: 1 });
   await widget.locator('.log-menu > summary').click();
   const lastAction = widget.locator('.log-menu-clear');
@@ -219,10 +224,10 @@ for (const [width, height, theme, scale] of [[1366,768,'light',1],[1440,900,'dar
     await fixture(page, width, height, theme, scale);
     const panel = page.locator('.log-panel');
     const geometry = await panel.evaluate(e => {
-      const controls = Array.from(e.querySelectorAll('.log-filter-field select,.log-app-select-row>.log-control'));
+      const controls = Array.from(e.querySelectorAll('.log-head>.log-filter-field select,.log-live,.log-wrap,.log-menu>summary'));
       return { height: e.clientHeight, logHeight: e.querySelector('.log-viewport')!.clientHeight, overflow: e.scrollHeight-e.clientHeight,
         tops: controls.map(e => e.getBoundingClientRect().top), bottoms: controls.map(e => e.getBoundingClientRect().bottom),
-        header: Array.from(e.querySelectorAll('.log-head .log-control')).filter(e => e.getClientRects().length).map(e => e.getBoundingClientRect().height) };
+        header: Array.from(e.querySelectorAll('.log-head .log-control:not(.log-menu-actions *)')).filter(e => e.getClientRects().length).map(e => e.getBoundingClientRect().height) };
     });
     expect(geometry.overflow).toBeLessThanOrEqual(1);
     expect(geometry.logHeight/geometry.height).toBeGreaterThan(width>650 ? .55 : .4);
@@ -233,16 +238,16 @@ for (const [width, height, theme, scale] of [[1366,768,'light',1],[1440,900,'dar
     await expect(panel.locator('.log-stats,.log-foot')).toHaveCount(0);
     await expect(page.getByRole('textbox', { name: 'Текст для устройства', exact: true })).toHaveCount(0);
     await page.screenshot({ path: `../.tmp-ui/logcat/reader-${width}-${theme}.png` });
+    await page.locator('.log-menu>summary').click();
     for (let n=0;n<2;n++) await page.getByRole('button', { name: 'Увеличить шрифт Логката' }).click();
     expect(await page.locator('.log-viewport').evaluate(e => getComputedStyle(e).fontSize)).toBe('15px');
     expect(await page.evaluate(() => localStorage.getItem('rdf-logcat-font-size'))).toBe('15');
-    await page.locator('.log-menu>summary').click();
     await expect(page.getByRole('button', { name: 'Скачать .log', exact: true })).toBeInViewport();
     if (width < 650) await expect(page.getByRole('button', { name: 'Следующая ошибка', exact: true })).toBeInViewport();
     await page.locator('.log-menu>summary').press('Escape');
     await expect(page.locator('.log-menu')).not.toHaveAttribute('open');
     await page.reload();
-    if (width<1201) await page.getByRole('button', { name: 'Инструменты', exact: true }).click();
+    if (width<1201) await selectDeviceView(page, 'tools');
     await page.getByRole('tab', { name: 'Логкат', exact: true }).click();
     await expect(page.locator('.log-viewport')).toBeVisible();
     expect(await page.locator('.log-viewport').evaluate(e => getComputedStyle(e).fontSize)).toBe('15px');

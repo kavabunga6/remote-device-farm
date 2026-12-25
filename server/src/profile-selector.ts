@@ -1,3 +1,5 @@
+import { profileForm, profileHardwareModels } from './profile-hardware.js';
+export { profileForm } from './profile-hardware.js';
 import { diagnostic } from './diagnostics.js';
 import type { Pool } from 'pg';
 import { ApiError } from './http-common.js';
@@ -61,13 +63,6 @@ export function parseProfileSelector(value: unknown): ProfileSelector {
   return selector;
 }
 
-/** Phone or tablet, from the screen size of a mobile profile. */
-export function profileForm(row: Record<string, unknown>): 'phone' | 'tablet' | null {
-  if ((row.device_type ?? 'mobile') !== 'mobile') return null;
-  const match = /^(\d+)x(\d+)$/.exec(String(row.resolution ?? ''));
-  return match && Math.min(Number(match[1]), Number(match[2])) >= 1200 ? 'tablet' : 'phone';
-}
-
 export function matchesSelector(row: Record<string, unknown>, selector: ProfileSelector): boolean {
   if (selector.android !== undefined && String(row.android_version ?? '').trim() !== selector.android) return false;
   if (selector.api !== undefined && Number(row.api_level) !== selector.api) return false;
@@ -85,10 +80,11 @@ export function rankProfiles<T extends Record<string, unknown>>(rows: T[]): T[] 
 }
 
 /** The id of the best enabled profile this user may launch; 404 when nothing matches. */
-export async function selectProfileId(pool: Pool, user: Actor, selector: ProfileSelector): Promise<string> {
+export async function selectProfileId(pool: Pool, user: Actor, selector: ProfileSelector, model?: string): Promise<string> {
   const { rows } = await pool.query<Record<string, unknown>>(`SELECT * FROM profiles WHERE enabled=true AND removed_at IS NULL AND id NOT LIKE 'device-%'`);
   const allowed = await allowedProfileIds(pool, user);
-  const match = rankProfiles(rows.filter(row => (!allowed || allowed.includes(String(row.id))) && matchesSelector(row, selector)))[0];
+  const match = rankProfiles(rows.filter(row => (!allowed || allowed.includes(String(row.id))) && matchesSelector(row, selector)
+    && (model === undefined || profileHardwareModels(row).some(item => item.id === model))))[0];
   if (!match) throw new ApiError(404, 'no_matching_profile', diagnostic('profile-selector.e4a2fc6a8d', { p0: JSON.stringify(selector) }));
   return String(match.id);
 }

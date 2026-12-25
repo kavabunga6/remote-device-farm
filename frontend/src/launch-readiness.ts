@@ -90,6 +90,8 @@ export function hostLaunchIssues(profile: Profile | undefined, host: Host, mode:
         t('ui.cd2862dea854')));
     }
   }
+  if (options.model && host.androidHardwareModels !== true) issues.push(nodeIssue(host, 'hardware_unavailable',
+    t('hardware.unsupported'), t('hardware.upgrade')));
   if (privileged && host.privilegedEmulatorsAllowed !== true) issues.push(nodeIssue(host, 'host_privileged_unavailable',
     t('ui.7323446f47d6'),
     t('ui.bfd5b7899496')));

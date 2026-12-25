@@ -3,10 +3,11 @@ import { localizeText, getLocale, t } from '../i18n';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { appsApi, checkUploadFile, formatAppSize, formatMb, uploadApp, type AppUsage, type StoredApp } from '../apps-api';
 import { Icon } from '../icons';
+import { sessionTransferError } from '../api';
 import '../Apps.css';
 
 type UploadItem = { key: number; name: string; progress: number; error?: string; done?: boolean };
-type Message = { kind: 'ok' | 'error'; text: string };
+type Message = { kind: 'ok' | 'error'; text: string; context?: string };
 
 const message = (error: unknown): string => error instanceof Error ? error.message : t('ui.c4f2454fb582');
 const day = (value: string): string => new Date(value).toLocaleDateString(getLocale(), { day: 'numeric', month: 'short', year: 'numeric' });
@@ -23,6 +24,7 @@ export function AppsPanel({ sessionId, active, running, panelId }: { sessionId: 
   const [result, setResult] = useState<Message | null>(null);
   const [url, setUrl] = useState('');
   const picker = useRef<HTMLInputElement>(null);
+  const resultRef = useRef<HTMLDivElement>(null);
   const busy = useRef(false);
   const usageRef = useRef<AppUsage | null>(null);
   usageRef.current = usage;
@@ -36,6 +38,9 @@ export function AppsPanel({ sessionId, active, running, panelId }: { sessionId: 
   }, []);
 
   useEffect(() => { if (active && !loaded) void refresh(); }, [active, loaded, refresh]);
+  useEffect(() => {
+    if (active && result?.context) resultRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [active, result]);
 
   const patch = (key: number, change: Partial<UploadItem>) =>
     setUploads(items => items.map(item => item.key === key ? { ...item, ...change } : item));
@@ -65,7 +70,9 @@ export function AppsPanel({ sessionId, active, running, panelId }: { sessionId: 
     try {
       await appsApi.install(sessionId, app.id);
       setResult({ kind: 'ok', text: t('ui.31da691960ac', { p0: app.name }) });
-    } catch (error) { setResult({ kind: 'error', text: message(error) }); }
+    } catch (error) {
+      setResult({ kind: 'error', text: sessionTransferError(error), context: t('ui.f97cf7f88906', { p0: app.name, p1: sessionId.slice(0, 8) }) });
+    }
     setInstalling(null);
   };
 
@@ -77,7 +84,9 @@ export function AppsPanel({ sessionId, active, running, panelId }: { sessionId: 
       await appsApi.installUrl(sessionId, link);
       setResult({ kind: 'ok', text: t('ui.b07cf42267df') });
       setUrl('');
-    } catch (error) { setResult({ kind: 'error', text: message(error) }); }
+    } catch (error) {
+      setResult({ kind: 'error', text: sessionTransferError(error), context: t('ui.71565c75af24', { p0: sessionId.slice(0, 8) }) });
+    }
     setInstalling(null);
   };
 
@@ -132,7 +141,9 @@ export function AppsPanel({ sessionId, active, running, panelId }: { sessionId: 
         </ul>
       )}
 
-      {result && <div className={result.kind === 'ok' ? 'apps-result' : 'banner-error apps-error'} role={result.kind === 'ok' ? 'status' : 'alert'}>{result.text}</div>}
+      {result && <div ref={resultRef} className={result.kind === 'ok' ? 'apps-result' : 'banner-error apps-error'} role={result.kind === 'ok' ? 'status' : 'alert'}>
+        {result.context ? <div><strong>{localizeText(result.text)}</strong><div>{localizeText(result.context)}</div></div> : result.text}
+      </div>}
       {loadError && <div className="banner-error apps-error" role="alert">{localizeText(loadError)} <button type="button" onClick={() => void refresh()}>{t('ui.5189135a6110')}</button></div>}
       {!running && <p className="apps-hint">{t('ui.49609be8c6bd')}</p>}
 

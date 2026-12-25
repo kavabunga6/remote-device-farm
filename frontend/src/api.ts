@@ -59,6 +59,7 @@ export type HostDevice = DeviceDescriptor;
 export interface Host extends LiveHostTelemetry {
   providers?: DeviceProviderStatus[];
   privilegedEmulatorsAllowed?: boolean;
+  androidHardwareModels?: boolean;
   devices: HostDevice[];
   id: string;
   name: string;
@@ -79,6 +80,8 @@ export interface Host extends LiveHostTelemetry {
   hostIp?: string;
   diskTotalGb?: number;
   diskFreeGb?: number;
+  maxNodeSlots?: number;
+  dynamicSlotLimit?: number;
   cpuAllocatableCores?: number;
   memoryAllocatableMb?: number;
   agentCpuLimitCores?: number;
@@ -127,7 +130,10 @@ interface HostPayload {
   usedSlots: number;
   metrics?: LiveHostTelemetry & {
     privilegedEmulatorsAllowed?: boolean;
+    androidHardwareModels?: boolean;
     cpuCores?: number;
+    maxNodeSlots?: number;
+    dynamicSlotLimit?: number;
     cpuAllocatableCores?: number;
     agentCpuLimitCores?: number;
     agentMemoryLimitMb?: number;
@@ -174,8 +180,10 @@ function hostFromPayload(host: HostPayload): Host {
     virtualizationType: host.metrics?.virtualizationType,
     agentRuntime: host.metrics?.agentRuntime,
     hostIp: host.metrics?.hostIp,
+    androidHardwareModels: host.metrics?.androidHardwareModels === true,
     privilegedEmulatorsAllowed: host.metrics?.privilegedEmulatorsAllowed === true,
     diskTotalGb: host.metrics?.diskTotalGb, diskFreeGb: host.metrics?.diskFreeGb,
+    maxNodeSlots: host.metrics?.maxNodeSlots, dynamicSlotLimit: host.metrics?.dynamicSlotLimit,
     cpuAllocatableCores: host.metrics?.cpuAllocatableCores,
     agentCpuLimitCores: host.metrics?.agentCpuLimitCores, agentMemoryLimitMb: host.metrics?.agentMemoryLimitMb,
     memoryAllocatableMb: host.metrics?.memoryAllocatableMb,
@@ -217,6 +225,8 @@ export interface NodeSettingsInput {
 }
 
 export interface SessionLaunchOptions {
+  /** Optional hardware preset id from the selected profile. */
+  model?: string;
   /** Container limits for this launch; omitted inherits the profile. */
   cpu?: number;
   memoryMb?: number;
@@ -265,6 +275,7 @@ export interface Profile {
   apiLevel?: number | null;
   abi?: string | null;
   deviceModel?: string | null;
+  hardwareModels?: Array<{ id: string; form: 'phone'; resolution: string; density: number }>;
   resolution?: string | null;
 }
 
@@ -304,7 +315,15 @@ export interface ProfileImportResult {
   results: Array<{ id: string; name: string; action: 'create' | 'update' | 'skip' | 'invalid'; issues: Array<{ path: string; message: string }>; warnings: string[] }>;
 }
 
+export interface VirtualDevice {
+  id: string; name: string; profileName: string; profileId: string; hostId: string | null;
+  model: string | null; persistent: boolean; sessionId: string | null; adbAddress?: string;
+  state: 'off' | 'queued' | 'starting' | 'running' | 'stopping' | 'deleting';
+  queueState: string | null; errorCode: string | null;
+}
+
 export interface DeviceSession {
+  adbAddress?: string;
   deviceType?: Profile['deviceType'];
   platform?: DevicePlatform;
   sdkLevel?: number | null; osVersion?: string | null; capabilityReasons?: DeviceDescriptor['capabilityReasons'];
@@ -412,7 +431,7 @@ export interface DeviceInfo {
 export type SessionEndReason = 'idle' | 'max_lifetime' | 'lease_expired';
 
 export class ApiError extends Error {
-  constructor(message: string, public status: number, public rawMessage?: string, public sessionEndReason?: SessionEndReason) {
+  constructor(message: string, public status: number, public rawMessage?: string, public sessionEndReason?: SessionEndReason, public code?: string) {
     super(message);
     this.name = 'ApiError';
   }
@@ -422,6 +441,17 @@ const API_BASE = '/api';
 
 // Server messages are English; people see these instead for the cases they can act on.
 export const KNOWN_ERRORS: Record<string, string> = knownErrorMessages();
+
+/** Never echo agent output, paths, or download URLs in an installation notice. */
+export function sessionTransferError(error: unknown): string {
+  if (error instanceof TypeError) return t('ui.a1e91af3d477');
+  if (!(error instanceof ApiError)) return t('ui.3b45c5594b30');
+  if (error.code === 'apk_install_failed') return t('api.install_failed');
+  if (error.code && Object.hasOwn(KNOWN_ERRORS, error.code)) return KNOWN_ERRORS[error.code];
+  if (error.status === 408) return t('error.timeout');
+  const reason = errorMessage(error.status);
+  return reason === t('error.server') ? t('ui.3b45c5594b30') : reason;
+}
 
 type RequestOptions = RequestInit & { timeoutMs?: number; responseType?: 'blob' };
 async function request<T>(path: string, input: RequestOptions = {}): Promise<T> {
@@ -460,7 +490,8 @@ async function request<T>(path: string, input: RequestOptions = {}): Promise<T> 
         const reason = response.status === 404 && typeof body === 'object' && body !== null && 'sessionEndReason' in body
           ? body.sessionEndReason : undefined;
         const sessionEndReason = reason === 'idle' || reason === 'max_lifetime' || reason === 'lease_expired' ? reason : undefined;
-        throw new ApiError(KNOWN_ERRORS[code] || errorMessage(response.status, message), response.status, message, sessionEndReason);
+        throw new ApiError(KNOWN_ERRORS[code] || errorMessage(response.status, message), response.status, message, sessionEndReason,
+          /^[a-z][a-z0-9_]{0,99}$/.test(code) ? code : undefined);
       }
 
       return body as T;
@@ -480,6 +511,14 @@ function json(value: unknown): string {
 }
 
 export const api = {
+  phones: (signal: AbortSignal) => request<{ devices: VirtualDevice[] }>('/virtual-devices', { signal }),
+  createPhone: (body: { name: string; profileId: string; persistent: boolean; hostId: string | null; model?: string }, key: string) =>
+    request<VirtualDevice>('/virtual-devices', { method: 'POST', headers: { 'Idempotency-Key': key }, body: json(body) }),
+  phoneAction: (id: string, action: 'start' | 'stop') => action === 'start'
+    ? request<VirtualDevice>('/virtual-devices/' + encodeURIComponent(id) + '/start', { method: 'POST' })
+    : request<VirtualDevice>('/virtual-devices/' + encodeURIComponent(id) + '/stop', { method: 'POST' }),
+  deletePhone: (id: string) => request<{ ok: boolean }>('/virtual-devices/' + encodeURIComponent(id),
+    { method: 'DELETE', body: json({ confirmId: id }), timeoutMs: 65_000 }),
   async navigationCounts(): Promise<NavigationCounts> {
     return (await request<{ counts: NavigationCounts }>('/navigation-counts')).counts;
   },
@@ -519,8 +558,8 @@ export const api = {
     const result = await request<{ sessions: Array<Omit<DeviceSession, 'status'> & { state: DeviceSession['status'] | 'failed' }> }>('/sessions');
     return result.sessions.map(session => ({ ...session, capabilities: sessionCapabilities(session.deviceKind ?? 'emulator', session.capabilities), status: session.state === 'failed' ? 'error' : session.state }));
   },
-  async session(id: string): Promise<DeviceSession> {
-    const result = await request<{ session: Omit<DeviceSession, 'status'> & { state: DeviceSession['status'] | 'failed' } }>(`/sessions/${encodeURIComponent(id)}`);
+  async session(id: string, signal?: AbortSignal): Promise<DeviceSession> {
+    const result = await request<{ session: Omit<DeviceSession, 'status'> & { state: DeviceSession['status'] | 'failed' } }>(`/sessions/${encodeURIComponent(id)}`, { signal });
     return { ...result.session, capabilities: sessionCapabilities(result.session.deviceKind ?? 'emulator', result.session.capabilities), status: result.session.state === 'failed' ? 'error' : result.session.state };
   },
   async createSession(hostId: string, profileId: string, adbKeyId: string | null = null, gpuMode?: 'software' | 'nvidia', storage: { diskGb?: number; sdcardGb?: number } = {}, launchOptions?: SessionLaunchOptions): Promise<DeviceSession> {
@@ -550,7 +589,9 @@ export const api = {
   uploadFile: (id: string, file: File) => {
     const body = new FormData();
     body.append('file', file);
-    return request<{ path?: string }>(`/sessions/${encodeURIComponent(id)}/files`, { method: 'POST', body });
+    return request<{ path?: string }>(`/sessions/${encodeURIComponent(id)}/files`, {
+      method: 'POST', body, headers: { 'x-rdf-file-size': String(file.size) }, timeoutMs: 1_800_000,
+    });
   },
   adb: (id: string, argv: string[]) =>
     request<AdbResult>(`/sessions/${encodeURIComponent(id)}/adb`, {

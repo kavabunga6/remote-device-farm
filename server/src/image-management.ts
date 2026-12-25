@@ -58,6 +58,8 @@ export class ImageManagement {
     const rows = (await db.query(`SELECT 'profile' AS kind,id,name,image FROM profiles WHERE removed_at IS NULL
       UNION ALL SELECT 'session',s.id::text,s.id::text,COALESCE(s.launch_image,p.image) FROM sessions s JOIN profiles p ON p.id=s.profile_id
         WHERE s.state IN ('starting','running','stopping') OR EXISTS(SELECT 1 FROM host_slots hs WHERE hs.session_id=s.id)
+      UNION ALL SELECT 'device',v.id::text,v.id::text,COALESCE(v.pinned_image,p.image) FROM virtual_devices v JOIN profiles p ON p.id=v.profile_id
+      UNION ALL SELECT 'device',v.id::text,v.id::text,p.image FROM virtual_devices v JOIN profiles p ON p.id=v.profile_id WHERE v.pinned_image IS NOT NULL AND p.image<>v.pinned_image
       UNION ALL SELECT 'queue',q.id::text,q.id::text,p.image FROM queue_entries q JOIN profiles p ON p.id=q.profile_id WHERE q.state='waiting' OR(q.state='assigned' AND q.resolved_at IS NULL)
       UNION ALL SELECT 'catalog',package,package,repository || ':' || tag || '@' || digest FROM emulator_images
       UNION ALL SELECT 'prewarm',host_id,host_id,image FROM image_prewarm_jobs WHERE state IN ('queued','pulling')`)).rows;
@@ -77,7 +79,7 @@ export class ImageManagement {
       uses: refs.filter(ref => imageMatches(ref.image, repository, item)).sort((a, b) => (a.kind + a.id).localeCompare(b.kind + b.id)), blockers: []
     }));
     for (const item of items) {
-      item.blockers.push(...item.uses.filter(use => ['session', 'queue', 'prewarm'].includes(use.kind)).map(use => use.kind));
+      item.blockers.push(...item.uses.filter(use => ['session', 'queue', 'device', 'prewarm'].includes(use.kind)).map(use => use.kind));
       if (items.some(parent => parent.digest !== item.digest && parent.children.includes(item.digest))) item.blockers.push('index');
       if (inventory.repositories.some(repo => repo !== IMAGE_REPOSITORY)) item.blockers.push('sharedRegistry');
       item.blockers = [...new Set(item.blockers)];
@@ -197,7 +199,7 @@ export class ImageManagement {
           await client.query('BEGIN');
           try {
             await client.query("SET LOCAL lock_timeout='5s'");
-            await client.query('LOCK TABLE profiles,sessions,host_slots,queue_entries,emulator_images,image_prewarm_jobs IN SHARE ROW EXCLUSIVE MODE');
+            await client.query('LOCK TABLE profiles,virtual_devices,sessions,host_slots,queue_entries,emulator_images,image_prewarm_jobs IN SHARE ROW EXCLUSIVE MODE');
             plan = await this.preview(job.payload as unknown as Record<string, unknown>, client);
             if (plan.blocked || (!job.automatic && plan.token !== job.payload.token)) throw fail('changed');
             await client.query("SELECT set_config('rdf.image_maintenance','on',true)");

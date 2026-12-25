@@ -1,16 +1,16 @@
+import { diagnostic } from '../diagnostics.js';
 import { hasPermission } from '../permissions.js';
 import { uiMessage } from '../messages.js';
 import { mergeLaunchStorage } from '../launch-options.js';
 import { parseLeaseTtlSeconds, renewSessionLease } from '../session-lease.js';
-import type { Express, Request, Response, RequestHandler } from 'express';
+import type { Express, Request, Response } from 'express';
 import { parseStorageRequest } from '../storage.js';
-import multer from 'multer';
+import { sessionUpload } from '../session-upload.js';
 import { newToken, tokenHash } from '../auth.js';
 import { parseSessionAdbKeyId } from '../user-adb-keys.js';
 import type { ServerContext } from '../server-context.js';
 import { revalidateRequestAuth } from '../server-context.js';
-import { ApiError, boundedString, inputParams, isUuid, route, safeUploadName, sessionJson,
-         type Session } from '../http-common.js';
+import { ApiError, boundedString, inputParams, isUuid, route, sessionJson } from '../http-common.js';
 import { withDeadlines } from '../session-lifecycle.js';
 import { parseRequestedGpuMode } from '../profile-launch.js';
 import { createSession } from '../session-create.js';
@@ -18,16 +18,21 @@ import { createDeviceSession, parseDeviceKind } from '../device-session.js';
 import { accessibleSession } from '../session-access.js';
 import { parseProfileSelector, selectProfileId } from '../profile-selector.js';
 
+import { sessionAddresses } from '../session-address.js';
+
 export function registerSessionRoutes(app: Express, context: ServerContext): void {
   const { pool, hub, requireAuth, current, ownedSession, sessionQuery, activity, policy } = context;
   app.get('/api/sessions', requireAuth, route(async (_req, res) => {
-    const context = current(res);
+    const { user } = current(res);
     const values: unknown[] = [];
     let sql = sessionQuery + " WHERE s.state IN ('starting','running','stopping')";
-    if (!hasPermission(context.user, 'sessions.viewAll')) { sql += ' AND s.owner_user_id=$1'; values.push(context.user.id); }
+    if (!hasPermission(user, 'sessions.viewAll')) { sql += ' AND s.owner_user_id=$1'; values.push(user.id); }
     sql += ' ORDER BY s.created_at DESC LIMIT 500';
     const { rows } = await pool.query(sql, values);
-    res.json({ sessions: rows.map(row => withDeadlines(sessionJson(row), policy)) });
+    const addresses = await sessionAddresses(context, user, rows.filter(row => row.state === 'running' && row.owner_user_id === user.id).map(row => row.id));
+    res.set('Cache-Control', 'private, no-store');
+    res.json({ sessions: rows.map(row => ({ ...withDeadlines(sessionJson(row), policy),
+      ...(addresses.has(row.id) ? { adbAddress: addresses.get(row.id) } : {}) })) });
   }));
   app.get('/api/sessions/:id', requireAuth, route(async (req, res) => {
     const id = req.params.id!;
@@ -75,7 +80,7 @@ export function registerSessionRoutes(app: Express, context: ServerContext): voi
     const hostId = boundedString(req.body?.hostId, 100);
     // Automation may ask for a kind of device instead of a profile id: {"profile": {"android": "14", "deviceType": "tv"}}.
     const profileId = req.body?.profileId === undefined && req.body?.profile !== undefined
-      ? await selectProfileId(pool, current(res).user, parseProfileSelector(req.body.profile))
+      ? await selectProfileId(pool, current(res).user, parseProfileSelector(req.body.profile), launchOptions.model)
       : boundedString(req.body?.profileId, 80);
     if (!hostId || !profileId) throw new ApiError(400, 'invalid_request', uiMessage('ui.097371ad9891', {}, 'en'));
     const gpuMode = parseRequestedGpuMode(req.body?.gpuMode);
@@ -108,46 +113,7 @@ export function registerSessionRoutes(app: Express, context: ServerContext): voi
     await stopSession(req, res, true);
   }));
 
-  const upload = multer({
-    storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024, files: 1, fields: 4, parts: 5, fieldNameSize: 100, fieldSize: 4096, fieldArrayIndexLimit: 0 },
-  });
-  const requireOwnedActiveSession: RequestHandler = (req, res, next) => {
-    void ownedSession(req.params.id!, current(res), true).then(session => {
-      res.locals.activeSession = session;
-      next();
-    }).catch(next);
-  };
-  const uploadHosts = new Set<string>();
-  let activeUploads = 0;
-  const limitUploads: RequestHandler = (_req, res, next) => {
-    const session = res.locals.activeSession as Session;
-    if (activeUploads >= 2 || uploadHosts.has(session.hostId)) {
-      next(new ApiError(429, 'upload_busy', uiMessage('ui.d081883cd46f', {}, 'en'))); return;
-    }
-    activeUploads++;
-    uploadHosts.add(session.hostId);
-    let released = false;
-    const release = () => {
-      if (released) return;
-      released = true;
-      activeUploads--;
-      uploadHosts.delete(session.hostId);
-    };
-    res.once('finish', release);
-    res.once('close', release);
-    next();
-  };
-  app.post('/api/sessions/:id/files', requireAuth, requireOwnedActiveSession, limitUploads, upload.single('file'), route(async (req, res) => {
-    const session = res.locals.activeSession as Session;
-    activity.touch(session.id);
-    if (!req.file) throw new ApiError(400, 'file_required', uiMessage('ui.b9f25ab3c2fe', {}, 'en'));
-    const name = safeUploadName(req.file.originalname);
-    const install = req.body?.install == null ? /\.(apk|apks)$/i.test(name) : req.body.install === 'true';
-    const result = await hub.command(session.hostId, session.id, 'file', {
-      name, contentBase64: req.file.buffer.toString('base64'), install,
-    }, 180_000);
-    res.json({ ok: true, result });
-  }));
+  app.post('/api/sessions/:id/files', requireAuth, route(sessionUpload(context)));
   app.post('/api/sessions/:id/rotate', requireAuth, route(async (req, res) => {
     const session = await ownedSession(req.params.id!, current(res), true);
     activity.touch(session.id);
@@ -188,7 +154,7 @@ export function registerSessionRoutes(app: Express, context: ServerContext): voi
   app.post('/api/sessions/:id/keepalive', requireAuth, route(async (req, res) => {
     const session = await ownedSession(req.params.id!, current(res), true);
     if (session.ownerId !== current(res).user.id) throw new ApiError(403, 'forbidden', uiMessage('ui.ada61e7efdd5', {}, 'en'));
-    if (session.leaseTtlSeconds != null) await renewSessionLease(pool, session.id);
+    if (session.leaseTtlSeconds != null) await renewSessionLease(pool, session.id, current(res).user.id);
     else await activity.force(session.id);
     res.json({ session: await ownedSession(session.id, current(res)) });
   }));
@@ -243,16 +209,24 @@ export function registerSessionRoutes(app: Express, context: ServerContext): voi
     }
     return params;
   }
-  app.get('/api/sessions/:id/logcat/apps', requireAuth, route(async (req, res) => {
+  async function readLogcat(req: Request, res: Response, action: 'logcat' | 'logcat-apps') {
     const session = await ownedSession(req.params.id!, current(res), true);
-    const result = await hub.command(session.hostId, session.id, 'logcat-apps', {}, 30_000);
+    const params = action === 'logcat' ? logcatParams(req.query) : {};
+    const result = await hub.command(session.hostId, session.id, action, params, 30_000).catch((error: unknown) => {
+      // The agent may finish retrying ADB after the lease has already ended.
+      if (error instanceof Error && !(error instanceof ApiError) && error.message === diagnostic('adb.3b2aa8195d')) return null;
+      throw error;
+    });
     await ownedSession(session.id, await revalidateRequestAuth(context, req, res), true);
+    if (result === null) throw new ApiError(503, 'provider_unavailable', uiMessage('api.provider_unavailable'));
+    return result;
+  }
+  app.get('/api/sessions/:id/logcat/apps', requireAuth, route(async (req, res) => {
+    const result = await readLogcat(req, res, 'logcat-apps');
     res.json({ apps: Array.isArray(result.apps) ? result.apps : [] });
   }));
   app.get('/api/sessions/:id/logcat', requireAuth, route(async (req, res) => {
-    const session = await ownedSession(req.params.id!, current(res), true);
-    const result = await hub.command(session.hostId, session.id, 'logcat', logcatParams(req.query), 30_000);
-    await ownedSession(session.id, await revalidateRequestAuth(context, req, res), true);
+    const result = await readLogcat(req, res, 'logcat');
     res.json({ entries: Array.isArray(result.entries) ? result.entries : [], cursor: result.cursor ?? null, app: result.app ?? null });
   }));
   app.post('/api/sessions/:id/logcat/clear', requireAuth, route(async (req, res) => {
@@ -322,10 +296,12 @@ export function registerSessionRoutes(app: Express, context: ServerContext): voi
     const session = await ownedSession(req.params.id!, current(res), true);
     const raw = `rdfa_${newToken()}`;
     const expiresAt = new Date(Date.now() + 5 * 60_000);
-    await pool.query(
-      `INSERT INTO adb_access_tokens(token_hash,session_id,owner_user_id,expires_at) VALUES($1,$2,$3,$4)`,
+    const issued = await pool.query(
+      `INSERT INTO adb_access_tokens(token_hash,session_id,owner_user_id,expires_at)
+       SELECT $1,id,$3,$4 FROM sessions WHERE id=$2 AND state IN ('starting','running') FOR SHARE`,
       [tokenHash(raw), session.id, session.ownerId, expiresAt],
     );
+    if (!issued.rowCount) throw new ApiError(409, 'session_not_ready', uiMessage('ui.b9683f8115fc', {}, 'en'));
     res.status(201).json({ token: raw, expiresAt: expiresAt.toISOString(), sessionId: session.id });
   }));
 

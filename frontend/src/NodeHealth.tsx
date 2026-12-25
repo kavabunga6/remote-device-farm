@@ -4,6 +4,7 @@ import { getLocale, t } from './i18n';
 import { useEffect, useState } from 'react';
 import type { Host } from './api';
 import { heartbeatAge } from './node-capacity';
+import { nodeGpuReady, reportedGpu } from './node-statistics';
 import { hostSupportsGpu } from './launch-readiness';
 import './NodeHealth.css';
 
@@ -24,11 +25,11 @@ export function useNodeGpuState(host: Host) {
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 10_000); return () => window.clearInterval(timer); }, []);
   const stale = heartbeatAge(host.lastSeenAt, now).stale;
   const modes = (['cuda', 'gpu'] as const).filter(kind => hostSupportsGpu(host, kind));
-  const ready = host.status === 'online' && !host.disabled && !stale && modes.length > 0;
+  const ready = nodeGpuReady(host, now);
   const knownSupport = host.gpuCapabilities != null || host.nvidiaGpuAvailable != null || host.driGpuAvailable != null;
   const status = host.disabled ? t('ui.4ab1c66357c0') : host.status !== 'online' ? t('ui.6a25a71df7a0')
     : stale ? t('ui.81155bf59706') : ready ? t('copy.NodeHealth.904028bb', { p0: modes.join(' / ').toUpperCase() })
-    : host.gpuPresent === false ? t('ui.43687686a7cc') : knownSupport ? t('ui.8899a27ef6c1') : t('ui.76848548e29c');
+    : reportedGpu(host) === false ? t('ui.43687686a7cc') : knownSupport ? t('ui.8899a27ef6c1') : t('ui.76848548e29c');
   const telemetryFresh = host.status === 'online' && !host.disabled && !stale &&
     (!host.metricsSampledAt || !heartbeatAge(host.metricsSampledAt, now).stale);
   const samples = telemetryFresh ? host.gpuTelemetry ?? [] : [];

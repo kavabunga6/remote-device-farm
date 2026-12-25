@@ -10,6 +10,24 @@ const profile = (patch = {}) => ({ id: 'android-29', name: 'Android 10', enabled
 const host = (id = 'node', patch = {}) => ({ id, name: id, status: 'online', disabled: false, maxSessions: 1, activeSessions: 0, slotCpu: 4, slotMemoryMb: 4096, nvidiaGpuAvailable: true, architecture: 'x64', policyPending: false, ...patch });
 const codes = issues => issues.map(issue => issue.code);
 
+test('model selection survives draft parsing, blocks stale models and targets compatible agents', () => {
+  const hardware = { id: 'phone-qhd', resolution: '1440x3200', density: 560, form: 'phone' };
+  const p = profile({ hardwareModels: [hardware], resolution: '1080x2400' });
+  const draft = { model: hardware.id };
+  const { options } = parseLaunchDraft(draft);
+  assert.deepEqual(options, draft);
+  assert.equal(hasLaunchDraftChanges(p, draft), true);
+  assert.equal(effectiveLaunchProfile(p, options).resolution, hardware.resolution);
+  assert.equal(p.resolution, '1080x2400');
+  const current = host('current', { androidHardwareModels: true });
+  const select = (profile, nodes) => launchReadiness(profile, nodes, 'software', '', false, options);
+  assert.equal(select(p, [host()]).state, 'blocked');
+  assert.equal(select(p, [host(), current]).host.id, 'current');
+  assert.equal(select(p, [host(), { ...current, activeSessions: 1 }]).state, 'busy');
+  assert.equal(select(profile(), [current]).state, 'blocked');
+  assert.equal(launchReadiness(profile(), [host()], 'software').state, 'ready');
+});
+
 test('all profiles can use GPU when the node supports it, ignoring old profile restrictions', () => {
   for (const gpuSupport of [undefined, 'none', 'cuda', 'gpu']) {
     const p = profile({ gpuSupport });

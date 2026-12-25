@@ -25,6 +25,23 @@ test('native stream routes matching session input and release without ADB', asyn
   assert.equal(f.manager.requestKeyframe('native-one', serial).requested, true);
   await f.manager.stop('native-one'); assert.equal(f.native().closed, true);
 });
+test('rotating a live native screen moves existing viewers to the Android display and keeps it across reconnects', async () => {
+  const f = fixture();
+  await f.manager.start('rotation', serial);
+  const original = f.native();
+  await f.manager.captureRotatedDisplay('rotation', serial);
+  assert.equal(original.closed, true);
+  assert.equal(f.scrcpyStarts(), 1);
+  await f.manager.captureRotatedDisplay('rotation', serial);
+  assert.equal(f.scrcpyStarts(), 1);
+  await f.manager.stop('rotation');
+  await f.manager.captureRotatedDisplay('rotation', serial);
+  assert.equal(f.manager.streams.size, 0);
+  assert.equal((await f.manager.start('rotation', serial, { captureDisplay: true })).mode, 'scrcpy');
+  assert.equal(f.native(), original);
+  await f.manager.stop('rotation');
+});
+
 test('unsupported native runtime falls back once to scrcpy and ordinary devices skip the native endpoint', async () => {
   const f = fixture({ failStart: true });
   assert.equal((await f.manager.start('native-fallback', serial)).mode, 'scrcpy');
@@ -63,4 +80,31 @@ test('native video with no actual Opus packets uses its Android audio fallback a
   await manager.input('native-pcm', serial, tap); assert.deepEqual(adbInput, tap);
   await manager.setAudio('native-pcm', false); assert.equal(audioClosed, 1);
   await manager.stop('native-pcm');
+});
+
+test('stop aborts pending display capture when it races rotation or a native failure', { timeout: 3000 }, async () => {
+  for (const rotate of [true, false]) {
+    let candidate, entered, signal, closes = 0;
+    const starting = new Promise(resolve => { entered = resolve; });
+    const f = fixture();
+    f.manager.createScrcpyStream = options => candidate = {
+      ...options,
+      start: async options => {
+        signal = options.signal;
+        entered();
+        await new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+      },
+      close: async () => { closes++; },
+    };
+    await f.manager.start('rotation-stop', serial);
+    const rejected = rotate
+      ? assert.rejects(f.manager.captureRotatedDisplay('rotation-stop', serial), /cancelled/i)
+      : f.native().onFailure(new Error('native transport failed'));
+    await starting;
+    assert.ok(candidate);
+    await Promise.all([f.manager.stop('rotation-stop'), f.manager.dispose('rotation-stop'), rejected]);
+    assert.equal(signal.aborted, true);
+    assert.equal(closes, 1);
+    assert.equal(f.manager.streams.size + f.manager.stopping.size, 0);
+  }
 });

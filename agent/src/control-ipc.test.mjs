@@ -49,7 +49,13 @@ test('runtime policy IPC rejects raw Docker fields and invalid slot limits', () 
   const policy = { revision: 1, slots: 3, slotCpu: 4, slotMemoryMb: 8192 };
   assert.deepEqual(validateControlRequest({ op: 'setPolicy', policy }), { op: 'setPolicy', policy });
   assert.throws(() => validateControlRequest({ op: 'setPolicy', policy: { ...policy, Binds: ['/'] } }), /Invalid node policy/);
-  assert.throws(() => validateControlRequest({ op: 'setPolicy', policy: { ...policy, slots: 33 } }), /Invalid node policy/);
+  for (let slots = 0; slots <= 128; slots++) {
+    const request = { op: 'setPolicy', policy: { ...policy, slots } };
+    assert.deepEqual(validateControlRequest(request), request);
+  }
+  for (const slots of [-1, 0.5, '33', 129, Number.MAX_SAFE_INTEGER]) {
+    assert.throws(() => validateControlRequest({ op: 'setPolicy', policy: { ...policy, slots } }), /Invalid node policy/);
+  }
   assert.throws(() => validateControlRequest({ op: 'setPolicy', policy, containerId: 'host' }), /Unexpected control request field/);
 });
 
@@ -138,4 +144,29 @@ test('catalogue status uses an independent typed IPC request while preparation i
     await assert.rejects(client.request('emulatorCatalogStatus', { containerId: 'other' }), /Unexpected/);
     finish(); assert.deepEqual(await catalog, { images: [] });
   } finally { finish(); await catalog; await new Promise(resolve => server.close(resolve)); }
+});
+
+test('per-session probes and cancelled stops keep selectors typed and expose only pending removal', async () => {
+  for (const bad of [false, null, 'x', 'a'.repeat(65), 'abcdefgh/', {}, []]) {
+    assert.throws(() => validateControlRequest({ op: 'inventory', sessionId: bad }), /Invalid session ID/);
+  }
+  for (const bad of [null, 1, 'false', {}, []]) {
+    assert.throws(() => validateControlRequest({ op: 'stop', sessionId: SESSION, captureDiagnostics: bad }), /Unexpected/);
+  }
+  for (const repository of ['registry.test/../other', 'registry.test/./images']) {
+    assert.throws(() => validateControlRequest({ op: 'emulatorBuild', packages: ['system-images;android-34;google_apis;x86_64'], target: { repository } }));
+  }
+  const socketPath = process.platform === 'win32' ? '\\\\.\\pipe\\rdf-stop-' + randomUUID()
+    : path.join(os.tmpdir(), 'rdf-stop-' + randomUUID() + '.sock');
+  const server = await createControlServer({ handle: async request => {
+    if (request.op !== 'stop') return request;
+    throw Object.assign(new Error('still present'), { code: request.captureDiagnostics ? 'private_error' : 'container_removal_pending' });
+  } }, socketPath);
+  try {
+    const client = new ControlClient(socketPath);
+    assert.deepEqual(await client.inventory(), { op: 'inventory' });
+    assert.deepEqual(await client.inventory({ sessionId: SESSION }), { op: 'inventory', sessionId: SESSION });
+    await assert.rejects(client.stop(SESSION, { captureDiagnostics: false }), { code: 'container_removal_pending' });
+    await assert.rejects(client.stop(SESSION, { captureDiagnostics: true }), error => error.message === 'still present' && !error.code);
+  } finally { await new Promise(resolve => server.close(resolve)); }
 });

@@ -4,7 +4,7 @@ import { SessionAudio } from './session-audio';
 import { localizeText, t } from './i18n';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { sessionSocketUrl } from './api';
-import { HEARTBEAT_INTERVAL_MS, HEARTBEAT_TIMEOUT_MS, INPUT_BUFFER_LIMIT, reconnectDelay, StreamControl } from './stream-control';
+import { HEARTBEAT_INTERVAL_MS, INPUT_BUFFER_LIMIT, reconnectDelay, StreamControl } from './stream-control';
 import { createSessionRtc, type RtcConfiguration } from './session-rtc';
 
 export type StreamStatus = 'connecting' | 'live' | 'disconnected' | 'unsupported';
@@ -13,12 +13,16 @@ export type ConnectionMode = 'websocket' | 'webrtc';
 export type StreamMetrics = { rttMs: number | null; fps: number | null; iceRttMs: number | null; packetsLost: number | null };
 export type SessionAudioState = 'disabled' | 'connecting' | 'waiting' | 'unlock' | 'receiving' | 'silent' | 'unavailable';
 const AUDIO_ACTIVITY_MS = 1500;
+const FIRST_FRAME_TIMEOUT_MS = 25_000;
+const MAX_STARTUP_RETRIES = 3;
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : t('ui.b9f61453dd3f');
 }
 
-export function useSessionStream(id: string, audioEnabled: boolean, mode: ConnectionMode = 'websocket') {
+export function useSessionStream(id: string, audioEnabled: boolean, mode: ConnectionMode = 'websocket',
+  { preparing = false }: { preparing?: boolean } = {}) {
   const imageRef = useRef<HTMLImageElement>(null);
+  const imageResultRef = useRef<((image: HTMLImageElement) => void) | null>(null);
   const latestImage = useRef<string | null>(null);
   // Retain one frame while session metadata temporarily unmounts the screen.
   useLayoutEffect(() => {
@@ -32,6 +36,9 @@ export function useSessionStream(id: string, audioEnabled: boolean, mode: Connec
   const rtcRef = useRef<ReturnType<typeof createSessionRtc> | null>(null);
   const sendInputRef = useRef<(payload: Record<string, unknown>) => boolean>(() => false);
   const retryAttemptRef = useRef(0);
+  useEffect(() => {
+    retryAttemptRef.current = 0;
+  }, [id, mode, preparing]);
   const [inputReady, setInputReady] = useState(false);
   const [connectionGeneration, setConnectionGeneration] = useState(0);
   const [metrics, setMetrics] = useState<StreamMetrics>({ rttMs: null, fps: null, iceRttMs: null, packetsLost: null });
@@ -126,29 +133,66 @@ export function useSessionStream(id: string, audioEnabled: boolean, mode: Connec
     setInputReady(false); sendInputRef.current = () => false;
     setMetrics({ rttMs: null, fps: null, iceRttMs: null, packetsLost: null });
     setAudioTransport(null);
+    if (preparing) { setConnected(false); setStatus('connecting'); setStreamError(''); return; }
     if (!navigator.onLine) { setConnected(false); setStatus('disconnected'); return; }
     let closed = false;
     let disconnected = false;
     let unsupportedVideo = false;
     let reconnectTimer: number | undefined;
+    let startupTimer: number | undefined;
     const control = new StreamControl();
     let ready = false;
+    let hasFrame = false;
+    let activeFormat: 'image' | 'video' | null = null;
+    let imageWidth: number | undefined, imageHeight: number | undefined;
     let frameCount = 0;
     let previousFrames = 0;
     let previousMetricsAt = performance.now();
     let openedAt = performance.now();
     let rtcConfiguration: RtcConfiguration | null = null;
     let rtcVideoConfigured = false;
-    const socket = new WebSocket(sessionSocketUrl(id) + (mode === 'webrtc' ? '?transport=webrtc' : ''));
-    const markFrame = () => { frameCount += 1; retryAttemptRef.current = 0; };
-    const setControlReady = (value: boolean) => { ready = value; setInputReady(value); if (!value && frameCount) setStatus('disconnected'); };
+    const socket = new WebSocket(sessionSocketUrl(id) + (mode === 'webrtc' ? '?transport=webrtc' : ''), SessionVideo.protocol);
+    socket.binaryType = 'arraybuffer';
+    const clearStartupTimer = () => {
+      if (startupTimer !== undefined) window.clearTimeout(startupTimer);
+      startupTimer = undefined;
+    };
+    const waitForFrame = (format: 'image' | 'video' | null) => {
+      activeFormat = format;
+      hasFrame = false;
+      setStatus('connecting');
+      // Repeated codec metadata must not postpone a failed startup forever.
+      if (startupTimer !== undefined) return;
+      startupTimer = window.setTimeout(() => {
+        startupTimer = undefined;
+        if (closed || disconnected || hasFrame) return;
+        setStreamError(t(mode === 'webrtc' ? 'ui.2770d99cb256' : 'ui.5bd5372ebf55'));
+        finishConnection();
+      }, FIRST_FRAME_TIMEOUT_MS);
+    };
+    const markFrame = () => {
+      frameCount += 1;
+      if (hasFrame) return;
+      clearStartupTimer();
+      hasFrame = true;
+      retryAttemptRef.current = 0;
+      setStatus('live');
+    };
+    const setControlReady = (value: boolean) => {
+      if (ready === value) return;
+      ready = value;
+      setInputReady(value);
+      // ICE can recover on the same connection. A static screen may not
+      // produce another frame after the control channel confirms liveness.
+      if (hasFrame) setStatus(value ? 'live' : 'disconnected');
+    };
     const rtc = mode === 'webrtc' ? createSessionRtc({
       signal: message => { if (!closed && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message)); },
       canvas: () => canvasRef.current,
       frame: (width, height) => {
         if (closed) return;
         markFrame(); setSize(previous => previous.width === width && previous.height === height ? previous : { width, height });
-        setFormat('video'); setTransport('webrtc'); setStatus('live');
+        setFormat('video'); setTransport('webrtc');
       },
       control: setControlReady,
       rtt: rttMs => setMetrics(previous => ({ ...previous, rttMs })),
@@ -165,16 +209,11 @@ export function useSessionStream(id: string, audioEnabled: boolean, mode: Connec
     const maybeStartRtc = () => {
       if (rtc && rtcConfiguration && (!rtcConfiguration.available || rtcVideoConfigured)) void rtc.start(rtcConfiguration);
     };
-    const rtcStartupTimer = rtc ? window.setTimeout(() => {
-      if (!closed && !frameCount) {
-        setStreamError(t('ui.2770d99cb256'));
-        finishConnection();
-      }
-    }, 25_000) : undefined;
+    waitForFrame(null);
     const sendPing = () => {
       if (closed || socket.readyState === WebSocket.CLOSED || socket.readyState === WebSocket.CLOSING) return;
       const now = performance.now();
-      if (now - Math.max(openedAt, control.lastPongAt) >= HEARTBEAT_TIMEOUT_MS) {
+      if (control.heartbeatExpired(now, openedAt)) {
         setStreamError(t('ui.289be8a7bcd2'));
         finishConnection(); return;
       }
@@ -185,10 +224,12 @@ export function useSessionStream(id: string, audioEnabled: boolean, mode: Connec
       const now = performance.now();
       const fps = Math.round((frameCount - previousFrames) * 1000 / Math.max(1, now - previousMetricsAt));
       previousFrames = frameCount; previousMetricsAt = now;
-      if (frameCount) setMetrics(previous => ({ ...previous, fps }));
+      if (frameCount) setMetrics(previous => previous.fps === fps ? previous : { ...previous, fps });
     }, 1000);
     sendInputRef.current = payload => {
       if (closed || !navigator.onLine || !ready) return false;
+      if (!hasFrame && (payload.kind === 'tap' || payload.kind === 'swipe' ||
+        (payload.kind === 'touch' && payload.action !== 'up'))) return false;
       if (rtc) return rtc.send(payload);
       if (socket.readyState !== WebSocket.OPEN) return false;
       if (socket.bufferedAmount > INPUT_BUFFER_LIMIT) {
@@ -200,7 +241,7 @@ export function useSessionStream(id: string, audioEnabled: boolean, mode: Connec
       try { socket.send(JSON.stringify(message)); return true; } catch { return false; }
     };
     socketRef.current = socket;
-    setStatus('connecting'); setStreamError(''); setConnected(false); setTransport(null); setNativeTouches(false);
+    setStreamError(''); setConnected(false); setTransport(null); setNativeTouches(false);
     resetAudioPlayback(); setAudioNeedsGesture(false); setAudioNotice('');
     socket.onopen = () => { setConnected(true); openedAt = performance.now(); sendPing(); };
 
@@ -217,14 +258,29 @@ export function useSessionStream(id: string, audioEnabled: boolean, mode: Connec
       audio.reset();
     };
 
+    // An image packet may precede the DOM node or fail to decode. Only the
+    // current node's completed load can authorize coordinate-based input.
+    imageResultRef.current = image => {
+      if (closed || disconnected || activeFormat !== 'image' || image !== imageRef.current ||
+        !image.complete || image.src !== latestImage.current) return;
+      if (!image.naturalWidth || !image.naturalHeight) { failVideo(t('ui.5bd5372ebf55')); return; }
+      const width = imageWidth || image.naturalWidth, height = imageHeight || image.naturalHeight;
+      setSize(previous => previous.width === width && previous.height === height ? previous : { width, height });
+      markFrame();
+    };
     const video = new SessionVideo({
       closed: () => closed, canvas: () => canvasRef.current, image: () => imageRef.current, latestImage,
       frame: (format, width, height, transport) => {
-        markFrame();
-        if (width && height) setSize(previous => previous.width === width && previous.height === height ? previous : { width, height });
-        setFormat(format); if (transport) setTransport(transport); setStatus('live');
+        if (format === 'image') {
+          if (activeFormat !== 'image' || width !== imageWidth || height !== imageHeight) waitForFrame('image');
+          imageWidth = width; imageHeight = height;
+        } else {
+          if (width && height) setSize(previous => previous.width === width && previous.height === height ? previous : { width, height });
+          markFrame();
+        }
+        setFormat(format); if (transport) setTransport(transport);
       },
-      connecting: (transport = 'scrcpy') => { setTransport(transport); setStatus('connecting'); }, fail: failVideo,
+      connecting: (transport = 'scrcpy') => { setTransport(transport); waitForFrame('video'); }, fail: failVideo,
       requestKeyframe: () => socket.send(JSON.stringify({ type: 'request-keyframe' })),
     });
 
@@ -239,10 +295,15 @@ export function useSessionStream(id: string, audioEnabled: boolean, mode: Connec
 
     socket.onmessage = event => {
       if (closed || socket.readyState !== WebSocket.OPEN) return;
-      if (typeof event.data !== 'string') return;
+      if (typeof event.data !== 'string') {
+        const frame = SessionVideo.readFrame(event.data, id);
+        if (frame && !rtc) video.handle(frame.message, frame.bytes);
+        return;
+      }
       let message: StreamMessage;
       try { message = JSON.parse(event.data) as StreamMessage; } catch { return; }
 
+      if (!message || typeof message.type !== 'string') return;
       if (message.type === 'ready') {
         if (control.ready(message, performance.now())) {
           setConnectionGeneration(value => value + 1);
@@ -278,6 +339,10 @@ export function useSessionStream(id: string, audioEnabled: boolean, mode: Connec
       video.handle(message);
 
       if (message.type === 'error') {
+        if (!hasFrame) {
+          setStreamError(t('ui.5bd5372ebf55'));
+          finishConnection(); return;
+        }
         setStreamError(t('ui.f0a6f67a351c'));
       }
       if (message.type === 'audio-unavailable') {
@@ -300,12 +365,13 @@ export function useSessionStream(id: string, audioEnabled: boolean, mode: Connec
       setControlReady(false); rtc?.close();
       setMetrics({ rttMs: null, fps: null, iceRttMs: null, packetsLost: null });
       window.clearInterval(heartbeatTimer); window.clearInterval(metricsTimer);
-      if (rtcStartupTimer !== undefined) window.clearTimeout(rtcStartupTimer);
+      clearStartupTimer();
       releaseDecoders(); resetAudioPlayback();
       setConnected(false);
       setStatus(unsupportedVideo ? 'unsupported' : 'disconnected');
       socket.close();
-      if (!unsupportedVideo && navigator.onLine && reconnectTimer === undefined) {
+      if (!unsupportedVideo && navigator.onLine && reconnectTimer === undefined &&
+        retryAttemptRef.current < MAX_STARTUP_RETRIES) {
         reconnectTimer = window.setTimeout(() => {
           if (!closed) setRetry(value => value + 1);
         }, reconnectDelay(retryAttemptRef.current++));
@@ -317,10 +383,11 @@ export function useSessionStream(id: string, audioEnabled: boolean, mode: Connec
     return () => {
       closed = true;
       latestImage.current = null;
+      imageResultRef.current = null;
       sendInputRef.current = () => false;
       rtc?.close(); rtcRef.current = null;
       window.clearInterval(heartbeatTimer); window.clearInterval(metricsTimer);
-      if (rtcStartupTimer !== undefined) window.clearTimeout(rtcStartupTimer);
+      clearStartupTimer();
       socketRef.current = null;
       socket.onopen = null;
       socket.onmessage = null;
@@ -332,7 +399,7 @@ export function useSessionStream(id: string, audioEnabled: boolean, mode: Connec
       audioRef.current = null;
       clearAudioActivity();
     };
-  }, [id, retry, mode]);
+  }, [id, retry, mode, preparing]);
 
   const audioState: SessionAudioState = !audioEnabled ? 'disabled' : audioNeedsGesture ? 'unlock' : audioNotice ? 'unavailable' : audioPlayback ?? (connected ? 'waiting' : 'connecting');
   const unlockAudio = () => {
@@ -353,6 +420,7 @@ export function useSessionStream(id: string, audioEnabled: boolean, mode: Connec
   return {
     imageRef, canvasRef, status, size, format, transport, nativeTouches, streamError: localizeText(streamError), connected, inputReady, connectionGeneration, metrics, audioTransport, mode, audioUnavailableCount, audioNotice, audioState,
     reconnect: () => { retryAttemptRef.current = 0; setRetry(value => value + 1); },
+    onImageResult: (image: HTMLImageElement) => imageResultRef.current?.(image),
     send: (payload: Record<string, unknown>) => sendInputRef.current(payload),
     unlockAudio,
 

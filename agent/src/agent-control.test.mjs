@@ -218,3 +218,72 @@ test('I/O discovery ignores containers inheriting Compose image labels',async()=
   assert.equal(await control.ioContainerId(),'actual-io');
   delete labels['com.docker.compose.container-number'];await assert.rejects(control.ioContainerId(),/Cannot identify/);
 });
+
+test('cancel after Docker create does not wait for image inventory or another boot log snapshot', async () => {
+  const sessionId = 'cancel-while-booting', id = 'a'.repeat(64);
+  let removed = false;
+  const calls = [];
+  const control = new AgentControl(config, {
+    listManaged: async () => { throw new Error('Docker image inventory is stalled'); },
+    inspect: async key => {
+      assert.equal(key, id);
+      if (removed) throw Object.assign(new Error('gone'), { statusCode: 404 });
+      return { Id: id, Config: { Labels: { 'remote-device-farm.session': sessionId,
+        'remote-device-farm.agent': config.agentId, 'remote-device-farm.managed': 'true' } }, State: { Status: 'running' } };
+    },
+    captureDiagnostics: async () => { throw new Error('diagnostics must not delay cancellation'); },
+    removeManaged: async (target, session, agent) => { assert.deepEqual([target, session, agent], [id, sessionId, config.agentId]); removed = true; calls.push('container'); },
+    removeSessionNetworks: async () => { calls.push('networks'); },
+  });
+  control.containerIds.set(sessionId, id);
+  const done = await control.handle({ op: 'stop', sessionId, captureDiagnostics: false });
+  assert.equal(done.removedContainerId, id);
+  assert.deepEqual(calls, ['container', 'networks']);
+  assert.equal(control.containerIds.size, 0);
+});
+
+test('generated inventory and stop retries preserve the pinned ID until verified removal', async () => {
+  for (let seed = 1; seed <= 12; seed++) {
+    const sessionId = 'session-' + seed, id = seed.toString(16).repeat(64);
+    let state = seed, fault, exists = true;
+    const mutations = [];
+    const control = new AgentControl(config, {
+      listManaged: async () => assert.fail('cached operations must not scan unrelated images'),
+      inspect: async target => {
+        assert.equal(target, id);
+        if (!exists) throw Object.assign(new Error('missing'), { statusCode: 404 });
+        if (fault === 0) throw Object.assign(new Error('upstream failure 404'), { statusCode: 500 });
+        const labels = { 'remote-device-farm.session': sessionId, 'remote-device-farm.agent': config.agentId, 'remote-device-farm.managed': 'true' };
+        if (fault >= 1 && fault <= 3) labels[Object.keys(labels)[fault - 1]] = 'foreign';
+        return { Id: fault === 4 ? 'other' : id, Config: { Labels: labels }, State: { Status: 'running' } };
+      },
+      removeManaged: async target => {
+        assert.equal(target, id);
+        mutations.push('remove');
+        if (fault === 5) throw new Error('removal failed');
+        if (fault !== 6) exists = false;
+      },
+      removeSessionNetworks: async () => {
+        mutations.push('networks');
+        if (fault === 7) throw new Error('network failure');
+      },
+    });
+    control.containerIds.set(sessionId, id);
+    const stop = () => control.handle({ op: 'stop', sessionId, captureDiagnostics: false });
+    for (let step = 0; step < 16; step++) {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      fault = step === 15 ? 7 : state % 7;
+      const before = mutations.length;
+      const inventory = control.handle({ op: 'inventory', sessionId });
+      if (fault < 5) await assert.rejects(inventory, /upstream failure|not owned/);
+      else assert.deepEqual(await inventory, [{ sessionId, containerId: id, running: true }]);
+      await assert.rejects(stop(), /upstream failure|not owned|removal failed|still exists|network failure/);
+      if (fault < 5) assert.equal(mutations.length, before, 'foreign or uncertain target');
+      assert.equal(control.containerIds.get(sessionId), id);
+      assert.equal(exists, fault !== 7);
+    }
+    fault = null;
+    assert.equal((await stop()).removedContainerId, id);
+    assert.equal(control.containerIds.size, 0);
+  }
+});

@@ -1,12 +1,12 @@
 import { diagnostic } from './diagnostics.mjs';
-// Image operations do not change reported slots, devices or node policy. Their
+// Image and disk operations do not change reported slots, devices or node policy. Their
 // reply must not wait for Android reconciliation and host telemetry collection;
 // the ordinary periodic heartbeat continues to refresh that information.
-const IMAGE_NODE_ACTIONS = new Set(['apksim-build-status', 'apksim-build', 'emulator-catalog-status', 'emulator-catalog', 'emulator-build', 'emulator-cancel', 'emulator-jobs', 'image-prewarm', 'image-cache','image-cache-remove']);
+const STORAGE_NODE_ACTIONS = new Set(['virtual-device-status', 'virtual-device-delete', 'apksim-build-status', 'apksim-build', 'emulator-catalog-status', 'emulator-catalog', 'emulator-build', 'emulator-cancel', 'emulator-jobs', 'image-prewarm', 'image-cache','image-cache-remove']);
 
 export async function dispatchNodeAction(action, params, { registry, announce }) {
   const result = await registry.nodeAction(action, params);
-  if (!IMAGE_NODE_ACTIONS.has(action)) await announce('heartbeat');
+  if (!STORAGE_NODE_ACTIONS.has(action)) await announce('heartbeat');
   return result;
 }
 

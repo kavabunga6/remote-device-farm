@@ -2,6 +2,8 @@ import { testPool } from './support/api-fixture.js';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { Socket } from 'node:net';
+import type { Pool } from 'pg';
 import { once } from 'node:events';
 import test from 'node:test';
 import express from 'express';
@@ -10,11 +12,12 @@ import type { Config } from '../src/config.js';
 import { loadConfig } from '../src/config.js';
 import type { AuthService } from '../src/auth.js';
 import { AgentHub } from '../src/agent.js';
-import { ApiError } from '../src/http-common.js';
+import { AdbPortBroker } from '../src/adb-port.js';
+import { ApiError, sessionJson } from '../src/http-common.js';
 import { initializeSessionLease, parseLeaseTtlSeconds, renewSessionLease } from '../src/session-lease.js';
 import { createServerContext } from '../src/server-context.js';
 import { registerSessionRoutes } from '../src/routes/session-routes.js';
-import { ActivityTracker, findExpiredSessions, releaseExpired, sessionDeadlines } from '../src/session-lifecycle.js';
+import { ActivityTracker, assertAndroidLease, findExpiredSessions, releaseExpired, sessionDeadlines, startSessionReaper } from '../src/session-lifecycle.js';
 
 const MIGRATIONS = ['001_init', '002_gpu_mode', '003_default_profile_resources', '004_guest_resources', '005_host_settings',
   '006_adb_port_access', '008_user_adb_keys', '009_uploaded_adb_public_keys', '010_user_settings_audit', '011_node_management',
@@ -53,6 +56,41 @@ test('activity writes are throttled but a keep-alive always lands', async () => 
   tracker.touch('a', 31_000);
   await tracker.force('a');
   assert.deepEqual(writes, ['a', 'b', 'a', 'a']);
+});
+
+test('ADB TCP uses lease and hard lifetime even when a saved key has no expiry', async () => {
+  const db = await database();
+  const id = 'a0000000-0000-4000-8000-000000000001';
+  const socket = new Socket();
+  try {
+    await db.query("INSERT INTO users(id,provider,subject,username,display_name) VALUES($1,'local','owner','owner','Owner')", [OWNER]);
+    await db.query("INSERT INTO hosts(id,name,slots) VALUES('host-1','Host',1)");
+    await db.query(`INSERT INTO sessions(id,owner_user_id,host_id,profile_id,state,lease_ttl_seconds,lease_expires_at)
+      VALUES($1,$2,'host-1','android-30','running',30,now() - interval '1 minute')`, [id, OWNER]);
+    await db.query(`INSERT INTO adb_port_access(session_id,owner_user_id,port,public_key,fingerprint)
+      VALUES($1,$2,5000,'test',repeat('a',64))`, [id, OWNER]);
+    const pool = testPool(db);
+    const hub = { onSessionClosed: () => {}, addDeviceTunnel: () => true } as unknown as AgentHub;
+    const broker = new AdbPortBroker(pool, hub, { maxSessionHours: 1 } as Config) as unknown as {
+      lease(port: number): Promise<{ session_id: string; expires_at: Date } | null>;
+      activate(port: number, lease: unknown, socket: Socket, first: Buffer): Promise<void>;
+    };
+    assert.equal(await broker.lease(5000), null, 'expired client TTL');
+    await db.exec("UPDATE sessions SET lease_expires_at=now()+interval '30 seconds',created_at=now()-interval '2 hours'");
+    assert.equal(await broker.lease(5000), null, 'maximum lifetime');
+    await db.exec("UPDATE sessions SET lease_expires_at=now()+interval '400 milliseconds',created_at=now()-interval '1 hour'+interval '1 second'");
+    const lease = await broker.lease(5000);
+    assert.equal(lease?.session_id, id);
+    assert.ok(lease?.expires_at);
+    await broker.activate(5000, lease, socket, Buffer.alloc(0));
+    await renewSessionLease(pool, id);
+    await new Promise(resolve => setTimeout(resolve, 500));
+    assert.equal(socket.destroyed, false, 'keepalive extended the original TTL');
+    const timeout = setTimeout(() => socket.destroy(), 3000);
+    try { await once(socket, 'close'); assert.ok(Date.now() - lease.expires_at.getTime() < 1500); }
+    finally { clearTimeout(timeout); }
+    assert.equal(await broker.lease(5000), null, 'renewal cannot extend the hard limit');
+  } finally { socket.destroy(); await db.close(); }
 });
 
 test('the reaper respects ADB activity and rechecks idle and lifetime deadlines before stopping', async () => {
@@ -157,6 +195,47 @@ test('limits, keep-alive and labels work through the session API', async () => {
     if (server) await new Promise<void>(resolve => server!.close(() => resolve()));
     await db.close();
   }
+});
+
+test('slow expiry teardown cannot delay revocation or block another host, including a heartbeat retry', async () => {
+  const rows = ['a', 'b', 'c', 'd', 'e', 'f'].map(id => ({
+    id, host_id: id === 'f' ? 'fast' : 'slow', owner_user_id: OWNER, lease_expired: true,
+  }));
+  const claims = new Set<string>();
+  const pool = { query: async (sql: string, values: string[]) => {
+    if (sql.includes(' AS lease_expired')) return { rows: rows.filter(row => !claims.has(row.id)) };
+    if (sql.includes('WITH stopping AS')) {
+      claims.add(values[0]!);
+      return { rows: [{ id: values[0] }] };
+    }
+    return { rows: [] };
+  } } as unknown as Pool;
+  const hub = new AgentHub(pool);
+  const commands: string[] = [], closed: string[] = [], released: string[] = [];
+  let resume!: () => void;
+  const pending = new Promise<void>(resolve => { resume = resolve; });
+  hub.closeSessionChannels = id => { closed.push(id); };
+  hub.command = async (host, id, action) => {
+    assert.equal(action, 'kill');
+    commands.push(id);
+    if (host === 'slow') await pending;
+    return {};
+  };
+  hub.releaseSession = async id => { released.push(id); };
+  const stop = startSessionReaper(pool, hub, { idleMinutes: 0, maxHours: 0 }, () => true, 5);
+  try {
+    for (let i = 0; i < 100 && !released.length; i++) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(claims.size, 6);
+    assert.deepEqual(closed, ['a', 'b', 'c', 'd', 'e', 'f']);
+    assert.deepEqual(released, ['f']);
+    hub.stopSession('slow', 'a', true);
+    hub.stopSession('slow', 'e', true);
+    assert.deepEqual(commands, ['a', 'b', 'c', 'd', 'f']);
+    resume();
+    for (let i = 0; i < 100 && released.length < 6; i++) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.deepEqual(commands, ['a', 'b', 'c', 'd', 'f', 'e']);
+    assert.deepEqual(released.sort(), ['a', 'b', 'c', 'd', 'e', 'f']);
+  } finally { resume(); await stop(); await hub.dispose(); }
 });
 
 test('lifecycle settings are validated', () => {
@@ -343,5 +422,81 @@ test('only the owner receives a timeout reason after the stopped session is remo
     if (server) await new Promise<void>(resolve => server!.close(() => resolve()));
     await hub.dispose();
     await pool.end();
+  }
+});
+
+test('generated close, retry and failed cleanup sequences preserve per-node limits and confirmed releases', async () => {
+  let seed = 0x7ad31e;
+  const choose = (count: number) => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) % count);
+  for (const count of [1, 3, 4, 5, 31, 32, 33]) {
+    const pool = { query: async () => ({ rows: [] }) } as unknown as Pool;
+    const hub = new AgentHub(pool);
+    const ids = Array.from({ length: count }, (_, i) => String(i));
+    const host = (id: string) => Number(id) % 3 === 0 ? 'b' : 'a';
+    const pending = new Map<string, (success: boolean) => void>();
+    const closed: string[] = [], released: string[] = [], expected: string[] = [];
+    const idle = () => new Promise(resolve => setImmediate(resolve));
+    const scheduled = new Set<string>();
+    const submit = (id: string) => {
+      scheduled.add(id);
+      hub.stopSession(host(id), id, true);
+    };
+    hub.closeSessionChannels = id => { closed.push(id); };
+    hub.releaseSession = async id => { released.push(id); };
+    hub.command = async (_host, id) => {
+      const success = await new Promise<boolean>(resolve => pending.set(id, resolve));
+      if (!success) throw new Error('removal not confirmed');
+      return {};
+    };
+    try {
+      ids.forEach(submit);
+      for (let step = 0; scheduled.size && step < count * 3; step++) {
+        const duplicate = [...scheduled][choose(scheduled.size)]!;
+        const before = closed.length;
+        submit(duplicate);
+        assert.equal(closed.length, before, 'a repeated stop cannot re-enter cleanup');
+        await idle();
+        for (const node of ['a', 'b']) {
+          const busy = [...pending.keys()].filter(id => host(id) === node);
+          const due = [...scheduled].filter(id => host(id) === node);
+          assert.equal(busy.length, Math.min(4, due.length), 'one host cannot stall another');
+        }
+        const id = [...pending.keys()][choose(pending.size)]!;
+        const success = step >= count || choose(4) !== 0;
+        if (success) expected.push(id);
+        pending.get(id)!(success);
+        pending.delete(id);
+        await idle();
+        assert.deepEqual(released, expected, 'only confirmed removals release slots');
+        if (success) scheduled.delete(id);
+        else submit(id);
+      }
+      assert.equal(scheduled.size, 0);
+      assert.deepEqual(released.sort(), ids.sort());
+    } finally {
+      await idle();
+      for (const resolve of pending.values()) resolve(false);
+      await hub.dispose();
+    }
+  }
+});
+
+test('generated millisecond lease boundaries reject the earliest hard limit and tolerate idle ADB activity', () => {
+  const base = Date.UTC(2026, 9, 1, 12, 0, 0, 127);
+  for (const lease of [null, 0, 1, 499, 999, 1000, 1001]) {
+    for (const lifetime of [null, 0, 1, 499, 999, 1000, 1001]) {
+      const session = sessionJson({
+        state: 'running', created_at: new Date(base),
+        lease_expires_at: lease == null ? null : new Date(base + lease),
+      });
+      session.expiresAt = lifetime == null ? null : new Date(base + lifetime).toISOString();
+      session.idleExpiresAt = new Date(base - 1000).toISOString();
+      for (const now of [-1, 0, 1, 498, 499, 500, 998, 999, 1000, 1001, 1002]) {
+        const check = () => assertAndroidLease(session, base + now);
+        if (lease != null && lease <= now) assert.throws(check, { code: 'session_lease_expired' });
+        else if (lifetime != null && lifetime <= now) assert.throws(check, { code: 'session_inactive' });
+        else assert.doesNotThrow(check);
+      }
+    }
   }
 });

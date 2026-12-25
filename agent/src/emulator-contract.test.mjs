@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DockerClient, contractEnv } from './docker.mjs';
+import { ANDROID_HARDWARE } from './generated/android-hardware.mjs';
 import { validateProfile } from './config.mjs';
 
 const CONTRACT = { Labels: { 'remote-device-farm.contract': 'emulator-v1' }, Env: ['PATH=/usr/bin'] };
@@ -29,6 +30,9 @@ test('a contract image gets only RDF_* variables, no farm flags and no entrypoin
   assert.equal(body.Entrypoint, undefined);
   assert.equal(body.Cmd, undefined);
   assert.deepEqual(body.HostConfig.Devices, [{ PathOnHost: '/dev/kvm', PathInContainer: '/dev/kvm', CgroupPermissions: 'rwm' }]);
+  assert.deepEqual(body.HostConfig.Mounts, [{ Type: 'volume', Target: '/android-home', VolumeOptions: { Labels: {
+    'remote-device-farm.avd': 'true', 'remote-device-farm.agent': 'h', 'remote-device-farm.session': 's',
+  } } }]);
   assert.equal(body.HostConfig.Memory, 6144 * 1024 * 1024);
 });
 
@@ -41,6 +45,28 @@ test('device type and screen select the contract device preset', () => {
   assert.ok(env({ deviceType: 'mobile', resolution: '1080x2400' }).includes('RDF_DEVICE=phone'));
   assert.ok(env({}).includes('RDF_RAM_MB=5120'), 'without guest memory the emulator keeps 1 GiB of the container');
   assert.ok(env({}).includes('RDF_CORES=4'));
+});
+
+test('every phone preset survives validation and contract generation as a unit', async () => {
+  const base = { image: 'rdf-emulator:34-google_apis-x86_64', cpu: 4, memoryMb: 6144, diskGb: 8, deviceType: 'mobile' };
+  const labels = { ...CONTRACT.Labels, 'remote-device-farm.system-image': 'system-images;android-34;google_apis;x86_64' };
+  for (const { id: model, form, density, resolution } of ANDROID_HARDWARE) {
+    const input = { ...base, model, form, resolution, density };
+    const validated = validateProfile(input, ['rdf-emulator']);
+    const { Env } = await create(validated, { Labels: labels });
+    for (const expected of ['RDF_DEVICE=phone', 'RDF_SCREEN=' + resolution, 'RDF_DENSITY=' + density]) {
+      assert.deepEqual(Env.filter(line => line.split('=')[0] === expected.split('=')[0]), [expected]);
+    }
+    for (const change of [{ density: density + 1 }, { density: String(density) }, { density: undefined },
+      { model: '__proto__' }, { model: undefined }, { resolution: '100x100' }, { form: 'tablet' },
+      { form: undefined }, { deviceType: 'tv' }, { deviceType: null }]) {
+      assert.throws(() => validateProfile({ ...input, ...change }, ['rdf-emulator']));
+    }
+    for (const config of [{ Env: [] }, CONTRACT, { Labels: { ...labels,
+      'remote-device-farm.system-image': 'system-images;android-34;android-tv;x86_64' } }]) {
+      await assert.rejects(create(validated, config), /hardware model/i);
+    }
+  }
 });
 
 test('GPU on a contract image uses the node backend and the NVIDIA runtime', async () => {

@@ -256,6 +256,7 @@ export class HostMetricsCollector {
       diskTotalGb: filesystem ? Math.round(filesystem.blocks * filesystem.bsize / 1024 / MB) : null,
       hostIp,
       kvm: Boolean(info?.kvm),
+      androidHardwareModels: true,
       nvidiaGpuAvailable: Boolean(info?.nvidiaRuntime),
       driGpuAvailable: Boolean(info?.driGpu),
       gpuCapabilities: [...(info?.nvidiaRuntime === true ? ['cuda'] : []), ...(info?.driGpu === true ? ['gpu'] : [])],

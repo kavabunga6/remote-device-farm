@@ -1,5 +1,8 @@
 import { diagnostic } from './diagnostics.mjs';
+import { mobileForm } from './generated/android-hardware.mjs';
+import { parsePackage } from './emulator-catalog.mjs';
 import { agentMessage } from './messages.mjs';
+import { persistentContainer, prepareDisk, stopWriter, verifyDisk } from './virtual-disk.mjs';
 import { removePacketCaptures } from './packet-capture.mjs';
 import { removeNetworkProxies } from './network-proxy-container.mjs';
 import { diagnosticReporter, diagnosticSecrets, diagnosticSeverity, dockerLogLines } from './session-diagnostics.mjs';
@@ -25,7 +28,7 @@ const CONTRACT_DEVICES = { tv: 'tv', automotive: 'automotive', wear: 'wear', des
 /** RDF_* environment of a contract image (deploy/emulator/rdf-emulator.sh documents each variable). */
 export function contractEnv(profile, adbPublicKey, gpu) {
   const [width, height] = /^\d+x\d+$/.test(profile.resolution ?? '') ? profile.resolution.split('x').map(Number) : [];
-  const device = CONTRACT_DEVICES[profile.deviceType] ?? (width && Math.min(width, height) >= 1200 ? 'tablet' : 'phone');
+  const device = CONTRACT_DEVICES[profile.deviceType] ?? profile.form ?? mobileForm(undefined, profile.resolution);
   const sdCardMb = profile.sdCardMb ?? 0;
   return [
     `ADBKEY_PUB=${adbPublicKey.trim()}`,
@@ -34,6 +37,7 @@ export function contractEnv(profile, adbPublicKey, gpu) {
     `RDF_DATA_MB=${profile.diskGb * 1024}`,
     `RDF_SDCARD_MB=${sdCardMb}`,
     `RDF_DEVICE=${device}`,
+    ...(profile.density !== undefined ? [`RDF_DENSITY=${profile.density}`] : []),
     ...(width ? [`RDF_SCREEN=${width}x${height}`] : []),
     `RDF_GPU=${gpu}`,
     `RDF_EXTRA_ARGS=${[profile.emulatorParams, CONTRACT_ADB_OPTIONS].filter(Boolean).join(' ')}`,
@@ -150,7 +154,7 @@ export class DockerClient {
           if (raw && res.statusCode < 400) { finish(null, Buffer.concat(chunks)); return; }
           const text = Buffer.concat(chunks).toString('utf8'); let result = text;
           try { result = text ? JSON.parse(text) : null; } catch { /* Docker may return text. */ }
-          if (res.statusCode >= 400) finish(new Error(result?.message || diagnostic('docker.8d7292b059', { p0: res.statusCode })));
+          if (res.statusCode >= 400) finish(Object.assign(new Error(result?.message || diagnostic('docker.8d7292b059', { p0: res.statusCode })), { statusCode: res.statusCode }));
           else finish(null, result);
         });
       });
@@ -299,7 +303,8 @@ export class DockerClient {
   }
 
   async createEmulator({ sessionId, agentId, selfContainerId, profile, adbPublicKey,
-    nvidiaXorgModuleDir = null, driDevice = null, onLog }) {
+    nvidiaXorgModuleDir = null, driDevice = null, onLog, signal }) {
+    signal?.throwIfAborted();
     const name = `rdf-${sessionId}`;
     let networks;
     const accelerated = profile.gpuMode === 'nvidia';
@@ -312,11 +317,15 @@ export class DockerClient {
     const farm = new Set(options.farmFlags ?? FARM_FLAGS);
     // The image advertises its own switch through Config.Env. Leave its launcher intact;
     // generic images receive one renderer flag through their declared argument variable.
-    const image = await this.request('GET', `/images/${encodeURIComponent(profile.image)}/json`);
+    const image = await this.request('GET', `/images/${encodeURIComponent(profile.image)}/json`, undefined, { signal });
     const imageEnvNames = new Set((image.Config?.Env ?? []).filter(value => typeof value === 'string' && value.includes('='))
       .map(value => value.slice(0, value.indexOf('='))));
     const imageControlsGpu = imageEnvNames.has('GPU_ACCELERATED');
     const contract = image.Config?.Labels?.['remote-device-farm.contract'] === EMULATOR_CONTRACT;
+    if (profile.model) {
+      const systemImage = image.Config?.Labels?.['remote-device-farm.system-image'];
+      if (!contract || parsePackage(systemImage)?.device !== 'phone') throw new Error(agentMessage('hardware.incompatible'));
+    }
     // Some launchers read guest resources from environment variables instead of farm flags.
     // Only update declared keys and configured guest values; keep image defaults and the
     // profile's explicit farmFlags contract intact. Container limits are independent.
@@ -398,24 +407,41 @@ export class DockerClient {
         }];
       }
     }
+    signal?.throwIfAborted();
+    const disk = profile.virtualDevice ? await prepareDisk(this, agentId, profile, image, body) : null;
+    // Temporary AVDs live outside the writable layer so Docker can retire the
+    // container snapshot without walking guest data. Persistent disks mount /rdf-data.
+    if (contract && !disk) {
+      body.HostConfig.Mounts ??= [];
+      body.HostConfig.Mounts.push({ Type: 'volume', Target: '/android-home', VolumeOptions: { Labels: {
+        'remote-device-farm.avd': 'true', 'remote-device-farm.agent': agentId, 'remote-device-farm.session': sessionId,
+      } } });
+    }
+    const containerName = disk?.containerName ?? name;
     let created;
     try {
+      signal?.throwIfAborted();
       networks = await this.ensureSessionNetworks(sessionId, agentId, selfContainerId);
+      signal?.throwIfAborted();
       body.HostConfig.NetworkMode = networks.management;
       body.NetworkingConfig.EndpointsConfig = { [networks.management]: { Aliases: [name] } };
-      created = await this.request('POST', `/containers/create?name=${encodeURIComponent(name)}`, body);
+      created = await this.request('POST', `/containers/create?name=${encodeURIComponent(containerName)}`, body);
+      // Never interrupt a mutating Docker call. Its response is needed for rollback.
+      if (disk) await verifyDisk(this, await this.inspect(created.Id), agentId, profile.virtualDevice);
+      signal?.throwIfAborted();
       await this.request('POST', `/containers/${encodeURIComponent(created.Id)}/start`);
+      signal?.throwIfAborted();
       await this.request('POST', `/networks/${encodeURIComponent(networks.egress)}/connect`, { Container: created.Id });
     } catch (error) {
       // The create request can succeed in Docker while its HTTP response is
       // lost. Resolve by the deterministic name and verify labels before
       // deleting, so this does not leave an untracked running emulator.
-      await this.captureDiagnostics(created?.Id || name, sessionId, agentId, onLog);
-      await this.removeManaged(created?.Id || name, sessionId, agentId).catch(() => {});
+      if (!signal?.aborted) await this.captureDiagnostics(created?.Id || containerName, sessionId, agentId, onLog, AbortSignal.timeout(3000));
+      await this.removeManaged(created?.Id || containerName, sessionId, agentId).catch(() => {});
       await this.removeSessionNetworks(sessionId, agentId, selfContainerId).catch(() => {});
       throw error;
     }
-    return { containerId: created.Id, name };
+    return { containerId: created.Id, name, ...(disk ? { existingDisk: disk.existing } : {}) };
   }
 
   // Create the per-session FAT image before running the original image's full command.
@@ -485,12 +511,24 @@ export class DockerClient {
   async removeSessionNetworks(sessionId, agentId, selfContainerId) {
     await removePacketCaptures(this,sessionId,agentId);
     await removeNetworkProxies(this, sessionId, agentId);
+    // Docker normally removes anonymous volumes with DELETE ...?v=true. Also
+    // reconcile interrupted removals before giving the slot back.
+    const labels = { 'remote-device-farm.avd': 'true', 'remote-device-farm.agent': agentId, 'remote-device-farm.session': sessionId };
+    const filters = encodeURIComponent(JSON.stringify({ label: Object.entries(labels).map(([k, v]) => k + '=' + v) }));
+    const volumes = await this.request('GET', '/volumes?filters=' + filters);
+    for (const volume of volumes.Volumes ?? []) {
+      if (!/^[a-f0-9]{64}$/.test(volume.Name) || !Object.entries(labels).every(([k, v]) => volume.Labels?.[k] === v)) {
+        throw new Error(diagnostic('docker.72a60ce6d9'));
+      }
+      try { await this.request('DELETE', '/volumes/' + volume.Name); }
+      catch (error) { if (error.statusCode !== 404) throw error; }
+    }
     const names = sessionNetworks(sessionId);
     for (const [purpose, name] of [['egress', names.egress], ['management', names.management]]) {
       let network;
       try { network = await this.inspectNetwork(name); }
       catch (error) {
-        if (/not found|404/i.test(String(error.message))) continue;
+        if (error.statusCode === 404) continue;
         throw error;
       }
       const labels = network.Labels || {};
@@ -510,11 +548,11 @@ export class DockerClient {
     }
   }
 
-  async listManaged(agentId, sessionId) {
+  async listManaged(agentId, sessionId, options) {
     const label = [`remote-device-farm.agent=${agentId}`, 'remote-device-farm.managed=true'];
     if (sessionId) label.push(`remote-device-farm.session=${sessionId}`);
     const filters = encodeURIComponent(JSON.stringify({ label }));
-    return this.request('GET', `/containers/json?all=1&filters=${filters}`);
+    return this.request('GET', `/containers/json?all=1&filters=${filters}`, undefined, options);
   }
 
   async listManagedNetworks(agentId) {
@@ -522,10 +560,10 @@ export class DockerClient {
     return this.request('GET', `/networks?filters=${filters}`);
   }
 
-  async captureDiagnostics(containerId, sessionId, agentId, onLog) {
+  async captureDiagnostics(containerId, sessionId, agentId, onLog, signal) {
     const report = diagnosticReporter(onLog);
     try {
-      const detail = await this.inspect(containerId);
+      const detail = await this.inspect(containerId, { signal });
       if (detail.Config?.Labels?.['remote-device-farm.session'] !== sessionId ||
           detail.Config?.Labels?.['remote-device-farm.agent'] !== agentId) throw new Error(diagnostic('docker.837d6b37ec'));
       const state = detail.State || {};
@@ -536,10 +574,13 @@ export class DockerClient {
         startedAt: state.StartedAt, finishedAt: state.FinishedAt,
         performance: this.performance.latest(containerId) }), state.OOMKilled || state.Error || state.ExitCode ? 'error' : 'info', 'emulator');
       const raw = await this.requestRaw('GET', `/containers/${encodeURIComponent(containerId)}/logs?stdout=1&stderr=1&timestamps=1&tail=2000`,
-        undefined, { maxBytes: 2 * 1024 * 1024, timeoutMs: 5000 });
+        undefined, { maxBytes: 2 * 1024 * 1024, timeoutMs: 5000, signal });
       for (const { stream, text } of dockerLogLines(raw, detail.Config?.Tty === true)) {
         const lines = text.replace(/-----BEGIN [\s\S]*?(?:-----END [^\n]+-----|$)/g, '[redacted key]').split(/\r?\n/).filter(Boolean);
-        for (const line of lines) await emit('container.' + stream, line, diagnosticSeverity(line, stream), 'emulator');
+        for (const line of lines) {
+          signal?.throwIfAborted();
+          await emit('container.' + stream, line, diagnosticSeverity(line, stream), 'emulator');
+        }
       }
       await emit('container.output_captured', agentMessage('agent.diagnostics.snapshot', {}, 'ru'), 'info', 'emulator');
     } catch (error) { report('container.diagnostics_failed', agentMessage('agent.diagnostics.failed', { p0: error.message }, 'ru'), 'warning'); }
@@ -550,27 +591,42 @@ export class DockerClient {
     try {
       current = await this.inspect(containerId);
     } catch (error) {
-      if (/No such container|404/.test(String(error.message))) return;
+      if (error.statusCode === 404) return;
       throw error;
     }
     const labels = current.Config?.Labels || {};
-    if (labels['remote-device-farm.managed'] !== 'true' ||
+    if (!current.Id || labels['remote-device-farm.managed'] !== 'true' ||
         labels['remote-device-farm.agent'] !== agentId ||
         labels['remote-device-farm.session'] !== sessionId) {
       throw new Error(diagnostic('docker.72a60ce6d9'));
     }
-    await removePacketCaptures(this,sessionId,agentId);
-    await removeNetworkProxies(this, sessionId, agentId);
+    // A booting emulator can keep saturating the disk while dockerd resolves
+    // helper inventory. Stop guest I/O first, using the already verified ID.
+    const persistent = persistentContainer(current);
+    if (current.State?.Running && !persistent) {
+      try { await this.request('POST', `/containers/${encodeURIComponent(current.Id)}/kill?signal=SIGKILL`); }
+      catch (error) {
+        if (error.statusCode === 404) return;
+        if (error.statusCode !== 409) throw error;
+      }
+    }
     // Removal of a large writable layer can outlive the ordinary API timeout.
     // Pin retries to the inspected ID so reusing a name cannot remove another container.
-    const id = encodeURIComponent(current.Id || containerId);
+    const id = encodeURIComponent(current.Id);
     const deadline = Date.now() + timeoutMs;
-    try {
-      await this.request('DELETE', `/containers/${id}?force=true&v=true`, undefined, { timeoutMs });
-      return;
-    } catch (error) {
-      if (/No such container|404/.test(String(error.message))) return;
-      if (!/already in progress|Docker API request timed out/i.test(String(error.message))) throw error;
+    if (current.State?.Status !== 'removing') {
+      if (persistent && current.State?.Running) await stopWriter(this, id, Math.min(30_000, timeoutMs));
+      const flags = persistent ? 'force=false&v=false' : 'force=true&v=true';
+      await removePacketCaptures(this,sessionId,agentId);
+      await removeNetworkProxies(this, sessionId, agentId);
+      try {
+        await this.request('DELETE', `/containers/${id}?${flags}`, undefined,
+          { timeoutMs: persistent ? Math.max(1, deadline - Date.now()) : timeoutMs });
+        return;
+      } catch (error) {
+        if (error.statusCode === 404) return;
+        if (!/already in progress|Docker API request timed out/i.test(String(error.message))) throw error;
+      }
     }
     // Docker may still be deleting after its HTTP connection timed out. An
     // in-progress response is not a failure or permission to release the slot.
@@ -578,17 +634,22 @@ export class DockerClient {
       let remaining;
       try { remaining = await this.request('GET', `/containers/${id}/json`, undefined, { timeoutMs: 5000 }); }
       catch (error) {
-        if (/No such container|404/.test(String(error.message))) return;
+        if (error.statusCode === 404) return;
         throw error;
       }
       const owner = remaining.Config?.Labels || {};
-      if (owner['remote-device-farm.managed'] !== 'true' ||
+      if (remaining.Id !== current.Id || owner['remote-device-farm.managed'] !== 'true' ||
           owner['remote-device-farm.agent'] !== agentId || owner['remote-device-farm.session'] !== sessionId) {
         throw new Error(diagnostic('docker.3cc6ad0f8b'));
       }
       const left = deadline - Date.now();
-      if (left <= 0) throw new Error(diagnostic('docker.8ac5fbcb52'));
-      await new Promise(resolve => setTimeout(resolve, Math.min(250, left)));
+      if (left <= 0) {
+        const error = new Error(diagnostic('docker.8ac5fbcb52'));
+        const age = Date.now() - Date.parse(remaining.State?.FinishedAt);
+        if (remaining.State?.Status === 'removing' && age >= 0 && age < 10 * 60_000) error.code = 'container_removal_pending';
+        throw error;
+      }
+      await new Promise(resolve => setTimeout(resolve, Math.min(1000, left)));
     }
   }
 }

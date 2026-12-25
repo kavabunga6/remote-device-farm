@@ -19,7 +19,7 @@ import { allowedProfileIds, combineAllowlists, combineLimits, teamLimitFor } fro
 
 const MIGRATIONS = ['001_init', '002_gpu_mode', '003_default_profile_resources', '004_guest_resources', '005_host_settings',
   '006_adb_port_access', '008_user_adb_keys', '009_uploaded_adb_public_keys', '010_user_settings_audit', '011_node_management',
-  '012_session_lifecycle', '013_queue_notifications', '014_session_sharing', '018_teams', '021_profile_gpu_variants', '022_profile_gpu_memory', '026_session_startup_progress', '029_storage_limits', '038_profile_secrets_docker_options', '025_physical_devices', '023_user_profile_presets', '030_preset_storage', '033_launch_options', '040_emulator_image_registry', '036_profile_removal', '045_launch_permissions', '046_session_diagnostics', '048_user_removal', '049_access_roles', '057_rental_timeout_reason'];
+  '012_session_lifecycle', '013_queue_notifications', '014_session_sharing', '018_teams', '021_profile_gpu_variants', '022_profile_gpu_memory', '026_session_startup_progress', '029_storage_limits', '038_profile_secrets_docker_options', '025_physical_devices', '023_user_profile_presets', '030_preset_storage', '033_launch_options', '040_emulator_image_registry', '036_profile_removal', '045_launch_permissions', '046_session_diagnostics', '048_user_removal', '049_access_roles', '052_session_device_metadata', '057_rental_timeout_reason'];
 
 const ANNA = '11111111-1111-4111-8111-111111111111';
 const BORIS = '22222222-2222-4222-8222-222222222222';
@@ -93,8 +93,13 @@ test('createSession enforces team limit and allowlist', async () => {
     await createSession(context, user(BORIS), { hostId: 'host-1', profileId: 'p-extra' });
     await db.query('UPDATE teams SET max_sessions=0 WHERE id=$1', [TEAM_A]);
     await createSession(context, user(ANNA), { hostId: 'host-1', profileId: 'android-30' });
-    // Let the background start-confirmation updates finish before the database closes.
-    await new Promise(resolve => setTimeout(resolve, 100));
+    // Account for async start confirmation. A failed launch must not masquerade as an occupied slot.
+    for (let i = 0; i < 100; i++) {
+      const sessions = (await db.query('SELECT state FROM sessions')).rows;
+      if (!sessions.some(row => row.state === 'starting')) break;
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    assert.equal((await db.query("SELECT id FROM sessions WHERE state='running'")).rows.length, 5);
   } finally { await db.close(); }
 });
 

@@ -6,7 +6,7 @@ import test from 'node:test';
 import express from 'express';
 import WebSocket from 'ws';
 import { PGlite } from '@electric-sql/pglite';
-import type { Pool } from 'pg';
+import { testPool } from './support/api-fixture.js';
 import type { Config } from '../src/config.js';
 import { tokenHash, type AuthService } from '../src/auth.js';
 import type { AgentHub } from '../src/agent.js';
@@ -21,7 +21,7 @@ import { classifyStreamMessage, resetSharedAccessAudit } from '../src/session-ac
 
 const MIGRATIONS = ['001_init', '002_gpu_mode', '003_default_profile_resources', '004_guest_resources', '005_host_settings',
   '006_adb_port_access', '008_user_adb_keys', '009_uploaded_adb_public_keys', '010_user_settings_audit', '011_node_management',
-  '012_session_lifecycle', '014_session_sharing', '025_physical_devices', '048_user_removal', '049_access_roles', '057_rental_timeout_reason'];
+  '012_session_lifecycle', '014_session_sharing', '025_physical_devices', '031_client_leases', '048_user_removal', '049_access_roles', '057_rental_timeout_reason'];
 
 const OWNER = '11111111-1111-4111-8111-111111111111';
 const FRIEND = '22222222-2222-4222-8222-222222222222';
@@ -44,10 +44,9 @@ async function harness() {
   }
   await db.query("INSERT INTO hosts(id,name,slots,status,manual_slots,last_seen_at) VALUES('host-1','Host',4,'online',4,now())");
   await db.query("INSERT INTO sessions(id,owner_user_id,host_id,profile_id,state,adb_key_id) VALUES($1,$2,'host-1','android-30','running',NULL)", [SID, OWNER]);
-  const state: { actor: string; onHasAgent?: () => void; onScreenshot?: () => Promise<void> } = { actor: OWNER };
+  const state: { actor: string; onHasAgent?: () => void; onScreenshot?: () => Promise<void>; onInputOpen?: (socket: WebSocket) => void } = { actor: OWNER };
   const commands: Array<{ action: string; params: unknown }> = [];
-  const client = { query: db.query.bind(db), release: () => {} };
-  const pool = { query: db.query.bind(db), connect: async () => client } as unknown as Pool;
+  const pool = testPool(db);
   const auth = { authenticate: async (req: { headers: Record<string, string | string[] | undefined> }) => {
     const actor = String(req.headers['x-test-actor'] || state.actor);
     const [username, role] = NAMES[actor]!;
@@ -57,12 +56,22 @@ async function harness() {
   const viewers: string[] = [];
   const hub = {
     hasAgent: (hostId: string) => { const hook = state.onHasAgent; state.onHasAgent = undefined; hook?.(); return hostId === 'host-1'; },
-    openInput: async () => ({ inputEpoch: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', serverTime: Date.now(), inputMaxAgeMs: 1500 }),
+    openInput: async (_id: string, _host: string, socket: WebSocket) => {
+      state.onInputOpen?.(socket);
+      return { inputEpoch: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', serverTime: Date.now(), inputMaxAgeMs: 1500 };
+    },
+    addTunnel: (_id: string, _host: string, socket: WebSocket) => { assert.ok(socket.listenerCount('error') > 0); },
     input: async (_sessionId: string, hostId: string, _socket: unknown, _message: unknown, params: unknown) => { assert.equal(hostId, 'host-1'); commands.push({ action: 'input', params }); return {}; },
     setViewerTransport: () => {},
     addViewer: (_sessionId: string, hostId: string) => { assert.equal(hostId, 'host-1'); viewers.push(hostId); },
     requestKeyframe: (_sessionId: string, hostId: string) => { assert.equal(hostId, 'host-1'); return true; },
-    onSessionClosed: (listener: (id: string) => void) => { closedListeners.push(listener); },
+    onSessionClosed: (listener: (id: string) => void) => {
+      closedListeners.push(listener);
+      return () => {
+        const index = closedListeners.indexOf(listener);
+        if (index >= 0) closedListeners.splice(index, 1);
+      };
+    },
     command: async (hostId: string, _id: string, action: string, params: unknown) => { assert.equal(hostId, 'host-1'); commands.push({ action, params });
       if (action === 'rtc-capabilities') return { available: true, iceServers: [] };
       if (action === 'rtc-offer') return { description: { type: 'answer', sdp: 'synthetic-answer' } };
@@ -85,7 +94,7 @@ async function harness() {
     else { console.error(error); res.status(500).json({ error: { code: 'internal_error' } }); }
   });
   const server = createServer(app);
-  attachWebSocket(server, context);
+  const stopSockets = attachWebSocket(server, context);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const address = server.address();
@@ -104,9 +113,10 @@ async function harness() {
     return { status: response.status, body: await response.json() as { sessionId?: string; access?: string; error?: { code: string } } };
   };
   const close = async () => {
+    await stopSockets();
     server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));
-    await db.close();
+    await pool.end();
   };
   return { db, state, send, share, redeem, close, commands, viewers, port, closedListeners, app };
 }
@@ -286,13 +296,15 @@ test('every session route answers a grant holder 404 except the stream, read, sc
 test('the session JSON hides owner data from grant holders and lists keep the session private', async () => {
   const h = await harness();
   try {
-    await h.db.query("UPDATE sessions SET container_id=$1,device_kind='usb-android',device_id=$2 WHERE id=$3", ['abc123', 'test-usb-serial', SID]);
+    await h.db.exec("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS launch_image text");
+    await h.db.query("UPDATE sessions SET container_id=$1,device_kind='usb-android',device_id=$2,launch_image='internal.registry/private' WHERE id=$3", ['abc123', 'test-usb-serial', SID]);
     const { body } = await h.share('view');
     h.state.actor = OWNER;
     const own = await (await h.send(`/api/sessions/${SID}`)).json() as { session: Record<string, unknown> };
     assert.equal(own.session.access, 'owner');
     assert.equal(own.session.containerId, 'abc123');
     assert.equal(own.session.deviceId, 'test-usb-serial');
+    assert.equal(own.session.launchImage, 'internal.registry/private');
     h.state.actor = ADMIN;
     const admin = await (await h.send(`/api/sessions/${SID}`)).json() as { session: Record<string, unknown> };
     assert.equal(admin.session.access, 'admin');
@@ -306,6 +318,10 @@ test('the session JSON hides owner data from grant holders and lists keep the se
     assert.equal(seen.session.containerId, null);
     assert.equal(seen.session.deviceKind, 'usb-android');
     assert.equal(seen.session.deviceId, null);
+    assert.equal(seen.session.launchImage, null);
+    assert.ok(!('hostName' in seen.session));
+    assert.ok(!('launchOptions' in seen.session));
+    assert.ok(!JSON.stringify(seen).includes('internal.registry'));
     assert.ok(!JSON.stringify(seen).includes('abc123'));
     const list = await (await h.send('/api/sessions')).json() as { sessions: unknown[] };
     assert.equal(list.sessions.length, 0, 'the overview never lists shared sessions');
@@ -445,6 +461,57 @@ test('the stream WebSocket enforces access levels and revoke closes it at once',
     assert.equal((await h.send(`/api/sessions/${SID}/shares/${control.body.share.id}`, 'DELETE')).status, 200);
     assert.equal(await controllerClosed, 4003);
   } finally { await h.close(); }
+});
+
+test('a stream error before the viewer is attached terminates only this socket', async () => {
+  const h = await harness();
+  const ws = new WebSocket(`ws://127.0.0.1:${h.port}/api/sessions/${SID}/stream`);
+  try {
+    let listeners = 0;
+    h.state.onInputOpen = socket => {
+      listeners = socket.listenerCount('error');
+      socket.emit('error', new Error('test receiver error'));
+    };
+    await once(ws, 'close', { signal: AbortSignal.timeout(3000) });
+    assert.ok(listeners > 0);
+    assert.equal(h.viewers.length, 0);
+    assert.equal((await h.send(`/api/sessions/${SID}`)).status, 200);
+  } finally { ws.terminate(); await h.close(); }
+});
+
+test('a session closed during input-open cannot attach a late viewer', async () => {
+  const h = await harness();
+  const ws = new WebSocket('ws://127.0.0.1:' + h.port + '/api/sessions/' + SID + '/stream');
+  try {
+    h.state.onInputOpen = () => { for (const listener of [...h.closedListeners]) listener(SID); };
+    const [code] = await once(ws, 'close', { signal: AbortSignal.timeout(3000) });
+    assert.equal(code, 4001);
+    assert.equal(h.viewers.length, 0);
+  } finally { ws.terminate(); await h.close(); }
+});
+
+for (const renew of [false, true]) test('Android stream and ADB sockets observe ' + (renew ? 'a last-minute renewal' : 'lease expiry before reaping'), async () => {
+  const h = await harness();
+  const sockets: WebSocket[] = [];
+  try {
+    await h.db.exec("UPDATE sessions SET lease_ttl_seconds=30,lease_expires_at=now()+interval '1 second'");
+    for (const kind of ['stream', 'adb-tunnel']) {
+      const ws = new WebSocket(`ws://127.0.0.1:${h.port}/api/sessions/${SID}/${kind}`);
+      sockets.push(ws);
+      await once(ws, 'open');
+    }
+    if (renew) {
+      assert.equal((await h.send(`/api/sessions/${SID}/keepalive`, 'POST')).status, 200);
+      await new Promise(resolve => setTimeout(resolve, 1100));
+      for (const ws of sockets) assert.equal(ws.readyState, WebSocket.OPEN);
+    } else {
+      const closed = await Promise.all(sockets.map(ws => once(ws, 'close', { signal: AbortSignal.timeout(3000) })));
+      assert.deepEqual(closed.map(([code]) => code), [4003, 4003]);
+      assert.equal((await h.send(`/api/sessions/${SID}/screenshot`)).status, 409);
+      assert.equal((await h.send(`/api/sessions/${SID}/input`, 'POST', { kind: 'key', keyCode: 4 })).status, 409);
+      assert.equal(h.commands.filter(c => c.action === 'screenshot' || c.action === 'input').length, 0);
+    }
+  } finally { for (const socket of sockets) socket.terminate(); await h.close(); }
 });
 
 test('a grant revoked between pre-upgrade authorization and socket registration receives no frames', async () => {

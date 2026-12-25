@@ -33,7 +33,7 @@ test('ADB key API returns the secret once, revokes old port on rotation, and acc
     await database.exec(await readFile(new URL('../migrations/011_node_management.sql', import.meta.url), 'utf8'));
     await database.exec(await readFile(new URL('../migrations/012_session_lifecycle.sql', import.meta.url), 'utf8'));
     await database.exec(await readFile(new URL('../migrations/018_teams.sql', import.meta.url), 'utf8'));
-    for (const file of ['002_gpu_mode.sql', '004_guest_resources.sql', '013_queue_notifications.sql', '020_profile_metadata.sql', '021_profile_gpu_variants.sql', '022_profile_gpu_memory.sql', '026_session_startup_progress.sql', '029_storage_limits.sql', '038_profile_secrets_docker_options.sql', '025_physical_devices.sql', '023_user_profile_presets.sql', '030_preset_storage.sql', '033_launch_options.sql', '040_emulator_image_registry.sql', '046_session_diagnostics.sql', '048_user_removal.sql', '049_access_roles.sql']) {
+    for (const file of ['002_gpu_mode.sql', '004_guest_resources.sql', '013_queue_notifications.sql', '020_profile_metadata.sql', '021_profile_gpu_variants.sql', '022_profile_gpu_memory.sql', '026_session_startup_progress.sql', '029_storage_limits.sql', '038_profile_secrets_docker_options.sql', '025_physical_devices.sql', '031_client_leases.sql', '023_user_profile_presets.sql', '030_preset_storage.sql', '033_launch_options.sql', '040_emulator_image_registry.sql', '046_session_diagnostics.sql', '048_user_removal.sql', '049_access_roles.sql', '052_session_device_metadata.sql']) {
       await database.exec(await readFile(new URL('../migrations/' + file, import.meta.url), 'utf8'));
     }
     await database.query(
@@ -109,6 +109,15 @@ test('ADB key API returns the secret once, revokes old port on rotation, and acc
     assert.equal(saved.access.port, firstPort.port);
     assert.deepEqual(closed, [sessionId]);
 
+    const accessPath = '/api/sessions/' + sessionId + '/adb-port-access';
+    await database.query("UPDATE sessions SET lease_ttl_seconds=30,lease_expires_at=now()-interval '1 second' WHERE id=$1", [sessionId]);
+    assert.deepEqual(await (await request(accessPath)).json(), { access: null });
+    assert.equal((await request(accessPath, 'POST')).status, 409);
+    await database.query('UPDATE sessions SET lease_ttl_seconds=NULL,lease_expires_at=NULL WHERE id=$1', [sessionId]);
+    hub.hasAgent = () => false;
+    assert.deepEqual(await (await request(accessPath)).json(), { access: null });
+    hub.hasAgent = () => true;
+
     const rotated = await request('/api/me/adb-key/rotate', 'POST');
     assert.equal(rotated.status, 201);
     const replacement = await rotated.json() as { privateKey: string; fingerprint: string };
@@ -137,6 +146,12 @@ test('ADB key API returns the secret once, revokes old port on rotation, and acc
     assert.equal(autoLease.rows[0]?.owner_user_id, userId);
     assert.equal(autoLease.rows[0]?.fingerprint, replacement.fingerprint);
     assert.equal(autoLease.rows[0]?.expires_at, null);
+    for (let i = 0; i < 100; i++) {
+      const state = (await database.query('SELECT state FROM sessions WHERE id=$1', [createdSession.session.id])).rows[0]?.state;
+      if (state !== 'starting') break;
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    assert.equal((await (await request('/api/sessions/' + createdSession.session.id + '/adb-port-access')).json() as { access: { port: number } }).access.port, 15556);
     const configuredPorts = config.adbPorts;
     config.adbPorts = undefined;
     for (const method of ['GET', 'POST']) {

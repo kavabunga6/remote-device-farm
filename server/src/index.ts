@@ -1,4 +1,5 @@
 import { diagnostic } from './diagnostics.js';
+import { configureBodyDeadline } from './session-upload.js';
 import { createHttpApplication } from './http-application.js';
 import { operationalError, StartupFailure, waitForStartupDependency, type StartupPhase } from './startup.js';
 import { uiMessage } from './messages.js';
@@ -72,7 +73,7 @@ export async function buildServer(config: Config = loadConfig()) {
   }
   const disconnectServiceLog = connectServiceLog(pool, applicationLog);
   const oidc = config.oidc ? new OidcService(pool, config) : undefined;
-  const hub = new AgentHub(pool);
+  const hub = new AgentHub(pool, config.adbLimits);
   const context = createServerContext(pool, config, auth, oidc, hub);
   const adbPortBroker = new AdbPortBroker(pool, hub, config);
   const imageBuilds = new ImageBuildWorker(pool, hub, config.secretsKey);
@@ -85,7 +86,7 @@ export async function buildServer(config: Config = loadConfig()) {
   const restoreConsole = applicationLog.captureConsole();
   const server = createServer(app);
   server.headersTimeout = 15_000;
-  server.requestTimeout = 120_000;
+  configureBodyDeadline(server);
   const stopWebSocket = attachWebSocket(server, context);
   let stopReaper = () => Promise.resolve();
   let stopImageManagement = () => Promise.resolve();

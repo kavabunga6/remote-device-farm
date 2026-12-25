@@ -78,3 +78,49 @@ test('an emulator provider failure blocks capacity without treating a USB-only o
   assert.equal(availableSlots({ ...node, providers: [{ kind: 'emulator', status: 'ready' }] }), 3);
   assert.equal(previewNodeCapacity({ ...node, lastSeenAt: new Date(Date.now() - 60_000).toISOString() }, { slotMode: 'manual', manualSlots: 4 }).free, 0);
 });
+
+test('preview and broker observe the same explicit node limits and defaults after an upgrade', () => {
+  for (const maxNodeSlots of [undefined, 0, 32, 128, 129]) {
+    for (const dynamicSlotLimit of [undefined, 0, 31, 32, 33, 64, 128, 129]) {
+      const metrics = { maxNodeSlots, dynamicSlotLimit, cpuAllocatableCores: 640, memoryAllocatableMb: 1_000_000 };
+      const current = { ...host, ...metrics, lastSeenAt: new Date().toISOString() };
+      const limit = maxNodeSlots === 128 ? 128 : 32;
+      for (let count = 0; count <= 129; count++) {
+        const manual = previewNodeCapacity(current, { slotMode: 'manual', manualSlots: count });
+        if (count > limit) assert.equal(manual, null);
+        else assert.equal(manual.slots, count);
+      }
+      const preview = previewNodeCapacity(current, {});
+      const policy = desiredNodePolicy({ metrics, slot_mode: 'dynamic', slot_cpu: 4, slot_memory_mb: 4096 });
+      assert.equal(preview.slots, Math.min(limit, dynamicSlotLimit > 0 && dynamicSlotLimit <= 128 ? dynamicSlotLimit : 32));
+      assert.equal(preview.slots, policy.slots);
+      assert.equal(preview.free, Math.max(0, policy.slots - host.activeSessions));
+    }
+  }
+});
+
+const { nodePoolStats, nodeSlots } = await loadModule('./src/node-statistics.ts');
+test('reported GPU, readiness and free Android slots obey the same per-node and pool rules', () => {
+  const now = 1776000000000;
+  const nodes = [];
+  for (const slots of [0, 1, 31, 32, 33, 128]) for (const used of [0, 1, slots, slots + 1]) {
+    for (const age of [0, 45000, 45001]) for (const disabled of [true, false]) {
+      for (const state of ['free', 'busy', 'cleaning', 'offline', 'quarantined']) {
+        const phone = { kind: 'usb-android', id: 'one', state };
+        const host = { maxSessions: slots, activeSessions: used, devices: [phone, phone], gpuCapabilities: ['gpu'],
+          status: 'online', lastSeenAt: new Date(now - age).toISOString(), disabled };
+        const live = !disabled && age <= 45000;
+        const total = live ? slots + Number(['free', 'busy', 'cleaning'].includes(state)) : 0;
+        const free = live ? Math.max(0, slots - used) + Number(state === 'free') : 0;
+        assert.deepEqual(nodeSlots(host, now), { total, free });
+        assert.equal(nodePoolStats([host], now).gpuReady, Number(live && slots > 0));
+        nodes.push(host);
+      }
+    }
+  }
+  const pool = nodePoolStats(nodes, now);
+  assert.equal(pool.gpuDetected, nodes.length);
+  assert.equal(pool.online + pool.offline + pool.disabled, nodes.length);
+  assert.equal(pool.free, nodes.reduce((sum, host) => sum + nodeSlots(host, now).free, 0));
+  assert.ok(pool.free <= pool.total);
+});

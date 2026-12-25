@@ -34,6 +34,11 @@ test('every production HTTP route and UI API call is documented', () => {
     'PUT /api/admin/teams/{}/members',
     'POST /api/me/password',
     'POST /api/apps',
+    'GET /api/virtual-devices',
+    'POST /api/virtual-devices',
+    'POST /api/virtual-devices/{}/start',
+    'POST /api/virtual-devices/{}/stop',
+    'DELETE /api/virtual-devices/{}',
     'GET /api/admin/emulator-images',
     'GET /api/admin/emulator-images/apksim',
     'POST /api/admin/emulator-images/apksim',
@@ -98,6 +103,28 @@ test('OpenAPI schemas compile and reject malformed responses/statuses', () => {
     [],
   );
 });
+test('device contract requires a host for persistent storage and accepts optional ADB addresses', () => {
+  const request = { name: 'QA', profileId: 'phone', model: 'phone-qhd' };
+  const id = 'f647f1c0-bfd9-47ac-8598-88b6d461f8b5';
+  const device = { ...request, id, hostId: null, profileName: 'Phone', androidVersion: '16', persistent: false,
+    state: 'off', sessionId: null, requestId: null, queueState: null, errorCode: null };
+  const create = (requestBody: unknown) =>
+    validate({ method: 'POST', url: '/api/virtual-devices', status: 201, requestBody, body: device });
+  assert.deepEqual(create(request), []);
+  assert.deepEqual(create({ ...request, persistent: true, hostId: 'agent-1' }), []);
+  for (const hostId of [undefined, null, '']) assert.notDeepEqual(create({ ...request, persistent: true, hostId }), []);
+  for (const requestBody of [undefined, { confirmId: id }]) {
+    assert.deepEqual(validate({ method: 'DELETE', url: '/api/virtual-devices/' + id, status: 200, requestBody, body: { ok: true } }), []);
+  }
+  const session = { id, ownerId: 'user', hostId: 'agent-1', profileId: 'phone', state: 'running', createdAt: new Date().toISOString() };
+  for (const adbAddress of [undefined, 'adb.example.com:5555', '[2001:db8::1]:5555', 5555]) {
+    const invalid = typeof adbAddress === 'number';
+    const list = (url: string, body: unknown) => validate({ method: 'GET', url, status: 200, body });
+    assert.equal(list('/api/sessions', { sessions: [{ ...session, adbAddress }] }).length > 0, invalid);
+    assert.equal(list('/api/virtual-devices', { devices: [{ ...device, state: 'running', sessionId: id, adbAddress }] }).length > 0, invalid);
+  }
+});
+
 test('real routes satisfy OpenAPI and UI wire types with cookie and bearer auth', async () => {
   const f = await apiFixture(),
     compile = schemaValidator({ components: { schemas: {} } });

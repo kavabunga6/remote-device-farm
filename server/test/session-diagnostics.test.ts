@@ -9,6 +9,7 @@ import type { Pool } from 'pg';
 import type { Config } from '../src/config.js';
 import type { AuthService } from '../src/auth.js';
 import type { AgentHub } from '../src/agent.js';
+import { diagnostic } from '../src/diagnostics.js';
 import { ApiError } from '../src/http-common.js';
 import { createServerContext } from '../src/server-context.js';
 import { registerSessionRoutes } from '../src/routes/session-routes.js';
@@ -50,9 +51,10 @@ test('logcat and device information are served to the session owner only', async
     const app = express();
     app.use(express.json());
     registerSessionRoutes(app, context);
+    const internalErrors: unknown[] = [];
     app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
       if (error instanceof ApiError) res.status(error.status).json({ code: error.code });
-      else { console.error(error); res.status(500).json({ code: 'internal_error' }); }
+      else { internalErrors.push(error); res.status(500).json({ code: 'internal_error' }); }
     });
     server = createServer(app);
     server.listen(0, '127.0.0.1');
@@ -95,6 +97,31 @@ test('logcat and device information are served to the session owner only', async
     assert.equal((await fetch(base + '/logcat/apps')).status, 404);
     assert.equal((await fetch(base + '/logcat?packageName=com.example.app')).status, 404);
     assert.equal(commands.length, 5);
+
+    actorId = ownerId;
+    const unavailable = new Error(diagnostic('adb.3b2aa8195d'));
+    hub.command = async () => { throw unavailable; };
+    const live = await fetch(base + '/logcat');
+    assert.equal(live.status, 503);
+    assert.deepEqual(await live.json(), { code: 'provider_unavailable' });
+
+    const unexpected = new Error('unexpected command failure');
+    hub.command = async () => { throw unexpected; };
+    assert.equal((await fetch(base + '/logcat/apps')).status, 500);
+    assert.deepEqual(internalErrors, [unexpected]);
+
+    // Both reads can still be retrying ADB while the emulator is torn down.
+    hub.command = async () => {
+      await database.query("UPDATE sessions SET state='stopping' WHERE id=$1", [sessionId]);
+      throw unavailable;
+    };
+    assert.equal((await fetch(base + '/logcat/apps')).status, 409);
+    await database.query("UPDATE sessions SET state='running' WHERE id=$1", [sessionId]);
+    hub.command = async () => {
+      await database.query('DELETE FROM sessions WHERE id=$1', [sessionId]);
+      throw unavailable;
+    };
+    assert.equal((await fetch(base + '/logcat')).status, 404);
   } finally {
     if (server) await new Promise<void>(resolve => server!.close(() => resolve()));
     await database.close();

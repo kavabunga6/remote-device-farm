@@ -60,7 +60,9 @@ test('removes its unique pushed server JAR when a stream closes', async () => {
     adb: { run: async (...args) => { calls.push(args); return { exitCode: 0 }; } },
   });
   stream.deviceServerPath = '/data/local/tmp/rdf-scrcpy-0000002a.jar';
-  await stream.close();
+  const cleanup = stream.close();
+  assert.equal(stream.close(), cleanup);
+  await cleanup;
   await stream.close();
   assert.deepEqual(calls, [['127.0.0.1:5555', ['shell', 'rm', '-f', '/data/local/tmp/rdf-scrcpy-0000002a.jar'], { timeoutMs: 5000 }]]);
 });
@@ -163,7 +165,10 @@ test('recovers a screenshot fallback to scrcpy and discards an in-flight stale P
     async close() { this.closed = true; }
   }
   const manager = new StreamManager({
-    adb: { screenshot: () => screenshot },
+    adb: { screenshot: (_, { signal }) => {
+      signal.addEventListener('abort', () => finishScreenshot({ type: 'frame', data: 'old-image' }), { once: true });
+      return screenshot;
+    } },
     serverPath: '/unused', emit: event => events.push(event),
     scrcpyRetryIntervalMs: 10,
     createScrcpyStream: options => new FakeScrcpy(options),
@@ -174,12 +179,42 @@ test('recovers a screenshot fallback to scrcpy and discards an in-flight stale P
     await waitUntil(() => manager.streams.get('session-recovery') instanceof FakeScrcpy);
     assert.equal(attempts, 2);
     assert.equal(fallback.closed, true);
-    finishScreenshot({ type: 'frame', data: 'old-image' });
+    assert.equal(fallback.signal.aborted, true);
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(events.map(event => event.type), ['video-config']);
   } finally {
     await manager.stop('session-recovery');
   }
+});
+
+test('a candidate failing while the last PNG drains restarts capture instead of publishing a dead stream', async () => {
+  let candidate, attempts = 0, screenshots = 0;
+  const emitted = [];
+  class FakeScrcpy extends ScrcpyStream {
+    async start() {
+      if (++attempts === 1) throw new Error('device offline');
+      candidate = this;
+    }
+  }
+  const manager = new StreamManager({
+    adb: { screenshot: (_, { signal }) => {
+      if (++screenshots === 1) return new Promise((_, reject) => signal.addEventListener('abort', () => {
+        candidate.fail(new Error('lost retry socket'));
+        reject(signal.reason);
+      }, { once: true }));
+      return { type: 'frame', data: 'working-fallback' };
+    } },
+    serverPath: '/unused', emit: event => emitted.push(event),
+    scrcpyRetryIntervalMs: 20,
+    createScrcpyStream: options => new FakeScrcpy(options),
+  });
+  try {
+    await manager.start('session-drain', 'emulator:5555');
+    const first = manager.streams.get('session-drain');
+    await waitUntil(() => emitted.length > 0);
+    assert.equal(first.closed, true);
+    assert.equal(emitted[0].data, 'working-fallback');
+  } finally { await manager.stop('session-drain'); }
 });
 
 test('stopping a screenshot fallback cancels its pending scrcpy retry', async () => {
@@ -189,7 +224,7 @@ test('stopping a screenshot fallback cancels its pending scrcpy retry', async ()
     async close() { this.closed = true; }
   }
   const manager = new StreamManager({
-    adb: { screenshot: () => new Promise(() => {}) },
+    adb: { screenshot: (_, { signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason))) },
     serverPath: '/unused', emit: () => {},
     scrcpyRetryIntervalMs: 25,
     createScrcpyStream: options => new FakeScrcpy(options),
@@ -201,7 +236,7 @@ test('stopping a screenshot fallback cancels its pending scrcpy retry', async ()
   assert.equal(manager.streams.has('session-stop'), false);
 });
 
-test('stopping during a scrcpy retry prevents resurrecting the stream', async () => {
+test('stopping during a scrcpy retry drains both screenshot and candidate before device cleanup', async () => {
   let attempts = 0;
   let finishRetry;
   const retryGate = new Promise(resolve => { finishRetry = resolve; });
@@ -216,17 +251,23 @@ test('stopping during a scrcpy retry prevents resurrecting the stream', async ()
     async close() { this.closed = true; }
   }
   const manager = new StreamManager({
-    adb: { screenshot: () => new Promise(() => {}) },
+    adb: { screenshot: (_, { signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason))) },
     serverPath: '/unused', emit: () => {},
     scrcpyRetryIntervalMs: 10,
     createScrcpyStream: options => new FakeScrcpy(options),
   });
   assert.equal((await manager.start('session-race', 'emulator:5555')).mode, 'screenshots');
   await waitUntil(() => attempts === 2);
-  await manager.stop('session-race');
+  let stopped = false;
+  const disconnect = manager.stop('session-race');
+  const pending = manager.dispose('session-race').then(() => { stopped = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(stopped, false);
   finishRetry();
-  await waitUntil(() => retryStream.closed);
+  await Promise.all([disconnect, pending]);
+  assert.equal(retryStream.closed, true);
   assert.equal(manager.streams.has('session-race'), false);
+  assert.equal(manager.stopping.size, 0);
   assert.equal(attempts, 2);
 });
 
@@ -235,6 +276,24 @@ test('scrcpy launch requests an IDR at least once per second', () => {
   assert.ok(args.includes('video_codec_options=i-frame-interval:int=1'));
   assert.ok(args.includes('audio_codec=opus'));
   assert.ok(args.includes('scid=0000002a'));
+});
+
+test('an encoder failure at 120 FPS retries the same device at 60 before falling back to screenshots', async () => {
+  const starts = [];
+  class FakeScrcpy extends ScrcpyStream {
+    async start() {
+      this.maxFps ??= 120;
+      starts.push(this.maxFps);
+      if (this.maxFps === 120) throw new Error('Unsupported encoder configuration');
+    }
+    async close() { this.closed = true; }
+  }
+  const manager = new StreamManager({ adb: {}, serverPath: '/unused', emit() {},
+    createScrcpyStream: options => new FakeScrcpy(options) });
+  try {
+    assert.equal((await manager.start('high-refresh', 'usb-device')).mode, 'scrcpy');
+    assert.deepEqual(starts, [120, 60]);
+  } finally { await manager.stop('high-refresh'); }
 });
 
 test('a scrcpy dimension packet waits for complete codec config before notifying viewers', async () => {
@@ -728,5 +787,35 @@ test('scrcpy TV navigation keeps OK separate from Enter and always releases each
     const packet = encodeKeyPress(code);
     assert.equal(packet.length, 28); assert.equal(packet[1], 0); assert.equal(packet[15], 1);
     assert.equal(packet.readUInt32BE(2), code); assert.equal(packet.readUInt32BE(16), code);
+  }
+});
+
+test('stop and restart join a failed scrcpy forward cleanup before the next capture', async () => {
+  for (const restart of [false, true]) {
+    const sessionId = 'lost-socket', serial = 'phone:5555';
+    let released, launches = 0, closed = false, first;
+    const closeGate = new Promise(resolve => { released = resolve; });
+    class Capture extends ScrcpyStream {
+      async start() { if (++launches === 1) { first = this; this.port = 4242; } }
+    }
+    const manager = new StreamManager({
+      adb: {
+        run: async (_serial, args) => { assert.deepEqual(args, ['forward', '--remove', 'tcp:4242']); await closeGate; },
+        screenshot: (_, { signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })),
+      },
+      createScrcpyStream: options => new Capture(options), emit() {},
+    });
+    await manager.start(sessionId, serial);
+    first.fail(new Error('lost control socket'));
+    const stop = manager.stop(sessionId).then(() => { closed = true; });
+    const next = restart ? manager.start(sessionId, serial) : manager.dispose(sessionId);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(closed, false);
+    assert.equal(launches, 1);
+    released();
+    await Promise.all([stop, next]);
+    assert.equal(launches, restart ? 2 : 1);
+    await manager.dispose(sessionId);
+    assert.equal(manager.streams.size + manager.stopping.size, 0);
   }
 });

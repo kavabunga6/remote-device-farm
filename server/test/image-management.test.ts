@@ -88,6 +88,22 @@ test('profile deletion option uses existing soft deletion and stale previews nev
     assert.ok((await f.db.query("SELECT removed_at FROM profiles WHERE id='profile'")).rows[0].removed_at);
   } finally { await f.close(); }
 });
+test('a powered-off device retains both its pinned digest and current profile dependency', async () => {
+  const f = await fixture();
+  try {
+    await f.profile('profile', repo + ':b@' + B);
+    await f.db.query("INSERT INTO users(id,provider,subject,username,display_name) VALUES('11111111-1111-4111-8111-111111111111','local','test','test','test')");
+    await f.db.query(`INSERT INTO virtual_devices(id,owner_user_id,name,profile_id,host_id,pinned_image)
+      VALUES('22222222-2222-4222-8222-222222222222','11111111-1111-4111-8111-111111111111','QA','profile','node',$1)`, [repo + '@' + A]);
+    for (const digest of [A, B]) {
+      const plan = await f.manager.preview({ scope: 'registry', action: 'delete', digests: [digest], removeProfiles: true });
+      assert.equal(plan.blocked, true);
+      assert.ok(plan.items[0].blockers.includes('device'));
+    }
+    assert.equal(f.submissions.length, 0);
+  } finally { await f.close(); }
+});
+
 test('queued sessions block deletion and scheduled cleanup defaults to disabled', async () => {
   const f = await fixture(); try {
     await f.profile(); await f.db.query("INSERT INTO users(id,provider,subject,username,display_name) VALUES('11111111-1111-4111-8111-111111111111','local','test','test','test')");

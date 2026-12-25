@@ -7,6 +7,7 @@ import { DeviceProvider } from './base.mjs';
 import { resolveGpuBackend } from '../docker-options.mjs';
 import { androidOps } from './android-ops.mjs';
 import { AndroidTraceCapture, recordAndroidTrace, sampleAndroidProcesses } from '../android-performance.mjs';
+import { validateVirtualDevice } from '../virtual-disk.mjs';
 import { validateProfile } from '../config.mjs';
 import { waitForAndroidBoot } from '../android-boot.mjs';
 import { progressReporter } from '../startup-progress.mjs';
@@ -19,9 +20,10 @@ const CLEANUP_ALERT_AFTER = 3;
 export class EmulatorProvider extends DeviceProvider {
   constructor({ control, adb, streams, appTransfers, envTools, slotReservations, metrics, config, alert = () => {} }) {
     super({ kind: 'emulator', platform: 'android' });
-    Object.assign(this, { control, adb, slotReservations, metrics, config, alert });
+    Object.assign(this, { control, adb, streams, slotReservations, metrics, config, alert });
     this.policy = { revision: 0, slots: Math.min(config.slots, MAX_NODE_SLOTS), slotCpu: 16, slotMemoryMb: 65536 };
     this.recoveryDiagnostics = [];
+    this.pendingDiskChanges = new Set();
     this.shared = androidOps({ adb, streams, appTransfers });
     this.envTools = envTools;
     this.inspector = new NetworkInspector(adb, control);
@@ -32,6 +34,13 @@ export class EmulatorProvider extends DeviceProvider {
   get ops() {
     return {
       ...this.shared,
+      rotate: async (s, p, { sessionId }) => {
+        // Emulator WebRTC can keep sending the natural framebuffer after Android rotates.
+        // Capture the composed display so video and input use the same coordinates.
+        s.captureDisplay = true;
+        await this.streams.captureRotatedDisplay(sessionId, s.serial);
+        return this.adb.rotate(s.serial, p.orientation, { emulator: true });
+      },
       network: async (s, p, { sessionId }) => {
         if (typeof p.enabled !== 'boolean') throw new Error(agentMessage('agent.1fa0375b158e'));
         const result = await this.control.setEgress(sessionId, p.enabled);
@@ -69,6 +78,9 @@ export class EmulatorProvider extends DeviceProvider {
 
   get nodeOps() {
     return {
+      'virtual-device-status': () => this.control.virtualDeviceStatus(),
+      'virtual-device-delete': params => this.withDiskChange(params?.virtualDevice,
+        () => this.control.virtualDeviceDelete(params?.virtualDevice, params?.confirmId)),
       'set-policy': (params) => this.applyPolicy(params?.policy),
       // Image catalog of the image builder node: Google system images, builds and pushes to the registry.
       'apksim-build-status': () => this.control.apksimBuildStatus(),
@@ -86,13 +98,20 @@ export class EmulatorProvider extends DeviceProvider {
 
   sessionCapabilities(entry) { return entry.details?.capabilities ?? androidCapabilities(this.capabilities, null).capabilities; }
 
-  describe(entry) { return { ...(entry.details ?? androidCapabilities(this.capabilities, null)), containerId: entry.containerId, networkEnabled: entry.networkEnabled, preparing: entry.startupPending === true, bootReady: entry.bootReady === true }; }
+  describe(entry) {
+    // A reconnect may be the broker's only evidence of boot. A blocked cleanup still owns
+    // the slot but can never count as a successful boot, even if the device was ready once.
+    const preparing = entry.startupPending === true || entry.cleanupPending === true;
+    return { ...(entry.details ?? androidCapabilities(this.capabilities, null)),
+      containerId: entry.containerId, networkEnabled: entry.networkEnabled,
+      preparing, bootReady: !preparing && entry.bootReady === true };
+  }
 
   async recover() {
     for (const entry of await this.control.recover({ onLog: event => {
       if (this.recoveryDiagnostics.length < 4000) this.recoveryDiagnostics.push(event);
     } })) this.sessions.set(entry.sessionId, {
-      ...entry, serial: `${entry.name}:5555`, inspectorRecovery: true, startupPending: true, recoveryPending: true, bootReady: false,
+      ...entry, serial: `${entry.name}:5555`, inspectorRecovery: true, captureDisplay: true, startupPending: true, recoveryPending: true, bootReady: false,
     });
     await this.maintain({ onLog: event => { if (this.recoveryDiagnostics.length < 4000) this.recoveryDiagnostics.push(event); } });
   }
@@ -114,6 +133,8 @@ export class EmulatorProvider extends DeviceProvider {
             entry.details = await probeAndroid(this.adb, entry.serial, this.capabilities, { signal });
             signal.throwIfAborted();
             if (entry.inspectorRecovery) { await this.inspector.command(sessionId, entry.serial, { op: 'stop', reason: 'recovery' }).catch(() => {}); entry.inspectorRecovery = false; }
+            signal.throwIfAborted();
+            if (this.sessions.get(sessionId) !== entry || entry.cleanupPending) return;
             entry.bootReady = true;
             entry.startupPending = false;
             entry.recoveryPending = false;
@@ -134,7 +155,21 @@ export class EmulatorProvider extends DeviceProvider {
 
   tunnelTarget(s) { return { deviceTcp: { host: s.name, port: 5555 }, adbServer: 'isolated', serial: s.serial }; }
 
-  async start(sessionId, params, { onProgress, onLog, signal } = {}) {
+  // The control process guards Docker operations, but fetching metrics and the ADB key
+  // happens before that IPC call. Reject competing mutations throughout this window too.
+  async withDiskChange(device, work) {
+    if (device === undefined) return work();
+    const { id } = validateVirtualDevice(device);
+    if (this.pendingDiskChanges.has(id)) throw new Error('virtual_device_disk_busy');
+    this.pendingDiskChanges.add(id);
+    try { return await work(); } finally { this.pendingDiskChanges.delete(id); }
+  }
+
+  start(sessionId, params, options) {
+    return this.withDiskChange(params?.profile?.virtualDevice, () => this.startEmulator(sessionId, params, options));
+  }
+
+  async startEmulator(sessionId, params, { onProgress, onLog, signal } = {}) {
     signal?.throwIfAborted();
     const report = progressReporter(onProgress);
     const seenOutput = new Set();
@@ -166,7 +201,7 @@ export class EmulatorProvider extends DeviceProvider {
           const created = await this.control.start(sessionId, profile, key, report, { signal, onLog: emit });
           const bootingAt = performance.now();
           log('session.startup_timing', JSON.stringify({ phase: 'preparation', durationMs: Math.round(bootingAt - preparingAt) }));
-          Object.assign(entry, created, { serial: `${created.name}:5555` });
+          Object.assign(entry, created, { captureDisplay: Boolean(created.existingDisk), serial: `${created.name}:5555` });
           signal?.throwIfAborted();
           log('session.container_started', agentMessage('agent.containerStarted', { p0: created.containerId }));
           report({ stage: 'booting' });
@@ -175,21 +210,22 @@ export class EmulatorProvider extends DeviceProvider {
             onProbe: async message => {
               if (this.control.diagnostics && Date.now() - lastSnapshotAt > 30_000) {
                 lastSnapshotAt = Date.now();
-                await this.control.diagnostics(sessionId, emit).catch(error => log('container.diagnostics_failed', error.message, 'warning'));
+                await this.control.diagnostics(sessionId, emit, signal).catch(error => log('container.diagnostics_failed', error.message, 'warning'));
               }
               if (message !== lastProbe || Date.now() - lastProbeAt > 15_000) {
                 log('session.boot_probe', message); lastProbe = message; lastProbeAt = Date.now();
               }
             },
             signal,
-            isRunning: async (options) => (await this.control.inventory(options))
+            isRunning: async (options) => (await this.control.inventory({ ...options, sessionId }))
               .some(container => container.containerId === entry.containerId && container.running === true),
           });
           log('session.startup_timing', JSON.stringify({ phase: 'android_boot', durationMs: Math.round(performance.now() - bootingAt) }));
           // The farm owns Android initialization. The SDK's separate host adb is
           // disabled, so keep the screen awake through our authorized connection.
           // Recovery preserves the user's settings; these defaults apply only once.
-          for (const [setting, value] of [['screen_off_timeout', '2147483647'], ['show_touches', '1']]) {
+          const defaults = created.existingDisk ? [] : [['screen_off_timeout', '2147483647'], ['show_touches', '1']];
+          for (const [setting, value] of defaults) {
             try {
               const result = await this.adb.run(entry.serial,
                 ['shell', 'settings', '--user', 'current', 'put', 'system', setting, value],
@@ -210,8 +246,8 @@ export class EmulatorProvider extends DeviceProvider {
         } catch (error) {
           log('session.agent_start_failed', error.message, 'error');
           // Teardown finishes before releasing the reservation. A failed teardown keeps the session occupied.
-          try { await this.control.stop(sessionId, { onLog: emit }); this.sessions.delete(sessionId); }
-          catch (cleanupError) { entry.startupPending = false; entry.cleanupPending = true; entry.cleanupFailures = 1;
+          try { await this.control.stop(sessionId, { onLog: emit, captureDiagnostics: !signal?.aborted }); this.sessions.delete(sessionId); }
+          catch (cleanupError) { entry.startupPending = false; entry.cleanupPending = true; entry.cleanupFailures = cleanupError.code === 'container_removal_pending' ? 0 : 1;
             log('session.cleanup_failed', cleanupError.message, 'error');
             this.onCleanupFailure(sessionId, entry, cleanupError); }
           throw error;
@@ -219,15 +255,16 @@ export class EmulatorProvider extends DeviceProvider {
       });
   }
 
-  // Reset of an emulator = destroy it. Session state (container, data volume, networks) is deleted by
-  // agent-control; we then verify the container is really gone. Any doubt keeps the slot occupied.
+  // Release only session resources. A virtual device keeps its disk until explicitly deleted.
+  // Verify container removal before releasing the slot.
   async stop(sessionId, { onLog } = {}) {
     const entry = this.sessions.get(sessionId);
     this.traceCapture.dispose(sessionId);
     this.inspector.dispose(sessionId);
     entry?.recoveryAbort?.abort(new Error(agentMessage('agent.edb6e60881d1')));
-    await this.control.stop(sessionId, { onLog });
-    if (entry && (await this.control.inventory()).some((c) => c.containerId === entry.containerId)) {
+    const cleanup = await this.control.stop(sessionId, { onLog, captureDiagnostics: !entry?.cleanupPending });
+    const confirmed = entry?.containerId && cleanup?.removedContainerId === entry.containerId;
+    if (entry && !confirmed && (await this.control.inventory({ sessionId })).some(c => !entry.containerId || c.containerId === entry.containerId)) {
       throw new Error(agentMessage('agent.e7e47949c94a'));
     }
     this.sessions.delete(sessionId);

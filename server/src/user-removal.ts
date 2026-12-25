@@ -32,6 +32,10 @@ export async function removeUser(pool: Pool, userId: string, actorId: string, hu
       const other = await client.query("SELECT 1 FROM users WHERE id!=$1 AND role='admin' AND provider!='system' AND removed_at IS NULL LIMIT 1", [userId]);
       if (!other.rows.length) throw new ApiError(409, 'last_admin', uiMessage('ui.b9e4f9b16564'));
     }
+    // Never orphan a private disk or transfer it to a new account with the same login.
+    if ((await client.query('SELECT 1 FROM virtual_devices WHERE owner_user_id=$1 LIMIT 1', [userId])).rowCount) {
+      throw new ApiError(409, 'virtual_devices_owned', uiMessage('vd.owned'));
+    }
     // Allocation holds a shared lock on this user; every accepted launch is now
     // visible. Persist cleanup before revoking access or sending any agent RPC.
     const active = await client.query(

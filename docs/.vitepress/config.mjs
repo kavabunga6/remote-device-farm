@@ -60,12 +60,15 @@ export default defineConfig({
       ] },
       { text: 'Работа с устройствами', items: [
         { text: 'Сессии, экран и ADB', link: '/guides/sessions' },
+        { text: 'Виртуальные телефоны', link: '/guides/virtual-phones' },
         { text: 'Образы и профили', link: '/guides/images' },
         { text: 'Собственный Docker-образ', link: '/emulator-images' },
         { text: 'Диагностика и ошибки', link: '/troubleshooting' },
       ] },
       { text: 'Администрирование', collapsed: false, items: [
         { text: 'Узлы и пользователи', link: '/guides/administration' },
+        { text: 'Слоты и туннели ADB', link: '/guides/node-scaling' },
+        { text: 'Приёмка Android-фермы', link: '/validation/android-pilot' },
         { text: 'Образы и очистка', link: '/guides/image-management' },
         { text: 'Физические устройства', link: '/device-providers' },
         { text: 'Очистка USB-устройств', link: '/usb-reset-script' },

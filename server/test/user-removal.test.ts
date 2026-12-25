@@ -61,6 +61,11 @@ test('user removal protects accounts, revokes all access and preserves history',
     await db.query("INSERT INTO api_tokens(id,kind,name,token_hash) VALUES($1,'system','Admin',$2)", [id(), tokenHash('system-secret')]);
     const last = await fetch(`http://127.0.0.1:${address.port}/api/admin/users/${admin}`, { method: 'DELETE', headers: { Authorization: 'Bearer system-secret' } });
     assert.equal((await last.json()).code, 'last_admin');
+    const phone = id();
+    await db.query("INSERT INTO virtual_devices(id,owner_user_id,name,profile_id) VALUES($1,$2,'test','android-30')", [phone, target]);
+    assert.equal((await (await request(target)).json()).code, 'virtual_devices_owned');
+    assert.ok(await auth.loginLocal('reader', password));
+    await db.query('DELETE FROM virtual_devices WHERE id=$1', [phone]);
     const session = id();
     await db.query("INSERT INTO hosts(id,name) VALUES('host','Host')");
     await db.query("INSERT INTO sessions(id,owner_user_id,host_id,profile_id,state) VALUES($1,$2,'host','android-30','running')", [session, target]);

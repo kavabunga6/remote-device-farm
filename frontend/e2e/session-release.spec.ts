@@ -45,7 +45,7 @@ async function fixture(page: Page, options: {
 
 async function confirmStop(page: Page, force = false) {
   if (force) {
-    await page.locator('.session-more-actions > summary').click();
+    await page.locator('.session-options').click();
     await page.getByRole('button', { name: 'Освободить слот принудительно', exact: true }).click();
   } else await page.getByRole('button', { name: 'Завершить сессию', exact: true }).click();
   const dialog = page.getByRole('alertdialog', { name: force ? 'Принудительно остановить?' : 'Завершить сессию?' });
@@ -92,7 +92,7 @@ for (const force of [false, true]) {
       await expect(card.locator('.card-primary-action')).toHaveCount(0);
       await expect(card.getByRole('button', { name: 'Освободить слот', exact: true })).toBeDisabled();
       // The refresh is still unresolved here. Other work must be possible immediately.
-      await page.getByRole('button', { name: 'Новая сессия', exact: true }).click();
+      await page.getByRole('button', { name: 'Новая сессия', exact: true }).first().click();
       const newSession = page.getByRole('dialog', { name: 'Новая сессия', exact: true });
       await expect(newSession).toBeVisible();
       await newSession.getByRole('button', { name: 'Закрыть', exact: true }).click();

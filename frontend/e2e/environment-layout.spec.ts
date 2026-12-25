@@ -1,3 +1,4 @@
+import { selectDeviceView } from './device-workspace';
 import { expect, test, type Page } from '@playwright/test';
 const sessionId = 'cbd55091-aaaa-bbbb-cccc-000000000001';
 const envPath = `**/api/sessions/${sessionId}/env`;
@@ -6,7 +7,7 @@ async function openEnvironment(page: Page) {
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.route('**/api/me/notifications', route => route.fulfill({ json: { notifications: [] } }));
   await page.goto('/#/session/' + sessionId);
-  await page.getByRole('group', { name: 'Компоновка сессии' }).getByRole('button', { name: 'Инструменты', exact: true }).click();
+  await selectDeviceView(page, 'tools');
   await page.getByRole('tab', { name: 'Среда', exact: true }).click();
 }
 
@@ -24,7 +25,8 @@ for (const variant of [
     } }));
     await page.route('**/api/me/notifications', route => route.fulfill({ json: { notifications: [] } }));
     await page.goto('/#/session/' + sessionId);
-    await page.locator(variant.split ? '[data-workspace-choice=split]' : '[data-workspace-choice=tools]').click();
+    if (variant.split) await page.locator('[data-workspace-choice=split]').click();
+    else await selectDeviceView(page, 'tools');
     await page.locator('#tool-tab-env').click();
     await expect(page.locator('html')).toHaveAttribute('lang', variant.language);
     await expect(page.locator('html')).toHaveAttribute('data-effective-theme', variant.theme);
@@ -197,7 +199,7 @@ test(`a page error stays behind an open launch dialog in ${theme} theme at ${wid
   await page.getByRole('button', { name: 'Все сессии', exact: true }).click();
   await page.setViewportSize({ width, height: 900 });
   const originalToast = await toast.elementHandle();
-  await page.getByRole('button', { name: 'Новая сессия', exact: true }).click();
+  await page.getByRole('button', { name: 'Новая сессия', exact: true }).first().click();
   const dialog = page.getByRole('dialog', { name: 'Новая сессия' });
   await expect(dialog).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-effective-theme', theme);

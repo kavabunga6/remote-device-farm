@@ -14,6 +14,11 @@ function actionFor(req: Request): AuditTarget | null {
   const normalized = path.toLowerCase().replace(/\/+$/, '');
   if (normalized === '/api/admin/registration-settings' && method === 'PATCH')
     return { action: 'auth.registration_settings_updated', targetType: 'role', targetId: typeof req.body?.roleId === 'string' ? safeTarget(req.body.roleId) : undefined };
+  const device = /^\/api\/virtual-devices(?:\/([a-f0-9-]{36})(?:\/(start|stop))?)?$/.exec(normalized);
+  if (device && ['POST','DELETE'].includes(method)) return {
+    action: 'virtual_device.' + (device[2] ?? (method === 'DELETE' ? 'delete' : 'create')),
+    targetType: 'virtual_device', targetId: device[1],
+  };
   const accessRole = /^\/api\/admin\/roles(?:\/([a-f0-9-]{36}))?$/.exec(normalized);
   if (accessRole && ['POST','PATCH','DELETE'].includes(method)) return { action: method === 'POST' ? 'role.created' : method === 'PATCH' ? 'role.updated' : 'role.deleted', targetType:'role', targetId: accessRole[1] };
   const assignment = /^\/api\/admin\/users\/([a-f0-9-]{36})\/role$/.exec(normalized);

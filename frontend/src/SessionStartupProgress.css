@@ -6,7 +6,7 @@
 .session-startup-steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
 .session-startup-steps li{position:relative;display:grid;grid-template-columns:30px minmax(0,1fr);align-items:start;gap:14px;min-width:0;padding-bottom:24px}
 .session-startup-steps li:last-child{padding-bottom:0}
-.session-startup-steps li:not(:last-child)::before{content:"";position:absolute;left:14px;top:36px;bottom:6px;width:1px;background:var(--ui-border)}
+.session-startup-steps li:not(:last-child)::before{content:"";position:absolute;inset-inline-start:14px;top:36px;bottom:6px;width:1px;background:var(--ui-border)}
 .session-startup-step-number{display:grid;place-items:center;width:30px;height:30px;box-sizing:border-box;border:1px solid var(--ui-border);border-radius:50%;font-size:.75rem;font-weight:650;color:var(--ui-muted);background:var(--ui-inset)}
 .session-startup-step-content{padding-top:3px;min-width:0}
 .session-startup-steps h3{margin:0;font-size:.875rem;line-height:1.5;font-weight:650;color:var(--ui-text)}

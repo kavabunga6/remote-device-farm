@@ -13,6 +13,7 @@ security:
   - cookieAuth: []
 tags:
   - name: Sessions
+  - name: Virtual devices
   - name: Queue
   - name: ADB
   - name: Diagnostics
@@ -1821,6 +1822,202 @@ paths:
           required: true
           schema:
             type: string
+  /api/virtual-devices:
+    get:
+      tags: [ Virtual devices ]
+      operationId: getVirtualDevices
+      x-permission: sessions.view
+      summary: List your saved Android devices, including powered-off devices
+      responses:
+        "200":
+          description: List of saved devices
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ devices ]
+                properties:
+                  devices:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/VirtualDevice"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      tags: [ Virtual devices ]
+      operationId: createVirtualDevice
+      x-permission: sessions.create
+      summary: Create a powered-off Android device
+      description: >
+        Also requires sessions.view and access to the profile. Reuse an Idempotency-Key only for retries of
+        the same request. The key is scoped to the owner while the device exists.
+      parameters:
+        - $ref: "#/components/parameters/VirtualDeviceRequestKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VirtualDeviceInput"
+      responses:
+        "200":
+          description: Device already created with this key
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VirtualDevice"
+        "201":
+          description: Device created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VirtualDevice"
+        "409":
+          description: idempotency_conflict, virtual_device_conflict or incompatible host
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/virtual-devices/{id}:
+    parameters:
+      - $ref: "#/components/parameters/VirtualDeviceId"
+    get:
+      tags: [ Virtual devices ]
+      operationId: getVirtualDevice
+      x-permission: sessions.view
+      summary: Read the current device state, including the latest queue request
+      responses:
+        "200":
+          description: Device owned by this account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VirtualDevice"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [ Virtual devices ]
+      operationId: deleteVirtualDevice
+      x-permission: sessions.stop
+      summary: Delete an idle device and its optional local disk
+      description: >
+        Devices without a persistent disk are deleted immediately. For a persistent disk, send the same
+        lowercase UUID in confirmId. The record remains in deleting until the host confirms removal. Repeat
+        the same DELETE if acknowledgement was lost. Deleting an absent device is idempotent.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                confirmId:
+                  type: string
+                  format: uuid
+                  description: Required for persistent devices. Must equal the device id.
+      responses:
+        "200":
+          description: Device removed or already absent
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ ok ]
+                properties:
+                  ok: { type: boolean, enum: [ true ] }
+        "409":
+          description: device_busy, pending disk removal or confirmation_required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/virtual-devices/{id}/start:
+    parameters:
+      - $ref: "#/components/parameters/VirtualDeviceId"
+    post:
+      tags: [ Virtual devices ]
+      operationId: startVirtualDevice
+      x-permission: sessions.create
+      summary: Queue a launch or return the existing active launch
+      description: >
+        Also requires sessions.view. Launch permissions and host compatibility are rechecked. Only one
+        launch may be active for a device. Use a fresh Idempotency-Key for each intended run. Poll the
+        device until running before using sessionId. A distinct key during a pending or active run or
+        replaying a previous run after a new one yields 409. Keys remain until the queue entry is
+        pruned (normally seven days after resolution).
+      parameters:
+        - $ref: "#/components/parameters/VirtualDeviceRequestKey"
+      responses:
+        "202":
+          description: Launch accepted or existing state returned
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VirtualDevice"
+        "409":
+          description: device_busy, queue_full or incompatible host or profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/virtual-devices/{id}/stop:
+    parameters:
+      - $ref: "#/components/parameters/VirtualDeviceId"
+    post:
+      tags: [ Virtual devices ]
+      operationId: stopVirtualDevice
+      x-permission: sessions.stop
+      summary: Cancel a queued launch or request session shutdown
+      description: >
+        Also requires sessions.view. Repeating stop is safe. Wait for off before deleting the device or
+        starting a new run.
+      responses:
+        "202":
+          description: Stop accepted or device already off
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VirtualDevice"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        default:
+          $ref: "#/components/responses/Error"
   /api/sessions:
     get:
       tags: [ Sessions ]
@@ -2485,8 +2682,8 @@ paths:
   /api/sessions/{id}/files:
     post:
       tags: [ Sessions ]
-      summary: Upload a file or install an APK (up to 50 MiB)
-      description: "`.apk` files are installed; other files go to `/sdcard/Download`."
+      summary: Upload a file or install an APK or split APK set
+      description: "Android installs .apk and .apks files by default. Set install to false to copy to /sdcard/Download. The file limit follows APP_STORE_MAX_FILE_MB (200 MiB by default) and the proxy body limit also applies."
       requestBody:
         required: true
         content:
@@ -2497,6 +2694,8 @@ paths:
                 file:
                   type: string
                   format: binary
+                install:
+                  type: boolean
               required: [ file ]
       responses:
         "200":
@@ -2506,7 +2705,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/postSessionsByidFilesResponse"
         "413":
-          description: File is larger than 50 MiB
+          description: File exceeds the configured size limit
           content:
             application/json:
               schema:
@@ -2526,6 +2725,10 @@ paths:
       operationId: postSessionsByIdFiles
       parameters:
         - $ref: "#/components/parameters/SessionId"
+        - in: header
+          name: X-RDF-File-Size
+          description: Exact byte length of the file part
+          schema: { type: integer, minimum: 1 }
       x-permission: sessions.files
   /api/tokens:
     get:
@@ -5118,6 +5321,16 @@ components:
       name: rdf_session
       description: HTTP-only session cookie issued by POST /api/login.
   parameters:
+    VirtualDeviceId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    VirtualDeviceRequestKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema: { type: string, minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9._:-]+$" }
     SessionId:
       name: id
       in: path
@@ -5126,6 +5339,56 @@ components:
         type: string
         format: uuid
   schemas:
+    AdbConnectAddress:
+      type: string
+      minLength: 3
+      example: adb.example.com:5555
+      description: >
+        Current adb connect target. Returned only for running sessions owned by the caller when
+        sessions.adb, a connected agent and an unexpired port grant are all present. Read it again
+        after every launch. IPv6 addresses use brackets.
+    VirtualDeviceInput:
+      type: object
+      additionalProperties: false
+      required: [ name, profileId ]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 60 }
+        profileId: { type: string, minLength: 1, maxLength: 100 }
+        hostId: { type: string, nullable: true, minLength: 1, maxLength: 100 }
+        model:
+          type: string
+          enum: [ phone-hd, phone-fhd, phone-qhd ]
+          description: Optional model id from hardwareModels. Subject to profile launch policy.
+        persistent:
+          type: boolean
+          default: false
+          description: Keep a local disk on the selected host. Requires a digest-pinned built-in registry image.
+      oneOf:
+        - properties:
+            persistent: { type: boolean, enum: [ false ] }
+        - required: [ persistent, hostId ]
+          properties:
+            persistent: { type: boolean, enum: [ true ] }
+            hostId: { type: string, minLength: 1 }
+    VirtualDevice:
+      type: object
+      required: [ id, name, profileId, profileName, androidVersion, hostId, persistent, model, state, sessionId, requestId, queueState, errorCode ]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        profileId: { type: string }
+        profileName: { type: string }
+        androidVersion: { type: string }
+        hostId: { type: string, nullable: true, description: Current host or configured host when idle. }
+        persistent: { type: boolean }
+        model: { type: string, nullable: true, enum: [ phone-hd, phone-fhd, phone-qhd ] }
+        state: { type: string, enum: [ "off", queued, starting, running, stopping, deleting ] }
+        sessionId: { type: string, format: uuid, nullable: true }
+        requestId: { type: string, format: uuid, nullable: true }
+        queueState: { type: string, nullable: true, enum: [ waiting, assigned, cancelled, expired ] }
+        errorCode: { type: string, nullable: true }
+        adbAddress:
+          $ref: "#/components/schemas/AdbConnectAddress"
     ApksimLocalBuild:
       type: object
       required: [phase, builder]
@@ -5447,6 +5710,11 @@ components:
       description: Per-session overrides. Requires profile or global launch permission; effective values remain
         bounded by profile and node policy.
       properties:
+        model:
+          type: string
+          enum: [ phone-hd, phone-fhd, phone-qhd ]
+          description: Optional phone hardware preset from the selected profile's hardwareModels list. Requires an
+            agent advertising androidHardwareModels. Omit to use the profile display.
         privileged:
           type: boolean
           description: Agent support for this mode is not yet implemented; the API field alone does not enable it. A
@@ -5730,6 +5998,25 @@ components:
           nullable: true
         launchOverridesAllowed:
           type: boolean
+        hardwareModels:
+          type: array
+          items:
+            type: object
+            required: [ id, form, resolution, density ]
+            properties:
+              id:
+                type: string
+                enum: [ phone-hd, phone-fhd, phone-qhd ]
+              form:
+                type: string
+                enum: [ phone ]
+              resolution:
+                type: string
+                example: 1440x3200
+              density:
+                type: integer
+                description: Screen density in DPI.
+                example: 560
         imageFlavor:
           type: string
           enum: [ aosp, google_apis, google_play ]
@@ -6322,6 +6609,9 @@ components:
     postSessionsByidRotateResponseSessionLaunchOptions:
       type: object
       properties:
+        model:
+          type: string
+          enum: [ phone-hd, phone-fhd, phone-qhd ]
         cpu:
           type: number
         memoryMb:
@@ -6902,6 +7192,8 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/patchAdminHostsByidSettingsResponseHostMetricsGpuTelemetryItem"
+        androidHardwareModels:
+          type: boolean
         privilegedEmulatorsAllowed:
           type: boolean
         cpuCores:
@@ -7048,6 +7340,8 @@ components:
     getSessionsResponseSessionsItem:
       type: object
       properties:
+        adbAddress:
+          $ref: "#/components/schemas/AdbConnectAddress"
         launchOptions:
           $ref: "#/components/schemas/postSessionsByidRotateResponseSessionLaunchOptions"
         gpuMode:

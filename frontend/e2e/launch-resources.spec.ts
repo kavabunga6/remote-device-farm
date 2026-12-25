@@ -42,11 +42,11 @@ async function fixture(page: Page, options: { role?: 'user'; busy?: boolean; the
     return route.fulfill({ status: 400, json: { error: { code: 'test_only', message: 'Тест: запрос перехвачен' } } });
   });
   await page.goto('/');
-  const modal = await open(page, options.busy);
+  const modal = await open(page);
   return { modal, state };
 }
-async function open(page: Page, busy = false) {
-  await page.getByRole('button', { name: busy ? 'Встать в очередь' : 'Новая сессия', exact: true }).first().click();
+async function open(page: Page) {
+  await page.getByRole('button', { name: 'Новая сессия', exact: true }).first().click();
   const modal = page.getByRole('dialog', { name: 'Новая сессия', exact: true });
   await openLaunchSection(modal, 'connection');
   await openLaunchSection(modal, 'storage');
@@ -104,7 +104,13 @@ test('guest resources above effective container limits block launch', async ({ p
   await setResources(modal, { guestCores: 5 });
   await expect(launch).toBeDisabled();
   await expect(modal.locator('.create-launch-status')).toContainText('Ядра Android не могут превышать CPU');
+  const cores = modal.getByLabel(resourceLabels.guestCores, { exact: true });
+  await expect(cores).toHaveAttribute('aria-invalid', 'true');
+  await modal.locator('#create-tab-device').click();
+  await modal.locator('.create-launch-status button').click();
+  await expect(cores).toBeFocused();
   await setResources(modal, { guestCores: 2, guestMemoryMb: 4096 });
+  await expect(cores).toHaveAttribute('aria-invalid', 'false');
   await expect(launch).toBeDisabled();
   await expect(modal.locator('.create-launch-status')).toContainText('минимум 1024 МБ');
   await setResources(modal, { guestMemoryMb: 3072 });

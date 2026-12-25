@@ -76,6 +76,40 @@ test('deny by default protects resources, storage and emulator arguments through
   } finally { await f.close(); }
 });
 
+test('HTTP session and queued replay carry identical Android display values to the agent', async () => {
+  const f = await fixture();
+  try {
+    await f.db.query(`UPDATE profiles SET image='rdf-emulator:30-google_apis-x86_64',device_type='mobile',device_model='Phone',
+      resolution='1080x2400',image_flavor='google_apis',api_level=30 WHERE id='test-profile'`);
+    const request = { ...start, launchOptions: { model: 'phone-qhd' } };
+    assert.equal((await f.request('sessions', request)).status, 403);
+    await f.db.query('UPDATE launch_settings SET allow_launch_overrides=true');
+    for (const path of ['sessions', 'queue']) {
+      const response = await f.request(path, request);
+      assert.equal(response.status, 409);
+      assert.equal((await response.json()).error.code, 'hardware_unavailable');
+    }
+    assert.equal((await f.db.query('SELECT count(*)::integer AS n FROM host_slots WHERE session_id IS NOT NULL')).rows[0]?.n, 0);
+    await f.db.query(`UPDATE hosts SET metrics='{"androidHardwareModels":true}' WHERE id='z-allowed'`);
+    const profile = { android: '11', api: 30, flavor: 'google_apis', form: 'phone' };
+    const direct = await f.request('sessions', { hostId: start.hostId, profile, launchOptions: request.launchOptions });
+    assert.equal(direct.status, 202, await direct.clone().text());
+    const snapshot = (await direct.json()).session.launchOptions;
+    assert.equal(snapshot.model, request.launchOptions.model);
+    const queued = await f.request('queue', { profile, launchOptions: snapshot });
+    assert.equal(queued.status, 201, await queued.clone().text());
+    await f.dispatch();
+    assert.equal(f.launches.length, 2);
+    for (const { host, profile: payload } of f.launches) {
+      assert.equal(host, start.hostId);
+      assert.equal(payload.model, request.launchOptions.model);
+      assert.equal(payload.form, 'phone');
+      assert.equal(payload.resolution, '1440x3200');
+      assert.equal(payload.density, 560);
+    }
+  } finally { await f.close(); }
+});
+
 test('profile allow/deny overrides the farm default, and administrators retain bounded launch access', async () => {
   const f = await fixture();
   try {

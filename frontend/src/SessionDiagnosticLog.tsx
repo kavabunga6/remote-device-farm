@@ -37,7 +37,7 @@ export function SessionDiagnosticLog({ filters }: { filters: JournalFilters }) {
       <button type="button" className="button outline" onClick={() => refresh.current()} disabled={busy}>{t('ui.603e460bf59c')}</button></div>
     {error && <p className="inline-error" role="alert">{localizeText(error)}</p>}
     <div className="session-diagnostic-output" role="log" aria-label={t('ui.e21885ffe11f')} aria-live="off" aria-busy={busy}>
-      {events.length ? events.map(item => <pre key={item.id} data-severity={item.severity}><time dateTime={item.occurredAt}>{new Date(item.occurredAt).toLocaleString(getLocale())}</time>{' [' + item.service + '/' + item.severity + '] ' + item.code + '\n' + (item.message || item.code)}</pre>) : <p>{busy ? t('ui.51b67feee945') : t('ui.5ce18685e4d0')}</p>}
+      {events.length ? events.map(item => <pre key={item.id} data-severity={item.severity}><time dateTime={item.occurredAt}>{new Date(item.occurredAt).toLocaleString(getLocale())}</time>{' [' + item.service + '/' + item.severity + '] ' + item.code + '\n' + (item.message ? localizeText(item.message) : '')}</pre>) : <p>{busy ? t('ui.51b67feee945') : t('ui.5ce18685e4d0')}</p>}
     </div>
   </section>;
 }
