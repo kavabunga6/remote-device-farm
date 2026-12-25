@@ -29,13 +29,17 @@ const doc = readContract(),
   clients = clientOperations(),
   validate = createContractValidator(doc);
 test('every production HTTP route and UI API call is documented', () => {
-  assert.deepEqual(checkCoverage(serverOperations(), clients, doc), []);
+  const routes = serverOperations();
+  assert.deepEqual(checkCoverage(routes, clients, doc), []);
+  // Creating a standalone record is REST-only. The UI starts a session and saves it at stop.
+  const create = 'POST /api/virtual-devices';
+  assert.ok(routes.some(r => operationKey(r.method, r.path) === create));
+  assert.ok(!clients.some(c => operationKey(c.method, c.path) === create));
   for (const key of [
     'PUT /api/admin/teams/{}/members',
     'POST /api/me/password',
     'POST /api/apps',
     'GET /api/virtual-devices',
-    'POST /api/virtual-devices',
     'POST /api/virtual-devices/{}/start',
     'POST /api/virtual-devices/{}/stop',
     'DELETE /api/virtual-devices/{}',

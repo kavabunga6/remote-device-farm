@@ -3,18 +3,17 @@ import { TranslatedText } from './TranslatedText';
 import { Brand } from './Brand';
 import { Login } from './Login';
 import { LogoutDialog } from './LogoutDialog';
-import { getLanguage, getLocale, localizeText, t } from './i18n';
+import { getLanguage, localizeText, t } from './i18n';
 import { requestKey } from './request-key';
 import { useInterfaceLanguage } from './LanguageControl';
 import type { DataAction, SessionLaunchOptions } from './api';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessProvider, useAccess, can, roleLabel } from './permissions';
+import { AccessProvider, can, roleLabel } from './permissions';
 import { sectionPermission } from './admin-navigation';
 import { api, ApiError, type AppConfig, type DeviceSession, type Host, type Profile, type SessionEndReason, type User, type NavigationCounts } from './api';
 import { Icon } from './icons';
-import { SessionStartupProgress } from './SessionStartupProgress';
-import { VirtualDevices, AdbAddress } from './VirtualDevices';
-import { SessionStatusBadge } from './SessionStatusBadge';
+import { SessionCard } from './SessionCard';
+import { SavedSessionCard, useSavedSessions } from './SavedSessions';
 import { SessionPage } from './SessionPage';
 import { FeatureBoundary } from './FeatureBoundary';
 import { AdminWorkspace } from './AdminWorkspace';
@@ -27,6 +26,7 @@ import { SharedWithMe } from './SharedWithMe';
 import { teamsApi, type MyLimits } from './teams-api';
 import { SharedRedeemPage } from './ShareControl';
 import { useNotificationPoller } from './useNotificationPoller';
+import { createPollingTask } from './polling-task';
 import { notifyQueueChanged, queueApi, type AppNotification as BackgroundNotification } from './queue-api';
 import { settingsApi } from './settings-api';
 import { applyUserPreferences, restoreUserPreferences } from './user-preferences';
@@ -60,46 +60,12 @@ function displayError(error: unknown): string {
   return error instanceof Error ? error.message : t('ui.8f9c4884b8f9');
 }
 
-function formatDate(value: string | undefined): string {
-  if (!value) return '—';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '—' : new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(date);
-}
-
-
-
 function EmptyState({ icon, title, detail }: { icon: 'phone' | 'server'; title: string; detail: string }) {
   return <div className="empty-state"><div className="empty-icon"><Icon name={icon} size={27} /></div><h3>{title}</h3><p>{detail}</p></div>;
 }
 
 function expectedStopState(session?: DeviceSession): 'starting' | undefined {
   return session?.status === 'starting' && session.diskMode ? session.status : undefined;
-}
-
-function SessionCard({ session, host, profile, onRelease, onRepeat, busy, canManage }: {
-  session: DeviceSession; host?: Host; profile?: Profile; canManage?: boolean; onRelease: () => void; onRepeat?: () => void; busy: boolean;
-}) {
-  const allowed = useAccess();
-  const canOpen = session.status !== 'stopped' && session.status !== 'stopping';
-  const name = session.label || session.profileName || profile?.name || t('ui.85e2179937ff');
-  const canRepeat = onRepeat && profile && (!session.deviceKind || session.deviceKind === 'emulator');
-  return <article className={'session-card' + (canOpen ? ' interactive-card' : '')}>
-    <div className="session-card-top">
-      <div className="session-card-state"><div className="session-card-icon"><Icon name="phone" size={22} /></div><SessionStatusBadge status={session.status} /></div>
-      {allowed('sessions.stop') && <button type="button" className="icon-button danger-icon card-secondary-action session-card-release" title={t('ui.d5682c76be4c')} aria-label={t('ui.d5682c76be4c')} onClick={onRelease} disabled={busy || !canOpen}><Icon name="power" size={18} /></button>}
-    </div>
-    <h3 title={session.label ? (session.profileName || profile?.name || '') : undefined}>{canOpen ? <a className="card-primary-action" href={'#/session/' + encodeURIComponent(session.id)} aria-label={t('copy.App.e973c6b1', { p0: name })}><span className="session-card-name">{name}</span><Icon name="arrowRight" size={18} /></a> : name}</h3>
-    <p className="session-meta">{session.label && (session.profileName || profile?.name) ? <>{session.profileName || profile?.name}<span className="middle-dot">·</span></> : null}{profile?.androidVersion ? `${t('ui.6d612a86bee4')} ${profile.androidVersion}` : t('ui.6d612a86bee4')} <span className="middle-dot">·</span> {session.hostName || host?.name || t('ui.e77a383ee52d')}</p>
-    <div className="session-id">#{session.id.slice(0, 8)} <span>·</span> {formatDate(session.createdAt)}</div>
-    <div className="session-card-footer">
-      {session.status === 'running' && allowed('sessions.adb') && session.adbAddress && <AdbAddress address={session.adbAddress} />}
-      {session.status === 'starting' && <SessionStartupProgress progress={session.startupProgress} compact/>}
-      {(canRepeat || (session.status === 'error' && canManage)) && <div className="session-card-actions">
-        {canRepeat && <button type="button" className="button outline small card-secondary-action" onClick={onRepeat}><Icon name="plus" size={14}/>{t('ui.199b7ab0c3dc')}</button>}
-        {session.status === 'error' && canManage && <a className="text-button card-secondary-action" href={'#/admin/journal?tab=logs&session=' + encodeURIComponent(session.id)}>{t('ui.102c44d966fa')}</a>}
-      </div>}
-    </div>
-  </article>;
 }
 
 function Dashboard({ user, sessionLimitValue, hosts, profiles, adminProfiles, sessions, page, adminSection = 'sessions', loading, error, allowLocalUsers, onRefresh, onCreate, onRent, onOpen, onRelease, onKill, onReleaseAll }: {
@@ -114,7 +80,10 @@ function Dashboard({ user, sessionLimitValue, hosts, profiles, adminProfiles, se
   const [bulkError, setBulkError] = useState('');
   const hostMap = useMemo(() => new Map(hosts.map(host => [host.id, host])), [hosts, getLanguage()]);
   const profileMap = useMemo(() => new Map(profiles.map(profile => [profile.id, profile])), [profiles, getLanguage()]);
-  const mine = sessions.filter(session => session.ownerId === user.id || !session.ownerId);
+  const owned = sessions.filter(session => session.ownerId === user.id || !session.ownerId);
+  const saved = useSavedSessions(page === 'overview' && can(user, 'sessions.view') ? user.id : null, owned);
+  const mine = saved.live;
+  const hasSessions = mine.length > 0 || saved.items.length > 0;
   const releasable = mine.filter(session => session.status !== 'stopped' && session.status !== 'stopping');
   // Keep the original set fixed while inventory updates. A later launch must never
   // be included in an already open confirmation or in a retry.
@@ -130,7 +99,7 @@ function Dashboard({ user, sessionLimitValue, hosts, profiles, adminProfiles, se
     } finally { setBulkBusy(false); }
   };
   const sessionLimit = user.role === 'admin' ? 0 : sessionLimitValue;
-  const limitReached = sessionLimit > 0 && sessions.filter(session => session.ownerId === user.id).length >= sessionLimit;
+  const limitReached = sessionLimit > 0 && mine.filter(session => session.ownerId === user.id).length >= sessionLimit;
   const active = mine.filter(session => session.status === 'running' || session.status === 'starting').length;
   const freeSlots = hosts.reduce((sum, host) => sum + availableSlots(host), 0);
   const noSlots = !loading && !error && freeSlots === 0;
@@ -163,8 +132,12 @@ function Dashboard({ user, sessionLimitValue, hosts, profiles, adminProfiles, se
             }}>{t('ui.2e0dabca3682')}{releasable.length})</button>}
           </div>}
         </div>
-        {loading && !mine.length ? <div className="loading-box">{t('ui.f416ed081b69')}</div> : mine.length ? <div className="session-grid">
+        {saved.error && <p className="inline-error" role="alert">{saved.error}</p>}
+        {(loading || (saved.loading && !hasSessions)) ? <div className="loading-box">{t('ui.f416ed081b69')}</div> : hasSessions ? <div className="session-grid">
           {mine.map(session => <SessionCard key={session.id} canManage={canViewDiagnostics} session={session} host={hostMap.get(session.hostId)} profile={profileMap.get(session.profileId)} onRepeat={can(user, 'sessions.create') && !createDisabled ? () => { rememberLaunch(session.profileId, session.gpuMode === 'nvidia' ? 'nvidia' : 'software'); onCreate(); } : undefined} onRelease={() => onRelease(session.id)} busy={false} />)}
+          {saved.items.map(item => <SavedSessionCard key={[item.id, item.requestId, item.state].join('/')}
+            item={item} host={item.hostId ? hostMap.get(item.hostId) : undefined} limitReached={limitReached}
+            onChange={() => { void saved.refresh(); onRefresh(); }} />)}
         </div> : <div className="session-grid session-grid-empty">
           <article className="session-card session-create-card interactive-card" data-disabled={createDisabled || undefined}>
             <div className="session-card-icon"><Icon name="plus" size={22} /></div>
@@ -180,7 +153,6 @@ function Dashboard({ user, sessionLimitValue, hosts, profiles, adminProfiles, se
         key={targets.map(session => [session.id, session.status, session.diskMode].join('/')).join(',')}
         bulk={{ count: targets.length, savable }} busy={bulkBusy} error={bulkError}
         onClose={() => setBulkTargets(new Set())} onConfirm={action => void releaseAll(action)} />}
-      <VirtualDevices key={user.id} hosts={hosts} profiles={profiles} onRefresh={onRefresh} />
       <div className="overview-collaboration"><QueueWidget /><SharedWithMe /></div>
     </div>}
     {page === 'hosts' && can(user, 'nodes.view') && <section className="content-section hosts-page"><div className="section-heading"><div><h2>{t('ui.c2870d5d5a76')}</h2><p>{can(user, 'nodes.manage') ? t('ui.f2e949304c42') : t('ui.e9397edfed57')}</p></div></div>{shownHosts.length ? <div className="hosts-grid">{shownHosts.map(host => <HostCard key={host.id} host={host} canManage={can(user, 'nodes.manage')} layout="row" />)}</div> : <EmptyState icon="server" title={t('ui.1aa02ebe1ebc')} detail={t('ui.1533ebea70f9')} />}</section>}
@@ -201,6 +173,7 @@ export default function App() {
   const [adminProfiles, setAdminProfiles] = useState<Profile[]>([]);
   const [sessions, setSessions] = useState<DeviceSession[]>([]);
   const [navigationCounts, setNavigationCounts] = useState<NavigationCounts | null>(null);
+  const navigationTask = useRef<ReturnType<typeof createPollingTask> | null>(null);
   const [myLimits, setMyLimits] = useState<MyLimits | null>(null);
   const [inventoryLoading, setInventoryLoading] = useState(true);
   const [inventoryError, setInventoryError] = useState('');
@@ -224,12 +197,20 @@ export default function App() {
     catch { /* Storage is optional. */ }
   };
   const inventoryRequest = useRef(0);
-  const activeAccount = useRef<string | null>(null);
+  const countsInvalidated = useRef(false);
+  const activeAccount = useRef<User | null>(null);
   const releaseAllPending = useRef(false);
   const sessionOutcomes = useRef(new Map<string, SessionOutcome>());
   const selectAccount = useCallback((next: User | null) => {
-    activeAccount.current = next?.id ?? null;
+    activeAccount.current = next;
+    countsInvalidated.current = false;
+    navigationTask.current?.dispose();
+    setNavigationCounts(null);
     setUser(next);
+    // Boot, sign-in and permission changes already supplied a verified account.
+    // The first totals need not wait for the inventory's second /me request.
+    navigationTask.current = next ? createPollingTask(api.navigationCounts, setNavigationCounts) : null;
+    void navigationTask.current?.run();
   }, []);
 
   const bootRequest = useRef<AbortController | null>(null);
@@ -257,7 +238,7 @@ export default function App() {
 
   useEffect(() => {
     void boot();
-    return () => bootRequest.current?.abort();
+    return () => { bootRequest.current?.abort(); navigationTask.current?.dispose(); };
   }, [boot]);
   useEffect(() => {
     if (!user) { restoreUserPreferences(); return; }
@@ -279,7 +260,7 @@ export default function App() {
     const expireSession = () => {
       inventoryRequest.current += 1;
       clearNotifications(); sessionOutcomes.current.clear(); setMissingSession(null);
-      selectAccount(null); setHosts([]); setProfiles([]); setAdminProfiles([]); setSessions([]); setNavigationCounts(null);
+      selectAccount(null); setHosts([]); setProfiles([]); setAdminProfiles([]); setSessions([]);
       setInventoryLoading(true); setInventoryError('');
       setModal(null); setConfirm(null); setLogoutOpen(false); navigate({ page: 'overview' });
     };
@@ -300,9 +281,10 @@ export default function App() {
   useEffect(() => { observedSessions.current.clear(); readyNotified.current.clear(); sessionOutcomes.current.clear(); }, [user?.id]);
 
   const anonymousAuth = config?.authMethods.includes('none') ?? false;
-  const loadInventory = useCallback(async () => {
-    if (!user || activeAccount.current !== user.id) return;
+  const loadInventory = useCallback(async (reason: 'initial' | 'poll' | 'change' = 'change') => {
+    if (!user || activeAccount.current !== user) return;
     const requestId = ++inventoryRequest.current;
+    if (reason === 'change') countsInvalidated.current = true;
     setInventoryError('');
     try {
       const confirmed = await api.me();
@@ -315,13 +297,15 @@ export default function App() {
       }
       if (JSON.stringify([confirmed.role, confirmed.roleId, confirmed.roleName, confirmed.roleBuiltin, confirmed.permissions])
         !== JSON.stringify([user.role, user.roleId, user.roleName, user.roleBuiltin, user.permissions])) {
-        setUser(confirmed);
+        selectAccount(confirmed);
         return;
       }
-      // Counter failure must not prevent the session list from opening. Keep the last confirmed totals.
-      void api.navigationCounts().then(counts => {
-        if (requestId === inventoryRequest.current) setNavigationCounts(counts);
-      }).catch(() => {});
+      // Focus and timer ticks share the pending read. Only a change to the
+      // underlying data needs to replace a potentially obsolete request.
+      if (countsInvalidated.current) {
+        countsInvalidated.current = false;
+        void navigationTask.current?.refresh();
+      } else if (reason === 'poll') void navigationTask.current?.run();
       const [nextHosts, nextProfiles, nextSessions, nextAdminProfiles] = await Promise.all([api.hosts(), api.profiles(), can(user, 'sessions.view') ? api.sessions() : Promise.resolve([]), can(user, 'profiles.view') ? api.adminProfiles() : Promise.resolve([])]);
       if (requestId !== inventoryRequest.current) return;
       nextSessions.forEach(observeSession);
@@ -332,7 +316,7 @@ export default function App() {
       else setInventoryError(displayError(cause));
     }
     finally { if (requestId === inventoryRequest.current) setInventoryLoading(false); }
-  }, [user, observeSession, anonymousAuth, boot]);
+  }, [user, observeSession, anonymousAuth, boot, selectAccount]);
   const canOpenSessionLog = can(user, 'logs.view');
   const notifySessionOutcome = useCallback((id: string, outcome: SessionOutcome) => {
     const failed = outcome.kind === 'session.failed';
@@ -405,13 +389,13 @@ export default function App() {
 
   // Every click on a sidebar entry reloads the data and remounts the page, even when it is already open.
   const [refreshKey, setRefreshKey] = useState(0);
-  const refreshView = () => { setMobileNav(false); setRefreshKey(value => value + 1); void loadInventory(); };
+  const refreshView = () => { setMobileNav(false); setRefreshKey(value => value + 1); void loadInventory('poll'); };
 
   useEffect(() => {
     if (!user) return;
-    void loadInventory();
-    const timer = window.setInterval(() => void loadInventory(), 10000);
-    const refreshOnFocus = () => void loadInventory();
+    void loadInventory('initial');
+    const timer = window.setInterval(() => void loadInventory('poll'), 10000);
+    const refreshOnFocus = () => void loadInventory('poll');
     window.addEventListener('focus', refreshOnFocus);
     return () => { window.clearInterval(timer); window.removeEventListener('focus', refreshOnFocus); };
   }, [user, loadInventory]);

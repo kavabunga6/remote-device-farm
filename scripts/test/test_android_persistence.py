@@ -3,6 +3,7 @@ import contextlib
 import importlib.util
 import io
 from pathlib import Path
+import random
 import sys
 import ssl
 import tempfile
@@ -26,6 +27,9 @@ class FakeFarm:
         self.installs = []
         self.deleted = []
         self.keys = set()
+        self.actions = []
+        self.rejections = []
+        self.pending = None
 
     def __call__(self, method, path, body=None, key=None):
         if path == check.DEVICES:
@@ -39,30 +43,60 @@ class FakeFarm:
             identity, _, action = path[len(check.DEVICES) + 1:].partition("/")
             row = self.devices[identity]
             assert identity not in self.deleted
+            if method == "GET" and self.pending:
+                result, self.pending = self.pending, None
+                return result
             if action == "start":
                 if self.fault == "dropped" and key in self.keys:
-                    assert key == self.start_key and row["state"] == "running"
+                    assert key == self.start_key and row["state"] == "running" and body == self.start_body
                     return row.copy()
                 assert key and key not in self.keys
-                self.start_key = key
+                expected = {"expectedRequestId": row.get("requestId")}
+                assert body in (expected, {**expected, "saveOnStop": True})
+                self.start_key, self.start_body = key, body
                 self.keys.add(key)
                 if self.fault == "loss" or (not row["persistent"] and self.fault != "leak"):
                     self.data.clear()
                 session = str(UUID(int=len(self.sessions) + 100))
                 self.sessions.append(session)
                 row.update(state="running", requestId=session, sessionId=session)
+                row["diskMode"] = "saved" if row["persistent"] else (
+                    "temporary" if body.get("saveOnStop") and self.fault != "unsupported" else None)
                 self.row = row
                 if self.fault == "dropped":
                     raise TimeoutError()
             if action == "stop":
-                row.update(state="off", sessionId=None)
-                if self.fault == "stale":
-                    row["adbAddress"] = "stale.invalid:5555"
+                assert row["state"] == "running" and body in ({"dataAction": "save"}, {
+                    "dataAction": "discard", "confirmId": row["sessionId"], "expectedRequestId": row["requestId"]})
+                if self.fault == "ignored":
+                    return row.copy()
+                if self.fault == "wrong_stop":
+                    row.update(state="off", sessionId=None)
+                self.rejections.append("route")
+                raise check.ApiError(method, path, 400)
             if method == "DELETE":
-                assert row["state"] == "off" and body == {"confirmId": identity}
+                assert row["state"] == "off" and body["confirmId"] == identity and "expectedRequestId" in body
+                if body["expectedRequestId"] != row.get("requestId"):
+                    self.rejections.append("stale_delete")
+                    raise check.ApiError(method, path, 403 if self.fault == "denied" else 409)
                 self.deleted.append(identity)
                 return {"ok": True}
             return row.copy()
+        if method == "DELETE":
+            assert self.row["state"] == "running" and path == "/api/sessions/" + self.row["sessionId"]
+            if body is not None and body["confirmId"] != self.row["sessionId"]:
+                assert body["confirmId"] in self.sessions[:-1]
+                self.rejections.append("stale_session")
+                raise check.ApiError(method, path, 400)
+            self.pending = dict(self.row, state="stopping")
+            if body:
+                assert self.row["diskMode"] and body["dataAction"] in ("save", "discard")
+                self.actions.append(body["dataAction"])
+                self.row["persistent"] = body["dataAction"] == "save"
+            self.row.update(state="off", sessionId=None, diskMode=None)
+            if self.fault == "stale":
+                self.row["adbAddress"] = "stale.invalid:5555"
+            return {"ok": True, "id": self.sessions[-1]}
         assert method == "POST" and self.row["state"] == "running"
         assert path.startswith("/api/sessions/" + self.sessions[-1] + "/")
         if path.endswith("/apps/install"):
@@ -96,9 +130,14 @@ class FakeFarm:
 
 
 class AcceptanceTest(unittest.TestCase):
-    def exercise(self, farm, cycles=2):
+    def setUp(self):
+        delay = mock.patch("time.sleep")
+        delay.start()
+        self.addCleanup(delay.stop)
+
+    def exercise(self, farm, cycles=2, save_on_stop=False):
         with contextlib.redirect_stderr(io.StringIO()):
-            return check.run(farm, "fixture", ["14", "15"], APP, PACKAGE, cycles, 60)
+            return check.run(farm, "fixture", ["14", "15"], APP, PACKAGE, cycles, 60, save_on_stop)
 
     def test_only_created_devices_are_used_and_deleted_at_cycle_boundaries(self):
         for cycles in (2, 3, 20):
@@ -125,6 +164,59 @@ class AcceptanceTest(unittest.TestCase):
             with self.assertRaises(check.CheckError):
                 self.exercise(farm)
             self.assertFalse(farm.deleted)
+
+    def test_explicit_decisions_verify_both_versions_and_clean_restart(self):
+        for cycles in (2, 3, 20):
+            farm = FakeFarm()
+            report = self.exercise(farm, cycles, True)
+            self.assertEqual([result["savedRestarts"] for result in report], [cycles - 1] * 2)
+            self.assertEqual([result["cleanRestarts"] for result in report], [1, 1])
+            self.assertEqual(len(farm.sessions), 2 * (cycles + 1))
+            self.assertEqual(len(farm.installs), 2)
+            self.assertEqual(farm.actions, (["save"] * (cycles - 1) + ["discard"] * 2) * 2)
+            self.assertEqual(farm.rejections.count("stale_delete"), 2 * (cycles - 1))
+            self.assertEqual(farm.rejections.count("route"), 4)
+            self.assertEqual(farm.rejections.count("stale_session"), 2)
+            self.assertEqual(farm.deleted, list(farm.devices))
+
+    def test_explicit_decisions_fail_closed(self):
+        for fault in ("dropped", "loss", "leak", "corrupt", "unsupported", "ignored", "wrong_stop", "denied"):
+            with self.subTest(fault=fault):
+                farm = FakeFarm(fault)
+                with self.assertRaises(TimeoutError if fault == "dropped" else check.CheckError):
+                    self.exercise(farm, save_on_stop=True)
+                self.assertEqual(farm.deleted, list(farm.devices))
+
+    def test_generated_lease_sequences_never_adopt_another_request(self):
+        rng = random.Random(24501)
+        for i in range(60):
+            farm = FakeFarm()
+            with self.subTest(i=i), contextlib.redirect_stderr(io.StringIO()):
+                device = check.Device(farm, "fixture", "14", False, 60)
+                row = farm.devices[device.id]
+                saved = False
+                for _ in range(rng.randrange(9)):
+                    device.start(True)
+                    self.assertEqual(row["diskMode"], "saved" if saved else "temporary")
+                    self.assertEqual(device.request_id, row["sessionId"])
+                    action = rng.choice(["save", "discard", None])
+                    device.stop(action)
+                    saved = saved if action is None else action == "save"
+                    self.assertEqual((row["state"], row["persistent"]), ("off", saved))
+                    self.assertEqual(device.request_id, row["requestId"])
+                state = rng.choice(["off", "queued", "starting", "running", None])
+                if state:
+                    other = str(UUID(int=1000 + i))
+                    row.update(state=state, requestId=other, sessionId=other if state == "running" else None)
+                    before = row.copy()
+                    for operation in (device.start, device.stop, device.clean_up):
+                        with self.assertRaisesRegex(check.CheckError, device.id):
+                            operation()
+                    self.assertEqual(row, before)
+                    self.assertFalse(farm.deleted or farm.pending or farm.rejections)
+                else:
+                    device.clean_up()
+                    self.assertEqual(farm.deleted, [device.id])
 
     def test_tls_only_no_redirect_or_token_in_errors(self):
         with tempfile.TemporaryDirectory() as tmp:

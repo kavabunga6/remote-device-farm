@@ -51,3 +51,8 @@
 }
 
 .session-card h3 > .card-primary-action > svg { flex: 0 0 auto; color: var(--accent); }
+.page-overview .session-adb-address { display: block; position: relative; width: fit-content; max-width: 100%; font-size: .875rem; user-select: all; overflow-wrap: anywhere; }
+.page-overview .saved-session h3, .saved-session-notice { overflow-wrap: anywhere; }
+.saved-session-notice { grid-row: 1; color: var(--danger); font-size: .875rem; }
+.page-overview .saved-session .session-card-actions { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; }
+.page-overview .saved-session .session-card-actions .button { display: inline-flex; align-items: center; justify-content: center; flex: 1 1 7rem; min-height: 40px; margin: 0; white-space: normal; }

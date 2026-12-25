@@ -26,6 +26,105 @@ async function sidebarFixture(page: Page, theme = 'light', scale = 1) {
   await page.evaluate(() => document.fonts.ready);
 }
 
+test('all seven totals arrive before a slow inventory account check on the sessions page', async ({ page }) => {
+  const wait = Promise.withResolvers<void>();
+  let checks = 0, reads = 0;
+  await page.route('**/api/me', async route => {
+    if (++checks > 1) await wait.promise;
+    await route.continue();
+  });
+  await page.route('**/api/navigation-counts', route => {
+    reads++;
+    return route.fulfill({ json: { counts: { ...counts, profiles: 4, users: 13 } } });
+  });
+  try {
+    await page.goto('/#/admin/sessions');
+    await expect.poll(() => checks).toBeGreaterThan(1);
+    await expect(page.locator('.sidebar .side-nav-count')).toHaveText(['2', '0', '17', '3', '4', '8', '13']);
+    const inventory = page.waitForResponse('**/api/hosts');
+    wait.resolve();
+    await inventory;
+    expect(reads).toBe(1);
+  } finally { wait.resolve(); }
+});
+
+test('a pending count survives the poll interval and repeated focus, then recovers after a failed refresh', async ({ page }) => {
+  const wait = Promise.withResolvers<void>();
+  let reads = 0;
+  await page.clock.install();
+  await page.route('**/api/navigation-counts', async route => {
+    const index = ++reads;
+    if (index === 1) await wait.promise;
+    await route.fulfill(index === 2 ? { status: 503, json: { error: 'unavailable' } }
+      : { json: { counts: { ...counts, sessions: index } } });
+  });
+  const badge = page.locator('.sidebar [href="#/overview"] .side-nav-count');
+  const focus = () => page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  try {
+    const first = page.waitForResponse('**/api/hosts');
+    await page.goto('/#/admin/sessions');
+    await first;
+    await expect.poll(() => reads).toBe(1);
+    for (const refresh of [() => page.clock.fastForward(10_001), focus, focus, focus]) {
+      const inventory = page.waitForResponse('**/api/hosts');
+      await refresh();
+      await inventory;
+      expect(reads).toBe(1);
+    }
+    wait.resolve();
+    await expect(badge).toHaveText('1');
+    const failed = page.waitForResponse('**/api/navigation-counts');
+    await focus();
+    const response = await failed;
+    expect(response.status()).toBe(503);
+    await response.finished();
+    await expect(badge).toHaveText('1');
+    await focus();
+    await expect(badge).toHaveText('3');
+  } finally { wait.resolve(); }
+});
+
+for (const change of ['permissions', 'account']) test(`changing ${change} clears totals and cancels the previous request`, async ({ page }) => {
+  const old = Promise.withResolvers<void>(), fresh = Promise.withResolvers<void>();
+  let reduced = false, reads = 0;
+  if (change === 'account') await page.route('**/api/config', route => route.fulfill({ json: { authMode: 'none' } }));
+  await page.route('**/api/me', route => route.fulfill({ json: { user: {
+    id: reduced && change === 'account' ? 'u2' : 'u1', username: 'operator', role: 'admin',
+    ...(reduced ? { permissions: ['sessions.view', 'tokens.personal'] } : {}),
+  } } }));
+  await page.route('**/api/navigation-counts', async route => {
+    if (++reads === 1) return route.fulfill({ json: { counts } });
+    if (reads === 2) {
+      await old.promise;
+      return route.fulfill(change === 'permissions' ? { status: 401, json: { error: 'expired' } } : { json: { counts } });
+    }
+    await fresh.promise;
+    return route.fulfill({ json: { counts: { sessions: 0, tokens: 5 } } });
+  });
+  try {
+    await page.goto('/#/admin/sessions');
+    const badges = page.locator('.sidebar .side-nav-count');
+    await expect(badges.first()).toHaveText('2');
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect.poll(() => reads).toBe(2);
+    const cancelled = page.waitForEvent('requestfailed', request => request.url().endsWith('/api/navigation-counts'));
+    reduced = true;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(badges).toHaveText(['—', '—']);
+    old.resolve();
+    await cancelled;
+    fresh.resolve();
+    await expect(badges).toHaveText(['0', '5']);
+  } finally { old.resolve(); fresh.resolve(); }
+});
+
+test('a 401 from the current count request still expires the login', async ({ page }) => {
+  await page.route('**/api/navigation-counts', route => route.fulfill({ status: 401, json: { error: 'expired' } }));
+  await page.goto('/#/admin/sessions');
+  await expect(page.locator('.login-card')).toBeVisible();
+  await expect(page.locator('.sidebar')).toHaveCount(0);
+});
+
 test('compact sidebar keeps navigation and account actions accessible and remembers the layout', async ({ page }, info) => {
   await page.setViewportSize({ width: 1366, height: 800 });
   await sidebarFixture(page, 'dark', 1.25);

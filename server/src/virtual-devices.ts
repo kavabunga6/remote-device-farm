@@ -73,8 +73,8 @@ async function lockRun(client: PoolClient, user: User, id: string) {
   return { device, session, pending };
 }
 
-export async function startDevice(context: Context, user: User, id: string, key?: string, saveOnStop = false) {
-  await transaction(context.pool, async client => {
+export async function startDevice(context: Context, user: User, id: string, key?: string, saveOnStop = false, expectedRequestId?: unknown) {
+  return transaction(context.pool, async client => {
     await assertUserActive(client, user.id);
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['queue:' + user.id]);
     const run = await lockRun(client, user, id);
@@ -86,13 +86,18 @@ export async function startDevice(context: Context, user: User, id: string, key?
         'SELECT id,save_on_stop FROM queue_entries WHERE virtual_device_id=$1 AND device_start_key=$2', [id, key])).rows[0];
       if (prior) {
         if (prior.id !== device.request_id || prior.save_on_stop !== saveOnStop) throw new ApiError(409, 'idempotency_conflict', uiMessage('ui.56a9d3126681', {}, 'en'));
-        return;
+        return prior.id as string;
       }
+    }
+    // A replay of this operation was handled above. A new operation must
+    // still refer to the last run the caller observed, including no run yet.
+    if (expectedRequestId !== undefined && expectedRequestId !== device.request_id) {
+      throw new ApiError(409, 'disk_decision_conflict', uiMessage('error.conflict'));
     }
     if (session || pending) {
       // A second distinct operation must not receive a false acknowledgement.
       if (key) throw busy();
-      return;
+      return device.request_id as string;
     }
     const options = parseLaunchOptions(device.launch_options);
     const { profile, resolvedOptions, launch } = await validateQueuedProfile(client, user, device.profile_id, device.host_id, options);
@@ -106,6 +111,7 @@ export async function startDevice(context: Context, user: User, id: string, key?
       [requestId, user.id, device.profile_id, device.host_id, device.name, context.config.queueTtlMinutes,
         launch.gpuMode, adbKey, resolvedOptions, resolvedOptions.diskGb, resolvedOptions.sdCardMb / 1024, id, key ?? null, saveOnStop]);
     await client.query('UPDATE virtual_devices SET request_id=$2 WHERE id=$1', [id, requestId]);
+    return requestId;
   });
 }
 
@@ -129,12 +135,19 @@ export async function stopDevice(context: Context, user: User, id: string, expec
   if (stop) context.hub.stopSession(stop.host_id, stop.id, stop.state === 'starting');
 }
 
-export async function deleteDevice(context: Context, user: User, id: string, confirmId: unknown) {
+export async function deleteDevice(context: Context, user: User, id: string, confirmId: unknown, expectedRequestId: unknown) {
   const disk = await transaction(context.pool, async client => {
     const run = await lockRun(client, user, id);
     if (!run) return; // A retried DELETE is safe, including after a lost response.
     const { device, session, pending } = run;
     if (session || pending) throw busy();
+    // Each launch replaces request_id, even if it reuses the same volume.
+    // Verify the exact confirmation under the same lock as startDevice.
+    // Legacy callers may still remove an empty card or a never-started phone.
+    if ((expectedRequestId !== undefined || (device.pinned_image && device.request_id)) &&
+        expectedRequestId !== device.request_id) {
+      throw new ApiError(409, 'disk_decision_conflict', uiMessage('error.conflict'));
+    }
     if (!device.pinned_image) {
       await client.query('DELETE FROM virtual_devices WHERE id=$1', [id]);
       return;

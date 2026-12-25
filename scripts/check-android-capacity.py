@@ -40,7 +40,6 @@ class Trial:
     profile: str
     device: Device = None
     session: str = None
-    claim: str = None
     sdk: str = None
     running: float = None
     boot: float = None
@@ -50,16 +49,7 @@ class Trial:
 
     def start(self, api, host, timeout):
         try:
-            # Save the issued request even if waiting for running times out.
-            def scoped_api(method, path, *args):
-                row = api(method, path, *args)
-                if method == "POST" and path.endswith("/start"):
-                    self.claim = self.device.verify(row).get("requestId")
-                if method == "GET" and path == self.device.path and row.get("state") != "off":
-                    require(self.claim and row.get("requestId") == self.claim, "Device request changed")
-                return row
-
-            self.device = Device(scoped_api, host, self.profile, False, timeout)
+            self.device = Device(api, host, self.profile, False, timeout)
             begin = time.monotonic()
             self.session = self.device.start()
             self.running = time.monotonic() - begin

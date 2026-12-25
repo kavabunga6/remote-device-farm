@@ -77,6 +77,27 @@ test('provider reports ready only after sys.boot_completed and holds the slot du
   ]);
 });
 
+test('boot keeps a healthy ADB transport and reconnects only after failed probes', async () => {
+  for (let mask = 0; mask < 16; mask++) {
+    let calls = 0, reconnects = 0, expected = 1;
+    await waitForAndroidBoot({
+      connect: async () => { reconnects++; },
+      run: async () => {
+        assert.equal(reconnects, expected);
+        if (calls === 4) return { exitCode: 0, stdout: '1\n' };
+        if ((mask >> calls++) & 1) {
+          expected++;
+          if (calls % 2) throw new Error('offline');
+          return { exitCode: 1, stdout: '1', stderr: 'offline' };
+        }
+        return { exitCode: 0, stdout: calls % 2 ? '' : '0' };
+      },
+    }, 'device:5555', { pollMs: 1, timeoutMs: 2000 });
+    assert.equal(calls, 4);
+    assert.equal(reconnects, expected);
+  }
+});
+
 test('boot timeout is a failure and cancellation cleans up rather than emitting ready', async () => {
   await assert.rejects(waitForAndroidBoot({ connect: async () => {}, run: async () => ({ exitCode: 0, stdout: '0' }) }, 'device:5555', { timeoutMs: 25, pollMs: 2 }), /did not finish booting/);
   const entered = deferred(), controller = new AbortController(), events = []; let stops = 0;

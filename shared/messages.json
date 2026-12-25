@@ -15323,14 +15323,6 @@
     "ru": "Обновите агент или выберите модель из профиля.",
     "en": "Update the agent or use the profile default."
   },
-  "vd.title": {
-    "ru": "Виртуальные телефоны",
-    "en": "Virtual phones"
-  },
-  "vd.create": {
-    "ru": "Создать телефон",
-    "en": "Create phone"
-  },
   "vd.disk": {
     "ru": "Сохранять данные на узле",
     "en": "Keep data on this node"
@@ -15347,13 +15339,17 @@
     "ru": "Автоматически",
     "en": "Automatic"
   },
+  "vd.stopped": {
+    "ru": "Остановлена",
+    "en": "Stopped"
+  },
   "vd.confirm": {
-    "ru": "Удалить телефон и все его данные без возможности восстановления?",
-    "en": "Permanently delete the phone and all its data?"
+    "ru": "Удалить сессию и все её данные без возможности восстановления?",
+    "en": "Permanently delete the session and all its data?"
   },
   "vd.busy": {
-    "ru": "Сначала дождитесь остановки телефона.",
-    "en": "Wait for the phone to stop first."
+    "ru": "Дождитесь остановки сессии.",
+    "en": "Wait for the session to stop."
   },
   "vd.incompatible": {
     "ru": "Проверьте совместимость образа и агента с выбранным режимом.",
@@ -15368,8 +15364,8 @@
     "en": "Launch failed"
   },
   "vd.owned": {
-    "ru": "Сначала удалите виртуальные телефоны этой учётной записи.",
-    "en": "Delete the virtual phones of this account first."
+    "ru": "Сначала удалите сохранённые сессии этой учётной записи.",
+    "en": "Delete the saved sessions for this account first."
   },
   "session.endShort": {
     "ru": "Завершить",
@@ -15440,12 +15436,12 @@
     "en": "Choose when ending the session"
   },
   "vd.save": {
-    "ru": "Сохранить устройство",
-    "en": "Save device"
+    "ru": "Сохранить сессию",
+    "en": "Save session"
   },
   "vd.saveAll": {
-    "ru": "Сохранить устройства и завершить все",
-    "en": "Save devices and end all sessions"
+    "ru": "Сохранить сессии и завершить все",
+    "en": "Save eligible sessions and end all"
   },
   "vd.discard": {
     "ru": "Завершить и удалить данные",
@@ -15460,16 +15456,16 @@
     "en": "Permanently delete all apps, files and settings?"
   },
   "vd.hint": {
-    "ru": "Сохраните устройство, чтобы продолжить с теми же приложениями, файлами и настройками. Оно появится в разделе «Виртуальные телефоны».",
-    "en": "Save the device to keep its apps, files and settings. It will appear under Virtual phones."
+    "ru": "Сохраните сессию вместе с приложениями, файлами и настройками. Возобновить её можно в разделе «Мои сессии».",
+    "en": "Save the session with its apps, files and settings. You can resume it from My sessions."
   },
   "vd.keep": {
-    "ru": "Устройство и его данные останутся в разделе «Виртуальные телефоны».",
-    "en": "The device and its data will remain under Virtual phones."
+    "ru": "После остановки сессия сохранится в разделе «Мои сессии».",
+    "en": "Once stopped, the session will be saved under My sessions."
   },
   "vd.bulk": {
-    "ru": "Сохранение доступно для {p0} из {p1} устройств.",
-    "en": "You can save {p0} of {p1} devices."
+    "ru": "Можно сохранить {p0} из {p1} сессий.",
+    "en": "You can save {p0} of {p1} sessions."
   },
   "vd.decisionConflict": {
     "ru": "Завершение уже началось. Обновите список сессий.",
@@ -15488,7 +15484,7 @@
     "en": "Ending all sessions will clear data on the other temporary emulators."
   },
   "vd.recreate": {
-    "ru": "Телефон сохранится. Запустить новый?",
-    "en": "The saved phone will remain. Start a new one?"
+    "ru": "Сессия сохранится. Запустить новую?",
+    "en": "This session will be saved. Start a new one?"
   }
 }

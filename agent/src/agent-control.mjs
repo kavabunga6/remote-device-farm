@@ -3,6 +3,7 @@ import { diagnostic } from './diagnostics.mjs';
 import { PacketCapture } from './packet-capture.mjs';
 import { NetworkProxyContainer } from './network-proxy-container.mjs';
 import { inspectNetwork } from './network-inspector.mjs';
+import { eligibleImage, readAndroidImage } from './android-readahead.mjs';
 import { ImageCache } from './image-cache.mjs';
 import { agentMessage } from './messages.mjs';
 import { deleteDisk, DISK_VERSION, persistentContainer, validateVirtualDevice, verifyDisk } from './virtual-disk.mjs';
@@ -38,6 +39,7 @@ export function loadControlConfig(env = process.env) {
   }
   return {
     agentId, slots, ioContainerOverride,
+    readAhead: env.AGENT_ANDROID_READ_AHEAD === '1',
     selfContainerId: os.hostname(),
     packetCaptureImage: env.RDF_PACKET_CAPTURE_IMAGE || undefined,
     networkProxyImage: env.RDF_NETWORK_PROXY_IMAGE || undefined,
@@ -98,7 +100,7 @@ export class AgentControl {
       // in a wrapper so the queue protects admission, without blocking a user for
       // the entire Android boot. A new start aborts the test and waits for cleanup.
       const admitted = this.startQueue.catch(() => {}).then(() => {
-        if (this.preparing.size) throw new ImageCheckDeferred();
+        if (this.preparing.size || this.imageCheckFlight) throw new ImageCheckDeferred();
         this.imageCheckController = controller;
         const flight = (async () => {
           const checkedProfiles = [];
@@ -235,11 +237,40 @@ export class AgentControl {
       combined.throwIfAborted();
       await this.docker.ensureImage(checked, () => {}, { signal: combined, auth: credentials });
       await this.cache.touch(checked);
+      if (this.config.readAhead) await this.readAhead(checked, combined);
       combined.throwIfAborted();
       return { image: checked, ready: true };
     });
     this.prewarmQueue = work.catch(() => {});
     return work.finally(() => { this.cachePulls--; });
+  }
+
+  async readAhead(image, signal) {
+    const metadata = await this.docker.request('GET', '/images/' + encodeURIComponent(image) + '/json', undefined, { signal });
+    if (!eligibleImage(image, this.config.trustedPrefixes ?? [], metadata)) return;
+    const controller = new AbortController();
+    const combined = AbortSignal.any([signal, controller.signal]);
+    // Serialize admission only. A real launch cancels the I/O via the same
+    // path as an image check and waits for confirmed container removal.
+    const admitted = this.startQueue.catch(() => {}).then(async () => {
+      if (this.preparing.size || this.imageCheckFlight || this.imageCheckCleanupError || this.images.builder.active) return;
+      const { occupied, host } = await this.capacity();
+      if (this.preparing.size || this.images.builder.active || occupied.length ||
+          !(host.memoryAvailableMb >= 6144 + Math.max(2048, host.memoryTotalMb * 0.2))) return;
+      combined.throwIfAborted();
+      this.imageCheckController = controller;
+      this.imageCheckFlight = readAndroidImage(this.docker, this.imageValidator, metadata.Id, combined);
+      return { flight: this.imageCheckFlight };
+    });
+    this.startQueue = admitted.catch(() => {});
+    try { await (await admitted)?.flight; }
+    catch (error) {
+      if (error.code === 'image_check_cleanup') { this.imageCheckCleanupError = error; throw error; }
+      // A user launch preempts only the optional read, not the completed pull.
+      if (!controller.signal.aborted) throw error;
+    } finally {
+      if (this.imageCheckController === controller) { this.imageCheckController = null; this.imageCheckFlight = null; }
+    }
   }
 
   async ioContainerId() {
@@ -469,7 +500,11 @@ export class AgentControl {
     }
     if (this.imageCheckFlight) await this.imageCheckFlight.catch(error => { if(error.code === 'image_check_cleanup') throw error; });
     signal?.throwIfAborted();
-    if(this.imageCheckCleanupError) { await this.recoverImageChecks();this.imageCheckCleanupError=null; }
+    if (this.imageCheckCleanupError) {
+      // Only process startup may reclaim builders. A build may be live now.
+      await this.imageValidator.recover();
+      this.imageCheckCleanupError = null;
+    }
     const capacity = await this.capacity();
     const hostInfo = await this.hostInfo();
     if (!hostInfo.kvm) throw new Error(diagnostic('agent-control.e79e433d86'));

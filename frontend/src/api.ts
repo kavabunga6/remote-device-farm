@@ -318,7 +318,7 @@ export interface ProfileImportResult {
 export type DataAction = 'save' | 'discard';
 export type DiskMode = 'temporary' | 'saved';
 
-export interface VirtualDevice {
+export interface SavedSession {
   diskMode?: DiskMode;
   id: string; name: string; profileName: string; profileId: string; hostId: string | null;
   model: string | null; persistent: boolean; requestId?: string | null; sessionId: string | null; adbAddress?: string;
@@ -516,18 +516,19 @@ function json(value: unknown): string {
 }
 
 export const api = {
-  phones: (signal: AbortSignal) => request<{ devices: VirtualDevice[] }>('/virtual-devices', { signal }),
-  createPhone: (body: { name: string; profileId: string; hostId: string | null; model?: string }, key: string) =>
-    request<VirtualDevice>('/virtual-devices', { method: 'POST', headers: { 'Idempotency-Key': key }, body: json(body) }),
-  phoneAction: (id: string, action: 'start' | 'stop', expectedRequestId?: string | null) => action === 'start'
-    ? request<VirtualDevice>('/virtual-devices/' + encodeURIComponent(id) + '/start', { method: 'POST', body: json({ saveOnStop: true }) })
-    : request<VirtualDevice>('/virtual-devices/' + encodeURIComponent(id) + '/stop', {
-        method: 'POST', ...(expectedRequestId ? { body: json({ expectedRequestId }) } : {}),
-      }),
-  deletePhone: (id: string) => request<{ ok: boolean }>('/virtual-devices/' + encodeURIComponent(id),
-    { method: 'DELETE', body: json({ confirmId: id }), timeoutMs: 65_000 }),
-  async navigationCounts(): Promise<NavigationCounts> {
-    return (await request<{ counts: NavigationCounts }>('/navigation-counts')).counts;
+  savedSessions: (signal: AbortSignal) => request<{ ownerId?: string; devices: SavedSession[] }>('/virtual-devices', { signal }),
+  resumeSession: (id: string, expectedRequestId: string | null) =>
+    request<SavedSession>('/virtual-devices/' + encodeURIComponent(id) + '/start', {
+      method: 'POST', body: json({ saveOnStop: true, expectedRequestId }),
+    }),
+  cancelResume: (id: string, expectedRequestId: string) =>
+    request<SavedSession>('/virtual-devices/' + encodeURIComponent(id) + '/stop', {
+      method: 'POST', body: json({ expectedRequestId }),
+    }),
+  deleteSavedSession: (id: string, expectedRequestId: string | null) => request<{ ok: boolean }>('/virtual-devices/' + encodeURIComponent(id),
+    { method: 'DELETE', body: json({ confirmId: id, expectedRequestId }), timeoutMs: 65_000 }),
+  async navigationCounts(signal?: AbortSignal): Promise<NavigationCounts> {
+    return (await request<{ counts: NavigationCounts }>('/navigation-counts', { signal, timeoutMs: 20_000 })).counts;
   },
   async config(signal?: AbortSignal): Promise<AppConfig> {
     const result = await request<Partial<AppConfig> & { authMode?: AuthMethod | 'keycloak'; authRequired?: boolean; oidcEnabled?: boolean; enabledAuthMethods?: AuthMethod[] }>('/config', { signal });
@@ -581,7 +582,9 @@ export const api = {
     request<{ clean: boolean }>('/admin/hosts/' + encodeURIComponent(hostId) + '/devices/sanitize', { method: 'POST', body: json({ kind, deviceId }) }),
   releaseSession: (id: string, dataAction?: DataAction, expectedState?: 'starting') =>
     request<{ ok: boolean; released?: boolean }>(`/sessions/${encodeURIComponent(id)}`, {
-      method: 'DELETE', body: dataAction ? json({ dataAction, confirmId: id }) : expectedState ? json({ expectedState }) : undefined,
+      method: 'DELETE',
+      headers: dataAction || expectedState ? { 'X-RDF-Session-Action': dataAction ?? 'cancel-start' } : undefined,
+      body: dataAction ? json({ dataAction, confirmId: id }) : expectedState ? json({ expectedState }) : undefined,
     }),
   killSession: (id: string) => request<{ ok: boolean; released?: boolean }>(`/sessions/${encodeURIComponent(id)}/kill`, { method: 'POST' }),
   async rotate(id: string, orientation: 'portrait' | 'landscape'): Promise<DeviceSession> {

@@ -80,9 +80,9 @@ async function fixture() {
   const server = createServer(app); server.listen(0, '127.0.0.1'); await once(server, 'listening');
   const address = server.address(); assert.ok(address && typeof address === 'object');
   config.internalRegistryUrl = 'http://127.0.0.1:' + address.port;
-  const request = async (path = '', method = 'GET', body?: unknown, expected: number | number[] = 200, key?: string, type = 'application/json') => {
+  const request = async (path = '', method = 'GET', body?: unknown, expected: number | number[] = 200, key?: string, type = 'application/json', action?: string) => {
     const response = await fetch('http://127.0.0.1:' + address.port + '/api/' + (path.startsWith('!') ? path.slice(1) : 'virtual-devices' + path),
-      { method, headers: { 'content-type': type, ...(key ? { 'Idempotency-Key': key } : {}) }, body: JSON.stringify(body) });
+      { method, headers: { 'content-type': type, ...(key ? { 'Idempotency-Key': key } : {}), ...(action ? { 'X-RDF-Session-Action': action } : {}) }, body: JSON.stringify(body) });
     const data = await response.json();
     if (Array.isArray(expected)) { assert.ok(expected.includes(response.status)); return response.status; }
     assert.equal(response.status, expected, method + ' ' + path + ' ' + JSON.stringify(data));
@@ -166,12 +166,18 @@ test('device ownership, cancellation fence, live ADB, recovery, confirmed deleti
     }
     assert.equal(controls.stops, 2);
     await request(path, 'DELETE', {}, 409);
-    await request(path, 'DELETE', { confirmId: device.id }, 409);
+    const confirmation = { confirmId: device.id, expectedRequestId: (await request(path)).requestId };
+    for (const stale of [undefined, null, false, 1, [], {}, '', failed, pending.requestId, device.id]) {
+      await request(path, 'DELETE', { ...confirmation, expectedRequestId: stale }, 409);
+      assert.equal((await request(path)).state, 'off');
+      assert.deepEqual(controls.deleted, []);
+    }
+    await request(path, 'DELETE', confirmation, 409);
     assert.equal((await request(path)).state, 'deleting');
     await request(path + '/start', 'POST', {}, 409);
     controls.acknowledge = true;
-    await request(path, 'DELETE', { confirmId: device.id });
-    await request(path, 'DELETE', { confirmId: device.id });
+    await request(path, 'DELETE', confirmation);
+    await request(path, 'DELETE', confirmation);
     assert.deepEqual((await request()).devices, []);
   } finally { await f.close(); }
 });
@@ -218,10 +224,20 @@ test('save from ordinary session, keep through relaunch, erase only on an explic
     assert.equal(session.diskMode, 'temporary');
     assert.deepEqual((await request()).devices, []);
     const stop = '!sessions/' + sid;
+    assert.equal((await request()).ownerId, OWNER);
+    await request(stop, 'PATCH', { label: ' Saved QA ' });
     await request(stop, 'DELETE', decide(sid, 'save'), 409);
     await db.query("UPDATE sessions SET state='running' WHERE id=$1", [sid]);
     await request(stop, 'DELETE', { expectedState: 'starting' }, 409);
     await request(stop, 'DELETE', decide(sid, 'save'), 415, undefined, 'text/plain');
+    for (const action of ['save', 'discard', 'cancel-start', 'unknown']) {
+      const wrong = decide(sid, action === 'discard' ? 'save' : 'discard');
+      for (const body of [undefined, {}, wrong]) {
+        await request(stop, 'DELETE', body, 400, undefined, 'application/json', action);
+        assert.equal((await request(stop)).session.state, 'running');
+        assert.equal(controls.stops, 0);
+      }
+    }
     const disk = f.launches.at(-1)?.virtualDevice;
     assert.ok(disk && !disk.requireExisting);
     for (const bad of [decide(OTHER, 'discard'), { dataAction: 'discard' }, decide(sid, 'oops'), { ...decide(sid, 'discard'), force: true }]) {
@@ -231,13 +247,13 @@ test('save from ordinary session, keep through relaunch, erase only on an explic
     await request(stop, 'DELETE', decide(sid, 'discard'), 404);
     f.as(OWNER);
     assert.equal((await request(stop)).session.state, 'running');
-    await request(stop, 'DELETE', decide(sid, 'save'), 202);
+    await request(stop, 'DELETE', decide(sid, 'save'), 202, undefined, 'application/json', 'save');
     await request(stop, 'DELETE', decide(sid, 'save'), 202);
     await request(stop, 'DELETE', decide(sid, 'discard'), 409);
     await context.hub.releaseSession(sid);
     assert.deepEqual(controls.deleted, []);
     const [saved] = (await request()).devices;
-    assert.equal(saved.name, 'My QA phone');
+    assert.equal(saved.name, 'Saved QA');
     assert.equal(saved.state, 'off');
     assert.equal(saved.persistent, true);
     assert.equal(saved.hostId, 'node');
@@ -247,6 +263,8 @@ test('save from ordinary session, keep through relaunch, erase only on an explic
     assert.deepEqual(f.launches.at(-1)?.virtualDevice, { ...disk, requireExisting: true });
     await db.query("UPDATE sessions SET state='running' WHERE id=$1", [second]);
     assert.equal((await request(path)).diskMode, 'saved');
+    assert.equal((await request('!sessions/' + second)).session.label, 'Saved QA');
+    await request(stop, 'PATCH', { label: 'Stale' }, 404);
     await request(path + '/stop', 'POST', { expectedRequestId: second }, 409);
     await request(stop, 'DELETE', decide(sid, 'discard'), 404);
     await request('!sessions/' + second, 'DELETE', decide(sid, 'discard'), 400);
@@ -278,6 +296,57 @@ test('save from ordinary session, keep through relaunch, erase only on an explic
     assert.equal(afterFailure.errorCode, 'start_failed');
     assert.equal(afterFailure.persistent, false);
     assert.equal(afterFailure.state, 'off');
+  } finally { await f.close(); }
+});
+
+test('stale tab cannot erase a later save and unsupported stop bodies cannot default to a wipe', async () => {
+  const f = await fixture();
+  const { db, request, context, controls } = f;
+  try {
+    const { id } = await request('', 'POST', { ...phone, persistent: false }, 201);
+    const path = '/' + id;
+    const stale: (string | null)[] = [null];
+    let seed = 937;
+    for (let i = 0; i < 5; i++) {
+      const body = { saveOnStop: true, expectedRequestId: stale.at(-1) };
+      const key = 'guard-' + i;
+      const { requestId } = await request(path + '/start', 'POST', body, 202, key);
+      assert.equal((await request(path + '/start', 'POST', body, 202, key)).requestId, requestId);
+      const stop = path + '/stop';
+      await request(stop, 'POST', { expectedRequestId: requestId, dataAction: 'save' }, 400);
+      assert.equal((await request(path)).state, 'queued');
+      await f.dispatch();
+      await db.query("UPDATE sessions SET state='running' WHERE id=$1", [requestId]);
+      const label = 'QA-' + seed + '-'.repeat(i * 12);
+      await request('!sessions/' + requestId, 'PATCH', { label });
+      for (const value of ['save', 'discard', true, null, {}, []]) {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        for (const body of [[value], { dataAction: value }, { ['unknown' + seed]: value }, decide(requestId, 'save')]) {
+          await request(stop, 'POST', body, 400);
+          assert.equal((await request(path)).state, 'running');
+          assert.equal(controls.stops, i);
+        }
+      }
+      await request(stop + '?dataAction=save', 'POST', {}, 400);
+      await request(stop, 'POST', { dataAction: 'save' }, 415, undefined, 'text/plain');
+      assert.equal((await request(path)).state, 'running');
+      await request('!sessions/' + requestId, 'DELETE', decide(requestId, 'save'), 202);
+      await context.hub.releaseSession(requestId);
+      for (const expectedRequestId of stale) {
+        await request(path + '/start', 'POST', { expectedRequestId }, 409);
+        await request(path, 'DELETE', { confirmId: id, expectedRequestId }, 409);
+        const saved = await request(path);
+        assert.equal(saved.state, 'off');
+        assert.equal(saved.requestId, requestId);
+        assert.equal(saved.name, label.slice(0, 60));
+        assert.equal(saved.persistent, true);
+        assert.deepEqual(controls.deleted, []);
+      }
+      stale.push(requestId);
+    }
+    controls.acknowledge = true;
+    await request(path, 'DELETE', { confirmId: id, expectedRequestId: stale.at(-1) });
+    assert.equal(controls.deleted.length, 1);
   } finally { await f.close(); }
 });
 

@@ -53,21 +53,28 @@ class Fake:
                 value = "1" if body["argv"][-1] == "sys.boot_completed" else (
                     "35" if self.fail == "same" or row["profileId"] == "a" else "36")
                 return dict(exitCode=0, stdout=value)
+            if method == "DELETE" and path.startswith("/api/sessions/"):
+                session = path.split("/")[3]
+                row = next(item for item in self.devices.values() if item.get("sessionId") == session)
+                assert body is None and row["requestId"] == session and row["state"] == "running"
+                self.stopped.add(row["id"])
+                row.update(state="off", sessionId=None)
+                return {"ok": True, "id": session}
             uid = path.split("/")[3]
             row = self.devices[uid]
             if path.endswith("/start"):
-                assert key
+                assert key and body == {"expectedRequestId": row.get("requestId")}
                 claim = str(uuid4())
                 row.update(state="running", requestId=claim, sessionId=claim)
                 self.started.add(uid)
                 if self.fail == "launch":
                     row.update(state="queued", sessionId=None)
             elif path.endswith("/stop"):
-                assert uid in self.started
+                assert uid in self.started and body == {"expectedRequestId": row["requestId"]}
                 self.stopped.add(uid)
                 row.update(state="off", sessionId=None)
             elif method == "DELETE":
-                assert body["confirmId"] == uid and uid in self.stopped
+                assert body == {"confirmId": uid, "expectedRequestId": row["requestId"]} and uid in self.stopped
                 if self.fail == "delete":
                     raise RuntimeError("sensitive content")
                 del self.devices[uid]

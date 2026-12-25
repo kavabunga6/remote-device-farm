@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
+import { transaction } from './db.js';
 import type { ServerContext } from './server-context.js';
 import { ApiError, type Session } from './http-common.js';
 import type { User } from './auth.js';
@@ -13,6 +14,29 @@ type Context = Pick<ServerContext, 'pool' | 'hub' | 'config'>;
 
 const conflict = () => new ApiError(409, 'disk_decision_conflict', uiMessage('vd.decisionConflict'));
 const invalid = () => new ApiError(400, 'invalid_disk_decision', uiMessage('vd.invalidDecision'));
+
+function savedName(label: string | null | undefined, profile: string, sessionId: string) {
+  return label?.trim() || (profile.slice(0, 48) + ' · ' + sessionId.slice(0, 8));
+}
+
+export async function renameSession({ pool }: Context, session: Session, label: string | null) {
+  if (!session.diskMode) {
+    await pool.query('UPDATE sessions SET label=$2 WHERE id=$1', [session.id, label]);
+    return;
+  }
+  await transaction(pool, async client => {
+    // Same lock order as start/stop. A name supplied with an API creation key
+    // is part of its idempotency contract, not the current lease's label.
+    await client.query(
+      `UPDATE virtual_devices SET name=$3 WHERE request_id=$1 AND owner_user_id=$2
+       AND create_key IS NULL AND pinned_image IS NOT NULL AND NOT deleting`,
+      [session.id, session.ownerId, savedName(label, session.profileName ?? session.profileId, session.id)]);
+    const renamed = await client.query(
+      'UPDATE sessions SET label=$3 WHERE id=$1 AND owner_user_id=$2 RETURNING id',
+      [session.id, session.ownerId, label]);
+    if (!renamed.rowCount) throw conflict();
+  });
+}
 
 export function saveOnStop(value: unknown): boolean {
   if (value !== undefined && typeof value !== 'boolean') throw invalid();
@@ -57,7 +81,7 @@ export async function reserveSessionDisk(client: PoolClient, candidate: string, 
   } else {
     // Hidden until saved. Pinning now protects the image/profile against
     // concurrent maintenance, including when a session is recovered.
-    const name = run.label?.trim() || (String(profile.name).slice(0, 48) + ' · ' + sessionId.slice(0, 8));
+    const name = savedName(run.label, String(profile.name), sessionId);
     await client.query(
       `INSERT INTO virtual_devices(id,disk_id,owner_user_id,name,profile_id,host_id,launch_options,pinned_image,request_id)
        VALUES($1,$1,$2,$3,$4,$5,$6,$7,$8)`,

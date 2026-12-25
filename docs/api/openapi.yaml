@@ -1839,6 +1839,9 @@ paths:
                 type: object
                 required: [ devices ]
                 properties:
+                  ownerId:
+                    type: string
+                    description: Authenticated owner of this snapshot.
                   devices:
                     type: array
                     items:
@@ -1922,7 +1925,8 @@ paths:
       summary: Delete an idle device and its optional local disk
       description: >
         Devices without a persistent disk are deleted immediately. For a persistent disk, send the same
-        lowercase UUID in confirmId. The record remains in deleting until the host confirms removal. Repeat
+        lowercase UUID in confirmId and the requestId seen at confirmation in expectedRequestId.
+        A later launch invalidates the confirmation. The record remains in deleting until the host confirms removal. Repeat
         the same DELETE if acknowledgement was lost. Deleting an absent device is idempotent.
       requestBody:
         required: false
@@ -1935,6 +1939,12 @@ paths:
                   type: string
                   format: uuid
                   description: Required for persistent devices. Must equal the device id.
+                expectedRequestId:
+                  type: string
+                  format: uuid
+                  nullable: true
+                  description: Required for a previously started persistent device. Null before the first start.
+              additionalProperties: false
       responses:
         "200":
           description: Device removed or already absent
@@ -1946,7 +1956,7 @@ paths:
                 properties:
                   ok: { type: boolean, enum: [ true ] }
         "409":
-          description: device_busy, pending disk removal or confirmation_required
+          description: device_busy, pending disk removal, disk_decision_conflict or confirmation_required
           content:
             application/json:
               schema:
@@ -1982,6 +1992,11 @@ paths:
               properties:
                 saveOnStop:
                   $ref: "#/components/schemas/SaveOnStop"
+                expectedRequestId:
+                  type: string
+                  format: uuid
+                  nullable: true
+                  description: Require the last observed requestId (null before the first launch). A stale value rejects a new launch with HTTP 409.
       responses:
         "202":
           description: Launch accepted or existing state returned
@@ -2013,13 +2028,15 @@ paths:
       summary: Cancel a queued launch or request session shutdown
       description: >
         Also requires sessions.view. Repeating stop is safe. Wait for off before deleting the device or
-        starting a new run.
+        starting a new run. Only expectedRequestId is accepted. For save or discard use DELETE
+        /api/sessions/{sessionId}. Unknown fields are rejected before stopping.
       requestBody:
         required: false
         content:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               properties:
                 expectedRequestId:
                   type: string
@@ -2199,9 +2216,10 @@ paths:
         Use expectedState=starting to cancel a launch without stopping an already running device.
         For a running emulator with diskMode, the owner can save or discard its data. Retaining a new
         disk also requires sessions.create and sessions.view. Confirm with the
-        current session ID. Saving an ordinary session creates a phone under Virtual phones. Discarding
-        wipes the disk and keeps any existing phone card. Without a decision, saved disks survive
-        and temporary disks are erased. A conflicting decision after shutdown begins returns 409.
+        current session ID. Saving leaves a stopped session in My sessions. Discarding wipes the disk.
+        Include X-RDF-Session-Action to reject a lost or mismatched JSON body with 400.
+        Legacy stops without a header or decision keep saved disks and erase temporary ones.
+        A conflicting decision after shutdown begins returns 409.
       requestBody:
         required: false
         content:
@@ -2273,6 +2291,11 @@ paths:
                 $ref: "#/components/schemas/Error"
       operationId: deleteSessionsById
       parameters:
+        - name: X-RDF-Session-Action
+          in: header
+          required: false
+          description: Must match dataAction or be cancel-start for expectedState=starting.
+          schema: { type: string, enum: [ save, discard, cancel-start ] }
         - name: id
           in: path
           required: true

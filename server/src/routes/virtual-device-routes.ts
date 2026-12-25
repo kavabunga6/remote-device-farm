@@ -15,6 +15,18 @@ function deviceId(req: Request) {
   return id.toLowerCase();
 }
 
+function deviceCommand(req: Request, allowed: readonly string[]) {
+  const hasBody = Boolean(req.get('transfer-encoding')) || Number(req.get('content-length')) > 0;
+  if (hasBody && !req.is('application/json')) {
+    throw new ApiError(415, 'invalid_disk_decision', uiMessage('vd.invalidDecision'));
+  }
+  const body = req.body ?? {};
+  if (Object.keys(req.query).length || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => !allowed.includes(key))) {
+    throw new ApiError(400, 'invalid_disk_decision', uiMessage('vd.invalidDecision'));
+  }
+  return body as Record<string, unknown>;
+}
+
 function requestKey(req: Request) {
   const key = req.get('Idempotency-Key');
   if (key !== undefined && !/^[A-Za-z0-9._:-]{1,128}$/.test(key)) {
@@ -50,7 +62,8 @@ export function registerVirtualDeviceRoutes(app: Express, context: ServerContext
   const { requireAuth, current } = context;
   app.use('/api/virtual-devices', (_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
   app.get('/api/virtual-devices', requireAuth, route(async (_req, res) => {
-    res.json({ devices: await devices(context, current(res).user) });
+    const { user } = current(res);
+    res.json({ ownerId: user.id, devices: await devices(context, user) });
   }));
   app.get('/api/virtual-devices/:id', requireAuth, route(async (req, res) => {
     res.json((await devices(context, current(res).user, deviceId(req)))[0]);
@@ -65,19 +78,24 @@ export function registerVirtualDeviceRoutes(app: Express, context: ServerContext
     const { user } = current(res);
     assertPermission(user, 'sessions.view');
     const id = deviceId(req);
-    await startDevice(context, user, id, requestKey(req), saveOnStop(req.body?.saveOnStop));
+    const requestId = await startDevice(context, user, id, requestKey(req),
+      saveOnStop(req.body?.saveOnStop), req.body?.expectedRequestId);
     queue?.trigger();
-    res.status(202).json((await devices(context, user, id))[0]);
+    const [device] = await devices(context, user, id);
+    if (device?.requestId !== requestId) throw new ApiError(409, 'device_busy', uiMessage('error.conflict'));
+    res.status(202).json(device);
   }));
   app.post('/api/virtual-devices/:id/stop', requireAuth, route(async (req, res) => {
     const { user } = current(res);
     assertPermission(user, 'sessions.view');
     const id = deviceId(req);
-    await stopDevice(context, user, id, req.body?.expectedRequestId);
+    const { expectedRequestId } = deviceCommand(req, ['expectedRequestId']);
+    await stopDevice(context, user, id, expectedRequestId);
     res.status(202).json((await devices(context, user, id))[0]);
   }));
   app.delete('/api/virtual-devices/:id', requireAuth, route(async (req, res) => {
-    await deleteDevice(context, current(res).user, deviceId(req), req.body?.confirmId);
+    const { confirmId, expectedRequestId } = deviceCommand(req, ['confirmId', 'expectedRequestId']);
+    await deleteDevice(context, current(res).user, deviceId(req), confirmId, expectedRequestId);
     res.json({ ok: true });
   }));
 }

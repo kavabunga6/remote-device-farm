@@ -84,3 +84,44 @@ test('profile tools return focus after import and dismiss with Escape or an outs
   await page.getByRole('searchbox', { name: 'Найти профиль', exact: true }).click();
   await expect(page.locator('.admin-profile-tools')).not.toHaveAttribute('open');
 });
+
+for (const [width, theme, fontScale] of [[2048, 'light', 1], [1366, 'dark', 1], [390, 'dark', 1.5]] as const) {
+  test('profile table does not resize on primary hover or keyboard focus at ' + width, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: width < 700 ? 844 : 1100 });
+    await page.route('**/api/me/preferences', route => route.fulfill({ json: {
+      preferences: { theme, fontFamily: 'system', fontScale, defaultAdbKeyId: null },
+    } }));
+    await page.route(/\/api\/(admin\/)?profiles$/, route => route.fulfill({ json: { profiles } }));
+    await page.goto('/#/admin/profiles');
+    const table = page.locator('.admin-profiles-table');
+    const row = table.locator('.admin-profile-row').nth(8);
+    const primary = row.locator('.card-primary-action');
+    await expect(primary).toBeEnabled();
+    await page.evaluate(() => document.fonts.ready);
+    await page.mouse.move(2, 2);
+    await primary.scrollIntoViewIfNeeded();
+    const metrics = () => table.evaluate(element => {
+      const rects = [...element.querySelectorAll('thead th, .admin-profile-row > td')];
+      const origin = element.getBoundingClientRect();
+      return [element, ...rects].map(node => {
+        const { x, y, width, height } = node.getBoundingClientRect();
+        return [x - origin.x, y - origin.y, width, height].map(value => Math.round(value * 8) / 8);
+      });
+    });
+    const before = await metrics();
+    await primary.hover();
+    expect(await primary.evaluate(button => button.matches(':hover'))).toBe(true);
+    await expect(row).toHaveCSS('outline-width', '1px');
+    expect(await metrics()).toEqual(before);
+    await page.mouse.move(2, 2);
+    await page.keyboard.press('Tab');
+    await primary.focus();
+    await expect(primary).toBeFocused();
+    await expect(row).toHaveCSS('outline-width', '2px');
+    expect(await metrics()).toEqual(before);
+    await primary.hover();
+    await expect(row).toHaveCSS('outline-width', '2px');
+    expect(await metrics()).toEqual(before);
+    await page.screenshot({ path: testInfo.outputPath('profile-focus-' + width + '.png') });
+  });
+}

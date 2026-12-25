@@ -13,7 +13,7 @@ import { revalidateRequestAuth } from '../server-context.js';
 import { ApiError, boundedString, inputParams, isUuid, route, sessionJson } from '../http-common.js';
 import { withDeadlines } from '../session-lifecycle.js';
 import { parseRequestedGpuMode } from '../profile-launch.js';
-import { saveOnStop, stopWithData } from '../session-disk.js';
+import { renameSession, saveOnStop, stopWithData } from '../session-disk.js';
 import { createSession } from '../session-create.js';
 import { createDeviceSession, parseDeviceKind } from '../device-session.js';
 import { accessibleSession } from '../session-access.js';
@@ -102,6 +102,15 @@ export function registerSessionRoutes(app: Express, context: ServerContext): voi
     }
     const decision = !force && req.body != null &&
       (typeof req.body !== 'object' || Array.isArray(req.body) || Object.keys(req.body).length > 0);
+    // A proxy can drop a DELETE body. Never treat a marked decision as a
+    // legacy bodyless stop, which could erase a new disk instead of saving it.
+    const action = req.get('X-RDF-Session-Action');
+    if (!force && action !== undefined) {
+      const expected = req.body?.expectedState === 'starting' ? 'cancel-start' : req.body?.dataAction;
+      if (!decision || action !== expected || !['save', 'discard', 'cancel-start'].includes(action)) {
+        throw new ApiError(400, 'invalid_disk_decision', uiMessage('vd.invalidDecision'));
+      }
+    }
     if (decision) await stopWithData(context, session, auth.user, req.body);
     if (['stopped', 'failed'].includes(session.state)) {
       await hub.releaseSession(session.id);
@@ -172,7 +181,7 @@ export function registerSessionRoutes(app: Express, context: ServerContext): voi
     const raw = req.body?.label;
     if (raw !== null && typeof raw !== 'string') throw new ApiError(400, 'invalid_label', uiMessage('ui.b68482ff3466', {}, 'en'));
     const label = raw === null ? null : raw.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 60) || null;
-    await pool.query('UPDATE sessions SET label=$2 WHERE id=$1', [session.id, label]);
+    await renameSession(context, session, label);
     res.json({ session: await ownedSession(session.id, current(res)) });
   }));
   const LOGCAT_LEVELS = ['V', 'D', 'I', 'W', 'E', 'F'];

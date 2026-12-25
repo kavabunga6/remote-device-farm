@@ -86,9 +86,9 @@ for (const action of ['save', 'discard'] as const) {
     await page.goto('/');
     await page.locator('.bulk-actions button').first().click();
     const dialog = page.getByRole('alertdialog');
-    await expect(dialog).toContainText('2 из 4');
+    await expect(dialog).toContainText('Можно сохранить 2 из 4 сессий.');
     if (action === 'save') {
-      const save = dialog.getByRole('button', { name: /Сохранить устройства/ });
+      const save = dialog.getByRole('button', { name: 'Сохранить сессии и завершить все', exact: true });
       await save.click();
       await expect(dialog.getByRole('alert')).toHaveText('Не все сессии удалось остановить');
       reject = false;
