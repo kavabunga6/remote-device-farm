@@ -1,3 +1,4 @@
+import { selectDeviceView } from '../e2e/device-workspace';
 import { test as base, expect, type Page } from '@playwright/test';
 import {
   createContractValidator,
@@ -125,7 +126,7 @@ test('browser login, selected launch resources, environment proxy and asynchrono
   await contracts();
   await page.goto('/#/session/' + id);
   await expect(page.locator('.session-heading')).toContainText('Running');
-  await page.getByRole('button', { name: 'Tools', exact: true }).click();
+  await selectDeviceView(page, 'tools');
   await page.getByRole('tab', { name: 'Environment', exact: true }).click();
   await page
     .locator('.env-card')

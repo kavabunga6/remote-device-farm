@@ -213,18 +213,33 @@ export default function App() {
     setUser(next);
   }, []);
 
+  const bootRequest = useRef<AbortController | null>(null);
   const boot = useCallback(async () => {
+    bootRequest.current?.abort();
+    const controller = new AbortController();
+    bootRequest.current = controller;
+    const { signal } = controller;
     setBooting(true); setBootError('');
     try {
-      const nextConfig = await api.config();
+      const nextConfig = await api.config(signal);
+      if (signal.aborted) return;
       setConfig(nextConfig);
-      try { selectAccount(await api.me()); }
-      catch (cause) { if (!(cause instanceof ApiError) || cause.status !== 401) throw cause; selectAccount(null); }
-    } catch (cause) { setBootError(displayError(cause)); }
-    finally { setBooting(false); }
+      const account = await api.me(signal).catch(cause => {
+        if (cause instanceof ApiError && cause.status === 401) return null;
+        throw cause;
+      });
+      if (!signal.aborted) selectAccount(account);
+    } catch (cause) {
+      if (!signal.aborted) setBootError(displayError(cause));
+    } finally {
+      if (!signal.aborted) { bootRequest.current = null; setBooting(false); }
+    }
   }, [selectAccount]);
 
-  useEffect(() => { void boot(); }, [boot]);
+  useEffect(() => {
+    void boot();
+    return () => bootRequest.current?.abort();
+  }, [boot]);
   useEffect(() => {
     if (!user) { restoreUserPreferences(); return; }
     restoreUserPreferences(user.id);

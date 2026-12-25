@@ -522,8 +522,8 @@ export const api = {
   async navigationCounts(): Promise<NavigationCounts> {
     return (await request<{ counts: NavigationCounts }>('/navigation-counts')).counts;
   },
-  async config(): Promise<AppConfig> {
-    const result = await request<Partial<AppConfig> & { authMode?: AuthMethod | 'keycloak'; authRequired?: boolean; oidcEnabled?: boolean; enabledAuthMethods?: AuthMethod[] }>('/config');
+  async config(signal?: AbortSignal): Promise<AppConfig> {
+    const result = await request<Partial<AppConfig> & { authMode?: AuthMethod | 'keycloak'; authRequired?: boolean; oidcEnabled?: boolean; enabledAuthMethods?: AuthMethod[] }>('/config', { signal });
     const modes: AuthMethod[] = result.authMethods ?? result.enabledAuthMethods ?? (result.authRequired === false ? ['none'] : result.authMode === 'keycloak' ? ['oidc'] : result.authMode ? [result.authMode] : ['local']);
     if (result.oidcEnabled && !modes.includes('oidc')) modes.push('oidc');
     return {
@@ -533,8 +533,8 @@ export const api = {
       limits: result.limits,
     };
   },
-  async me(): Promise<User | null> {
-    const result = await request<{ user: User | null }>('/me');
+  async me(signal?: AbortSignal): Promise<User | null> {
+    const result = await request<{ user: User | null }>('/me', { signal });
     return result.user;
   },
   async login(username: string, password: string, provider: 'local' | 'ldap'): Promise<User> {

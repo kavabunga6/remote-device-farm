@@ -97,13 +97,19 @@ async function selectTransport(page: Page, mode: 'websocket' | 'webrtc') {
 }
 
 test('opening a running Android screen uses the first session response and mounts before streaming', async ({ page }) => {
-  let requests = 0;
+  let requests = 0, configReads = 0;
+  await page.route('**/api/config', async route => {
+    configReads++;
+    const response = await route.fetch();
+    await route.fulfill({ response });
+  });
   await page.route('**/api/sessions/' + sessionId, route => {
     requests++;
     return route.continue();
   });
   await transportFixture(page);
   await expect(page.locator('.touch-layer')).toHaveCSS('pointer-events', 'auto');
+  expect(configReads).toBe(1);
   expect(requests).toBe(1);
   expect(await page.evaluate(() => (window as any).__transport.sockets.at(-1)?.mounted)).toBe(true);
 });

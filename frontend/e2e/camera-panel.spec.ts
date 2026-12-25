@@ -1,3 +1,4 @@
+import { selectDeviceView } from './device-workspace';
 import { expect, test } from '@playwright/test';
 const id = 'cbd55091-aaaa-bbbb-cccc-000000000001';
 for (const variant of [
@@ -24,7 +25,7 @@ for (const variant of [
     await route.fulfill({ json: { available: true, imageSet } });
   });
   await page.goto('/#/session/' + id);
-  if (variant.width < 1700) await page.getByRole('group', { name: /Компоновка сессии|Session layout/ }).getByRole('button', { name: /^(Инструменты|Tools)$/ }).click();
+  if (variant.width < 1700) await selectDeviceView(page, 'tools');
   await page.locator('#tool-tab-env').click();
   const camera = page.locator('.env-camera');
   await camera.locator('summary').click();

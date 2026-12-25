@@ -79,18 +79,19 @@ async function expectAligned(panel: Locator, edge: Edge) {
     const ends: number[] = [];
     const iconOffsets: [string, number][] = [];
     const sizeMismatches: [string, string][] = [];
+    const size = matchMedia('(pointer:coarse)').matches ? '46px' : innerHeight <= 820 ? '38px' : '42px';
     for (const control of controls) {
       const button = control.getBoundingClientRect();
       const label = control.getAttribute('aria-label') ?? '';
       const iconElement = control.querySelector('svg');
       const icon = iconElement?.getBoundingClientRect();
       const controlStyle = getComputedStyle(control);
-      if (controlStyle.width !== '46px' || controlStyle.height !== '46px') {
+      if (controlStyle.width !== size || controlStyle.height !== size) {
         sizeMismatches.push([label, `button ${controlStyle.width} × ${controlStyle.height}`]);
       }
       if (iconElement) {
         const iconStyle = getComputedStyle(iconElement);
-        if (iconStyle.width !== '23px' || iconStyle.height !== '23px') {
+        if (iconStyle.width !== '19px' || iconStyle.height !== '19px') {
           sizeMismatches.push([label, `icon ${iconStyle.width} × ${iconStyle.height}`]);
         }
       }
