@@ -681,7 +681,7 @@
     },
     {
       "component": "frontend",
-      "lockSha256": "e3e718bf77d5536436e3b39cf54d9530631035acbafdd82bdebe451047c56cd3",
+      "lockSha256": "f631ec20a856a761c26e279a3b33d85b7b8cf3d7f308b8fddb68ff6bf12c071e",
       "packages": [
         {
           "name": "@fontsource-variable/jetbrains-mono",
@@ -2458,7 +2458,7 @@
     },
     {
       "component": "integrations/mcp",
-      "lockSha256": "ae76fd2da68961080631ba23dd685fbe308fb110a35ca2deba12919c54354260",
+      "lockSha256": "df95610ee5943c56ff0b4ce81a0432e75a77272c1f05742932812e181f8e1174",
       "packages": [
         {
           "name": "@hono/node-server",
@@ -2682,7 +2682,7 @@
         },
         {
           "name": "hono",
-          "version": "4.13.18",
+          "version": "4.13.28",
           "license": "MIT"
         },
         {
