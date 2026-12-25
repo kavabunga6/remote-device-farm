@@ -712,7 +712,7 @@
     },
     {
       "component": "examples/appium",
-      "lockSha256": "291aa87a2f6c989c6139d7648f2c358401aab691d868466513dfba3e5346b686",
+      "lockSha256": "4686b95b5e7b9812c80d41a545ad573a88a6e8ac480348df4608760aac32faf4",
       "packages": [
         {
           "name": "@appium/base-driver",
@@ -1091,7 +1091,7 @@
         },
         {
           "name": "axios",
-          "version": "1.20.0",
+          "version": "1.23.0",
           "license": "MIT"
         },
         {
@@ -1967,11 +1967,6 @@
         {
           "name": "proxy-addr",
           "version": "2.0.8",
-          "license": "MIT"
-        },
-        {
-          "name": "proxy-from-env",
-          "version": "2.1.0",
           "license": "MIT"
         },
         {
