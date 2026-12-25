@@ -1,3 +1,4 @@
+import { openDeviceActions } from './device-workspace';
 import { expect, test } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
@@ -173,6 +174,7 @@ test('signing out clears current notifications and drops a late result from the 
   await page.goto('/#/session/' + sessionId);
   await expect(page.locator('.notification-title').filter({ hasText: title })).toBeVisible();
 
+  await openDeviceActions(page);
   await page.getByRole('button', { name: 'Переименовать сессию' }).click();
   const pending = page.waitForRequest(request => request.url().endsWith(sessionPath) && request.method() === 'PATCH');
   await page.getByRole('textbox', { name: 'Название сессии', exact: true }).press('Enter');
@@ -204,6 +206,7 @@ test('an action from the previous account cannot refresh the newly signed-in inv
     return route.fulfill({ json: { session: { id: sessionId, state: 'running', ownerId: 'u1' } } });
   });
   await page.goto('/#/session/' + sessionId);
+  await openDeviceActions(page);
   await page.getByRole('button', { name: 'Переименовать сессию' }).click();
   const pending = page.waitForRequest(request => request.url().endsWith(sessionPath) && request.method() === 'PATCH');
   await page.getByRole('textbox', { name: 'Название сессии', exact: true }).press('Enter');
