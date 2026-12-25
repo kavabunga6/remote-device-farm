@@ -1,4 +1,7 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 import { AgentControl, loadControlConfig } from './agent-control.mjs';
@@ -13,7 +16,11 @@ const metadata = { Id: imageId, RepoDigests: [image], Config: { Labels: {
   'remote-device-farm.contract': 'emulator-v1', 'remote-device-farm.persistence': 'avd-v1',
   'remote-device-farm.system-image': 'system-images;android-37;google_apis;x86_64',
 } } };
-const config = loadControlConfig({ AGENT_ID: 'node1', AGENT_SLOTS: '2', AGENT_ANDROID_READ_AHEAD: '1',
+// Keep both the image cache and the build ledger outside the agent's real state.
+const stateDir = mkdtempSync(join(tmpdir(), 'rdf-readahead-'));
+after(() => rmSync(stateDir, { recursive: true, force: true }));
+const config = loadControlConfig({ AGENT_IMAGE_BUILD_STATE_DIR: stateDir,
+  AGENT_ID: 'node1', AGENT_SLOTS: '2', AGENT_ANDROID_READ_AHEAD: '1',
   AGENT_SERVER_URL: 'https://farm.example.test:5000', AGENT_IO_CONTAINER_ID: 'io-container' });
 
 // Only Docker and the host are simulated. Exercise real admission, preemption,
