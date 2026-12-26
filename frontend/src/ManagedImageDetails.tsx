@@ -1,6 +1,14 @@
+import type { ReactNode } from 'react';
 import { t, type MessageKey } from './i18n';
 import { Icon } from './icons';
 import type { ManagedImage } from './image-management-api';
+
+export function ImageProfileDisclosure({ count, open, children }: { count: number; open?: boolean; children: ReactNode }) {
+  return <details className="image-profile-disclosure" open={open}>
+    <summary>{t('images.linkedProfiles')} ({count})<Icon name="chevronDown" size={13} /></summary>
+    {children}
+  </details>;
+}
 
 // Match the catalog's published API/version data; unknown API levels stay explicit.
 const versions: Record<number, string> = { 21: '5.0', 22: '5.1', 23: '6.0', 24: '7.0', 25: '7.1', 26: '8.0', 27: '8.1', 28: '9', 29: '10', 30: '11', 31: '12', 32: '12L', 33: '13', 34: '14', 35: '15', 36: '16', 37: '17' };
@@ -59,7 +67,7 @@ export function ManagedImageUsage({ item }: { item: ManagedImage }) {
       </span>
       {protectedImage && latest && <span className="image-current-label">{t('images.latest')}</span>}
     </div>
-    {profiles.length > 1 ? <details className="image-profile-disclosure"><summary>{t('images.linkedProfiles')} ({profiles.length})<Icon name="chevronDown" size={13}/></summary>{profileLinks}</details> : profiles.length > 0 && profileLinks}
+    {profiles.length > 1 ? <ImageProfileDisclosure count={profiles.length}>{profileLinks}</ImageProfileDisclosure> : profiles.length > 0 && profileLinks}
     {protectedImage && <details className="image-protection-details"><summary>{t('images.protectionReasons')}<Icon name="chevronDown" size={13} /></summary><ul>{item.blockers.map(value => <li key={value}>{imageReason(value)}</li>)}</ul></details>}
   </div>;
 }

@@ -62,7 +62,7 @@ function fixture() {
     },
     async requestRaw() {
       if (!state.cmd) {
-        const rows = [...state.names].map(name => 'complete ' + name);
+        const rows = [...state.names].map(name => 'complete ' + name + (state.sizes?.has(name) ? ' ' + state.sizes.get(name) : ''));
         return frame([state.free, state.mode, ...rows, ...state.diskRows].join('\n') + '\n');
       }
       if (state.cmd === 'EMU_CMD=avd snapshot list') {
@@ -257,6 +257,17 @@ test('an unavailable console must not expose stale disk entries or mutate the di
   assert.deepEqual(await run('list'), { snapshots: ['good'] });
 });
 
+test('only confirmed names expose optional physical byte counts, including zero', async () => {
+  const { run, state } = fixture();
+  state.names.add('A');
+  state.names.add('B');
+  state.diskRows = ['complete unseen 100'];
+  for (const bytes of [0, 512, 2 ** 32, Number.MAX_SAFE_INTEGER]) {
+    state.sizes = new Map([['A', bytes]]);
+    assert.deepEqual(await run('list'), { snapshots: ['A', 'B'], snapshotSizes: { A: bytes } });
+  }
+});
+
 const bash = process.platform === 'win32' ? 'C:/Program Files/Git/bin/bash.exe' : '/bin/bash';
 
 test('the actual AVD inventory script checks completion and detects a stale binding', { skip: !existsSync(bash) }, async t => {
@@ -288,6 +299,10 @@ test('the actual AVD inventory script checks completion and detects a stale bind
   rmSync(join(dir, 'ram.img.dirty'));
   const [free, ...rows] = execute();
   assert.ok(Number(free) > 0);
+  if (process.platform !== 'win32' && existsSync('/usr/bin/timeout')) {
+    const measured = execFileSync(bash, ['-c', script, 'rdf-index', '1'], { cwd: root, encoding: 'utf8' });
+    assert.match(measured, /complete S1-abc [0-9]+\n/);
+  }
   assert.deepEqual(rows, ['writable', 'complete S1-abc', 'partial Z2']);
   writeFileSync(join(root, '.rdf-snapshot-readonly'), '');
   assert.deepEqual(execute().slice(1), ['readonly', 'complete S1-abc', 'partial Z2']);

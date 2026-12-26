@@ -1,27 +1,16 @@
-/* Stable dialog frame: only the active tab panel scrolls. */
+/* Only the body scrolls. Keep both actions and selected device in the same form. */
 .modal.create-session-modal{width:min(40rem,calc(100vw - 48px));max-width:none;height:min(38rem,calc(100dvh - 48px));max-height:calc(100dvh - 48px);padding:0;overflow:hidden;display:flex;flex-direction:column;border-radius:16px;outline:none}
 .modal.create-session-modal form{display:flex;flex-direction:column;flex:1;min-height:0;gap:0}
-.create-session-body{grid-area:1/1;display:grid;grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content;gap:16px 24px;align-items:start;align-content:start;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:20px 24px}
+.create-session-body{grid-area:1/1;display:grid;grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content;gap:16px 24px;align-items:start;align-content:start;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:20px 24px}
 .create-session-body>*{min-width:0}
 
-.create-session-toolbar{display:flex;flex:none;align-items:stretch;gap:16px;padding-inline:24px 16px;border-bottom:1px solid var(--ui-border)}
-.create-session-tabs{display:flex;flex:1;min-width:0;gap:24px}
+.create-session-toolbar{display:flex;flex:none;align-items:center;justify-content:space-between;gap:16px;padding-inline:24px 16px;border-bottom:1px solid var(--ui-border)}
+.create-session-toolbar h2{margin:0;font-size:1.375rem;line-height:1.35;overflow-wrap:anywhere}
 .modal.create-session-modal .create-session-close{flex:none;align-self:center;width:40px;min-width:40px;height:40px;min-height:40px;margin:8px 0}
-.modal.create-session-modal .create-session-tabs>button{position:relative;display:flex;align-items:center;justify-content:center;min-width:0;min-height:52px;margin:0;padding:12px 0;border:0;border-radius:0;background:transparent;color:var(--ui-muted);font:inherit;font-size:1rem;font-weight:600;line-height:1.5;text-align:start;cursor:pointer}
-.modal.create-session-modal .create-session-tabs>button[aria-selected=true]{color:var(--accent-strong)}
-.create-session-tabs>button[aria-selected=true]::after{position:absolute;content:'';inset-inline:0;bottom:-1px;height:2px;background:var(--accent)}
-.modal.create-session-modal .create-session-tabs>button:focus-visible{outline:2px solid var(--accent);outline-offset:-3px;border-radius:4px}
-.modal.create-session-modal .create-session-tabs>button:disabled{cursor:wait;opacity:.6}
 .create-session-panels{position:relative;display:grid;flex:1;min-height:0;overflow:hidden}
-.create-session-body[hidden]{display:none}
 .create-session-notifications{position:absolute;inset:12px 24px;z-index:2;display:flex;align-items:flex-end;justify-content:flex-end;min-height:0;pointer-events:none}
 .create-session-notifications>.notification-stack.notification-stack-in-modal{position:static;width:min(26.25rem,100%);max-width:100%;max-height:100%}
-.create-session-body[role=tabpanel]:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
-.create-active-device{margin:0;font-size:1rem;line-height:1.5;color:var(--ui-muted);overflow-wrap:anywhere}
-.create-session-panels[data-animate=true]>.create-session-body:not([hidden]){opacity:1;transition:opacity 140ms cubic-bezier(.23,1,.32,1)}
-@starting-style{.create-session-panels[data-animate=true]>.create-session-body:not([hidden]){opacity:0}}
-@media(max-width:540px){.create-session-notifications{inset-inline:16px}.create-session-toolbar{gap:12px;padding-inline:16px 12px}.create-session-tabs{gap:20px}.modal.create-session-modal .create-session-tabs>button{flex:1;min-height:52px;justify-content:flex-start}}
-@media(prefers-reduced-motion:reduce){.create-session-panels[data-animate=true]>.create-session-body:not([hidden]){transition:none}}
+@media(max-width:540px){.create-session-notifications{inset-inline:16px}.create-session-toolbar{gap:12px;padding-inline:16px 12px}}
 
 .create-session-body>.profile-picker{grid-column:1;grid-row:1;min-height:auto;gap:20px;padding:0;overflow:visible}
 .create-session-body>.create-launch-panel{grid-column:1;grid-row:auto}
@@ -31,7 +20,7 @@
 .modal.create-session-modal label{color:var(--ui-subtle);font-size:1rem;font-weight:600;line-height:1.5;align-content:start}
 
 /* Section labels share one hierarchy; state color belongs to controls and feedback. */
-.modal.create-session-modal :is(.create-device-field>span,.create-summary-resources dt,.create-gpu-switch strong,.create-setting-group>summary,.create-container-details>summary,.create-settings-section h4,.create-resource-fields h5,.create-advanced-settings>summary){font-size:1rem;font-weight:600;line-height:1.5;color:var(--ui-text);opacity:1}
+.modal.create-session-modal :is(.create-device-field>span,.create-summary-resources dt,.create-gpu-switch strong,.create-settings>summary,.create-setting-group>summary,.create-container-details>summary,.create-settings-section h4,.create-resource-fields h5,.create-advanced-settings>summary){font-size:1rem;font-weight:600;line-height:1.5;color:var(--ui-text);opacity:1}
 
 /* Every disclosure row uses the same spacing in closed and open states. */
 .create-session-modal .create-disclosure>summary{display:flex;align-items:center;gap:12px;min-height:52px;padding:12px 0;box-sizing:border-box;cursor:pointer;list-style:none}
@@ -39,7 +28,7 @@
 .create-launch-settings>.create-disclosure:last-child{border-bottom:1px solid var(--ui-border)}
 
 /* Optional settings remain separate from device selection. */
-.create-settings{min-width:0}
+.create-settings{min-width:0;scroll-margin-block-start:8px}
 .create-session-modal summary::-webkit-details-marker{display:none}
 .create-session-modal summary>svg{flex:none}
 .create-session-modal details[open]>summary>svg{transform:rotate(180deg)}
@@ -197,6 +186,7 @@
     .create-disclosure:has(>summary:focus:not(:focus-visible))::details-content{
       transition:block-size 180ms cubic-bezier(.23,1,.32,1),content-visibility 180ms allow-discrete;
     }
+    .create-settings:has(>summary:focus:not(:focus-visible))::details-content{transition-duration:240ms}
     .create-disclosure>summary:focus:not(:focus-visible)>svg{transition:transform 180ms cubic-bezier(.23,1,.32,1)}
   }
 }

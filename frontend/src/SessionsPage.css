@@ -53,6 +53,19 @@
 .session-card h3 > .card-primary-action > svg { flex: 0 0 auto; color: var(--accent); }
 .page-overview .session-adb-address { display: block; position: relative; width: fit-content; max-width: 100%; font-size: .875rem; user-select: all; overflow-wrap: anywhere; }
 .page-overview .saved-session h3, .saved-session-notice { overflow-wrap: anywhere; }
+.page-overview .saved-session .session-id { white-space: normal; overflow: visible; }
+.saved-session .session-id time { display: inline-block; margin-inline-start: .625rem; }
+.saved-session .storage-summary { display: grid; padding: 0; min-width: 0; gap: .125rem; font-size: .875rem; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.saved-session .storage-summary strong { color: var(--ui-text); font-weight: 600; }
+.saved-session .storage-summary small { color: var(--ui-subtle); font-size: .8125rem; }
+.saved-session .session-id > :is(.storage-summary, .storage-details) { margin-top: .5rem; }
+.storage-details summary { display: flex; justify-content: space-between; align-items: center; gap: .5rem; cursor: pointer; list-style: none; }
+.storage-details summary::-webkit-details-marker { display: none; }
+.storage-details summary svg { flex: none; }
+.storage-details[open] summary svg { transform: rotate(180deg); }
+.storage-details dl { margin: .5rem 0 0; padding: .5rem .75rem; background: var(--ui-inset); color: var(--ui-subtle); border-radius: .5rem; display: grid; gap: .375rem; }
+.storage-details dl div { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: .75rem; }
+.storage-details dd { margin: 0; font-variant-numeric: tabular-nums; }
 .saved-boot { grid-row: 1; display: grid; align-content: end; gap: .75rem; min-width: 0; }
 .saved-boot label { display: grid; gap: .375rem; min-width: 0; font-size: .875rem; font-weight: 600; }
 .saved-boot :is(select, input) { min-width: 0; width: 100%; min-height: max(40px, 2.5rem); padding: .5rem .75rem; border: 1px solid var(--ui-border); border-radius: 8px; background-color: var(--ui-inset); color: var(--ui-text); font: inherit; font-weight: 400; text-overflow: ellipsis; }

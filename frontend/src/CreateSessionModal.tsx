@@ -60,8 +60,8 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
   const [keyLoadAttempt, setKeyLoadAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [activeTab, setActiveTab] = useState<'device' | 'settings'>('device');
-  const [animateTab, setAnimateTab] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsRef = useRef<HTMLDetailsElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const revealReadiness = useRef(false);
   const selectedProfile = profiles.find(profile => profile.id === profileId);
@@ -122,10 +122,10 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
     }
   }, [profiles, profileId]);
   useEffect(() => {
-    if (!revealReadiness.current || activeTab !== 'device') return;
+    if (!revealReadiness.current) return;
     revealReadiness.current = false;
     dialogRef.current?.querySelector('.launch-readiness')?.scrollIntoView({ block: 'nearest' });
-  }, [gpuMode, profileId, activeTab]);
+  }, [gpuMode, profileId, settingsOpen]);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null; dialogRef.current?.focus(); return () => previous?.focus();
   }, []);
@@ -167,13 +167,26 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
     (extraOptions.privileged && !canConfigureContainer ? t('ui.ab4d9e952621') : '');
   const launchOptions: SessionLaunchOptions = { ...extraOptions, ...(canEditLaunch && ownChoice ? { diskGb, sdCardMb: sdcardGb * 1024 } : {}) };
   const launchSettingsChanged = canEditLaunch && (hasLaunchDraftChanges(selectedProfile, draft) || diskGb !== diskDefault || sdcardGb !== sdcardDefault);
-  const selectTab = (tab: 'device' | 'settings', animate = false) => {
-    setAnimateTab(animate);
-    setActiveTab(tab);
-  };
+  // During expansion the body may not have enough scroll range to reveal the fields yet.
+  useEffect(() => {
+    const panel = settingsRef.current;
+    const summary = panel?.querySelector('summary');
+    if (!settingsOpen || !panel || !summary || document.activeElement !== summary) return;
+    const smooth = !summary.matches(':focus-visible') && matchMedia('(prefers-reduced-motion: no-preference)').matches;
+    let cancelled = false;
+    const reveal = () => {
+      if (!cancelled && panel.open && document.activeElement === summary) {
+        summary.scrollIntoView({ block: 'start', behavior: smooth ? 'smooth' : 'instant' });
+      }
+    };
+    // Chromium exposes the arrow, but not every ::details-content transition, via getAnimations.
+    const animations = smooth ? panel.getAnimations({ subtree: true }).filter(item => item instanceof CSSTransition) : [];
+    void Promise.allSettled(animations.map(item => item.finished)).then(reveal);
+    return () => { cancelled = true; };
+  }, [settingsOpen]);
   const focusInvalidField = () => {
     if (!invalidField) return;
-    selectTab('settings');
+    setSettingsOpen(true);
     requestAnimationFrame(() => {
       const field = dialogRef.current?.querySelector<HTMLElement>(`[name="${invalidField}"]`);
       if (!field) return;
@@ -185,10 +198,15 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
   };
   const showLaunchReadiness = () => {
     revealReadiness.current = true;
-    selectTab('device');
-    dialogRef.current?.querySelector<HTMLButtonElement>('#create-tab-device')?.focus();
+    setSettingsOpen(false);
+    settingsRef.current?.querySelector('summary')?.focus({ preventScroll: true });
   };
-  useEffect(() => { if (keyError) { setAnimateTab(false); setActiveTab('settings'); } }, [keyError]);
+  useEffect(() => {
+    if (!keyError) return;
+    setSettingsOpen(true);
+    const frame = requestAnimationFrame(() => dialogRef.current?.querySelector('.create-connection-section .inline-warning')?.scrollIntoView({ block: 'center' }));
+    return () => cancelAnimationFrame(frame);
+  }, [keyError]);
   const [connectionOpen, setConnectionOpen] = useState(false);
   const [count, setCount] = useState(1);
   const queueBatches = useRef(new Map<string, { keys: string[]; accepted: number }>());
@@ -231,7 +249,7 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
     <div ref={dialogRef} tabIndex={-1} className="modal create-session-modal" role="dialog" aria-modal="true" aria-label={t('ui.f7556fd66224')} aria-describedby="create-description" onKeyDown={event => {
       if (event.key === 'Escape' && !busy) onClose();
       if (event.key === 'Tab') {
-        const elements = [...(dialogRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled):not([tabindex="-1"]), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], summary, [role="tabpanel"][tabindex="0"]') || [])].filter(element => element.getClientRects().length > 0);
+        const elements = [...(dialogRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled):not([tabindex="-1"]), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], summary') || [])].filter(element => element.getClientRects().length > 0);
         const first = elements[0], last = elements.at(-1);
         if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) { event.preventDefault(); last?.focus(); }
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
@@ -240,21 +258,11 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
       <p id="create-description" className="sr-only">{t('ui.91fdf8e1a129')}</p>
       <form onSubmit={event => void submit(event)}>
         <div className="create-session-toolbar">
-        <div className="create-session-tabs" role="tablist" aria-label={t('ui.f7556fd66224')} onKeyDown={event => {
-          if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-          event.preventDefault();
-          const next = event.key === 'Home' ? 'device' : event.key === 'End' ? 'settings'
-            : activeTab === 'device' ? 'settings' : 'device';
-          selectTab(next);
-          event.currentTarget.querySelector<HTMLButtonElement>('#create-tab-' + next)?.focus();
-        }}>
-          <button type="button" role="tab" id="create-tab-device" aria-controls="create-panel-device" aria-selected={activeTab === 'device'} tabIndex={activeTab === 'device' ? 0 : -1} disabled={busy} onClick={event => selectTab('device', event.detail > 0)}>{t('ui.dba20ab53801')}</button>
-          <button type="button" role="tab" id="create-tab-settings" aria-controls="create-panel-settings" aria-selected={activeTab === 'settings'} tabIndex={activeTab === 'settings' ? 0 : -1} disabled={busy} onClick={event => selectTab('settings', event.detail > 0)}>{t('ui.b21e29568c60')}</button>
+          <h2>{t('ui.f7556fd66224')}</h2>
+          <button type="button" className="icon-button create-session-close" aria-label={t('ui.a7a4033657e8')} onClick={onClose} disabled={busy}><Icon name="close" size={19}/></button>
         </div>
-        <button type="button" className="icon-button create-session-close" aria-label={t('ui.a7a4033657e8')} onClick={onClose} disabled={busy}><Icon name="close" size={19}/></button>
-        </div>
-        <div className="create-session-panels" data-animate={animateTab || undefined}>
-        <div className="create-session-body create-device-panel" id="create-panel-device" role="tabpanel" aria-labelledby="create-tab-device" tabIndex={0} hidden={activeTab !== 'device'}>
+        <div className="create-session-panels">
+        <div className="create-session-body">
           <ProfilePicker profiles={profiles} selectedId={profileId} onSelect={chooseProfile} disabled={busy}/>
           <aside className="create-launch-panel" aria-label={t('ui.4e701eb36c6c')}>
             <div className="create-selected-profile">
@@ -272,11 +280,13 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
               <LaunchReadiness readiness={readiness} admin={canConfigureContainer} alternative={hasAlternativeHost} onAutoHost={() => { setHostId(''); setError(''); }}/>
             </div>
           </aside>
-        </div>
-        <div className="create-session-body create-settings-panel" id="create-panel-settings" role="tabpanel" aria-labelledby="create-tab-settings" tabIndex={0} hidden={activeTab !== 'settings'}>
-          {selectedProfile && <p className="create-active-device">{selectedProfile.name}</p>}
-          <div className="create-settings">
-          <div className="create-launch-settings">
+          <details className="create-settings create-disclosure" ref={settingsRef} open={settingsOpen}>
+            <summary id="create-settings-toggle" onClick={event => {
+              // Close and remove the fields from the focus cycle in the same event, before the next Tab.
+              event.preventDefault();
+              setSettingsOpen(open => !open);
+            }}>{t('ui.b21e29568c60')}<Icon name="arrowDown" size={16}/></summary>
+            <div className="create-launch-settings" inert={!settingsOpen}>
             {canEditLaunch && <details className="create-setting-group create-resources-section create-disclosure" open>
               <summary><span id="create-resources-title">{t('ui.eba267d9f828')}</span><Icon name="arrowDown" size={16}/></summary>
               <div className="create-settings-section">
@@ -363,7 +373,7 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
               </div>
             </details>}
             </div>
-          </div>
+          </details>
         </div>
         <div className="create-session-notifications" data-dialog-notifications/>
         </div>
@@ -374,7 +384,7 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
                 <button type="button" className="text-button" onClick={focusInvalidField}>{t('ui.b21e29568c60')}<Icon name="arrowRight" size={16}/></button>
               </div>
               : error || launchError ? <span className="create-error" role="alert">{launchError || error}</span>
-              : blockingIssue && activeTab === 'settings' ? <div className="create-launch-blocker">
+              : blockingIssue && settingsOpen ? <div className="create-launch-blocker">
                 <span className="create-error">{blockingIssue.message}</span>
                 <button type="button" className="text-button" onClick={showLaunchReadiness}>{t('ui.9613e0f712c0')}</button>
               </div>

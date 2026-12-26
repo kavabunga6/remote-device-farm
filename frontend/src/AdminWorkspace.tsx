@@ -4,6 +4,7 @@ import { lazy, useState } from 'react';
 import { PageBoundary } from './FeatureBoundary';
 import type { DeviceSession, Host, Profile } from './api';
 import { Icon } from './icons';
+import { AdminSearch } from './AdminSearch';
 import { adminSections, type AdminSection } from './admin-navigation';
 import { SessionStatusBadge } from './SessionStatusBadge';
 import { DeviceInventory } from './DeviceInventory';
@@ -37,7 +38,7 @@ function Sessions({ hosts, profiles, sessions, onOpen, onKill }: Pick<Props, 'ho
   const visible = sessions.filter(session => [profileName(session), hostName(session), session.ownerName, session.ownerId, session.id].join(' ').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   return <section className="admin-session-list" aria-labelledby="admin-sessions-heading">
     <div className="section-heading"><div><h2 id="admin-sessions-heading">{t('ui.156552b7ff38')}</h2><p>{t('ui.0c3439cbfe6a')}</p></div></div>
-    {sessions.length > 0 && <label className="admin-search"><Icon name="search" size={18} /><input aria-label={t('ui.0f84efb378f0')} value={query} onChange={event => setQuery(event.target.value)} placeholder={t('ui.948a677bab79')} /></label>}
+    {sessions.length > 0 && <AdminSearch label={t('ui.0f84efb378f0')} placeholder={t('ui.948a677bab79')} value={query} onChange={setQuery}/>}
     {visible.length > 0 ? <div className="table-wrap"><table className="sessions-table admin-sessions-table"><thead><tr><th>{t('ui.dba20ab53801')}</th><th>{t('ui.e26fad285382')}</th><th>{t('ui.e77a383ee52d')}</th><th>{t('ui.0a39fbc65169')}</th><th>{t('ui.225077c6d479')}</th><th><span className="sr-only">{t('ui.cad123465b9e')}</span></th></tr></thead><tbody>
       {visible.map(session => <tr className={session.status === 'stopped' ? undefined : 'interactive-card'} key={session.id}>
         <td data-label={t('ui.dba20ab53801')}><div className="table-device"><span className="table-device-icon"><Icon name="phone" size={18} /></span><div><strong>{session.status === 'stopped' ? profileName(session) : <a className="card-primary-action" href={'#/session/' + encodeURIComponent(session.id)} onClick={event => { if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); onOpen(session.id); } }} aria-label={t('session.openIdentified', { p0: profileName(session), p1: session.id.slice(0, 8) })}>{profileName(session)}</a>}</strong><small>#{session.id.slice(0, 8)}</small></div></div></td>

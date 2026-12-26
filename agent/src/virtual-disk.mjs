@@ -1,3 +1,4 @@
+import { reapDiskReader } from './disk-reader.mjs';
 import { snapshotEnv, SNAPSHOT_LABEL, SNAPSHOT_VERSION } from './snapshot-options.mjs';
 
 // An AVD belongs to a virtual device, never to the session that happens to mount it.
@@ -73,11 +74,31 @@ async function volumePresent(docker, disk) {
 
 // A writer name serializes our own starts. Docker also allows arbitrary
 // attachments under other names, so check the real holders before exposing ADB.
-async function assertHolders(docker, disk, writerId) {
+async function assertHolders(docker, disk, writerId, recoverReader = false) {
   const filters = encodeURIComponent(JSON.stringify({ volume: [disk.name] }));
   const containers = await docker.request('GET', '/containers/json?all=1&filters=' + filters);
-  if (!Array.isArray(containers) || containers.length !== (writerId ? 1 : 0) ||
-      (writerId && containers[0]?.Id !== writerId)) throw new Error('virtual_device_disk_busy');
+  if (!Array.isArray(containers) || (writerId && !containers.some(c => c?.Id === writerId))) {
+    throw new Error('virtual_device_disk_busy');
+  }
+  const expected = writerId ? 1 : 0;
+  if (containers.length === expected) return;
+  // A timed-out create may finish after the reader's own cleanup pass. Only
+  // a writer or delete may reclaim a lone extra reader, never another reader.
+  if (recoverReader && containers.length === expected + 1) {
+    const extra = containers.find(c => c?.Id !== writerId);
+    if (await reapDiskReader(docker, disk.labels[PREFIX + 'agent'], disk.name, extra)) {
+      if (!await volumePresent(docker, disk)) throw new Error('virtual_device_volume_missing');
+      return assertHolders(docker, disk, writerId);
+    }
+  }
+  throw new Error('virtual_device_disk_busy');
+}
+
+export async function verifiedDiskName(docker, agentId, device, holder) {
+  const disk = diskInfo(validateVirtualDevice(device), agentId);
+  if (!await volumePresent(docker, disk)) throw new Error('virtual_device_volume_missing');
+  await assertHolders(docker, disk, holder);
+  return disk.name;
 }
 
 export async function prepareDisk(docker, agentId, profile, image, body) {
@@ -95,7 +116,7 @@ export async function prepareDisk(docker, agentId, profile, image, body) {
     // Docker can return an already-existing volume on a concurrent create.
     if (!await volumePresent(docker, disk)) throw new Error('virtual_device_volume_missing');
   }
-  await assertHolders(docker, disk);
+  await assertHolders(docker, disk, undefined, true);
   body.Image = image.Id;
   Object.assign(body.Labels, disk.labels);
   body.Env.push(...flags, 'RDF_PERSISTENCE=' + DISK_VERSION, 'RDF_REQUIRE_EXISTING=' + (device.requireExisting ? '1' : '0'));
@@ -132,14 +153,14 @@ export async function verifyDisk(docker, detail, agentId, expected, trustedPrefi
   }
   if (detail.Config.Env?.some(item => /^RDF_(QUICK_BOOT|SNAPSHOTS?)=/.test(item)) &&
       image.Config.Labels[SNAPSHOT_LABEL] !== SNAPSHOT_VERSION) throw new Error('snapshot_unavailable');
-  await assertHolders(docker, disk, detail.Id);
+  await assertHolders(docker, disk, detail.Id, true);
   return { id: device.id, ownerId: device.ownerId, imageDigest: device.imageDigest };
 }
 
 export async function deleteDisk(docker, agentId, request) {
   const disk = diskInfo(validateDiskDeletion(request), agentId);
   if (await volumePresent(docker, disk)) {
-    await assertHolders(docker, disk);
+    await assertHolders(docker, disk, undefined, true);
     // Never force removal. Docker refuses the mutation if a container attached meanwhile.
     await docker.request('DELETE', '/volumes/' + disk.name);
     if (await volumePresent(docker, disk)) throw new Error('virtual_device_delete_unconfirmed');

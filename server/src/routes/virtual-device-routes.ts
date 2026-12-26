@@ -6,6 +6,7 @@ import type { ServerContext } from '../server-context.js';
 import type { User } from '../auth.js';
 import { assertPermission } from '../permissions.js';
 import { sessionAddresses } from '../session-address.js';
+import { storageFields } from '../android-disk-usage.js';
 import { saveOnStop } from '../session-disk.js';
 import { createDevice, deleteDevice, missingDevice, startDevice, stopDevice } from '../virtual-devices.js';
 
@@ -37,12 +38,14 @@ function requestKey(req: Request) {
 
 async function devices(context: ServerContext, user: User, id?: string) {
   const { rows } = await context.pool.query(
-    `SELECT d.*,p.name AS profile_name,p.android_version,
+    `SELECT d.*,p.name AS profile_name,p.android_version,b.booted,
+       (h.metrics->'androidDiskUsage'='true'::jsonb) AS can_measure,
        CASE WHEN b.failed_request=d.request_id THEN 'start_failed' ELSE q.error_code END AS error_code,q.state AS queue_state,s.id AS session_id,
        s.host_id AS active_host,s.disk_mode,CASE WHEN d.deleting THEN 'deleting'
         WHEN s.id IS NOT NULL THEN s.state WHEN q.state='waiting' THEN 'queued'
         WHEN q.state='assigned' AND q.resolved_at IS NULL THEN 'starting' ELSE 'off' END AS state
      FROM virtual_devices d JOIN profiles p ON p.id=d.profile_id
+     LEFT JOIN hosts h ON h.id=d.host_id
      LEFT JOIN virtual_device_boots b ON b.device_id=d.id
      LEFT JOIN queue_entries q ON q.id=d.request_id
      LEFT JOIN sessions s ON s.id=d.request_id AND s.owner_user_id=d.owner_user_id
@@ -52,6 +55,7 @@ async function devices(context: ServerContext, user: User, id?: string) {
   return rows.map(row => ({
     id: row.id, name: row.name, profileId: row.profile_id, profileName: row.profile_name, androidVersion: row.android_version,
     hostId: row.active_host ?? row.host_id, persistent: Boolean(row.pinned_image) && row.disk_mode !== 'temporary',
+    ...storageFields(context, user, row),
     ...(row.launch_options.quickBoot === true ? { quickBoot: true } : {}),
     ...(row.launch_options.snapshots === true ? { snapshots: true } : {}),
     diskMode: diskMode(row.disk_mode), model: row.launch_options.model ?? null, display: row.launch_options.display,

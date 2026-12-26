@@ -18,7 +18,20 @@ export type DiskMode = 'temporary' | 'saved';
 
 export type ResumeOptions = { quickBoot: true; snapshot?: never } | { snapshot: string; quickBoot?: never };
 
+export interface SnapshotInventory {
+  snapshots: string[];
+  snapshotSizes?: Record<string, number>;
+}
+
 export interface SavedSession {
+  storage?: {
+    usedBytes: number;
+    /** A subset of usedBytes, including Quick Boot. */
+    snapshotBytes: number;
+    quickBootBytes: number;
+    snapshots?: Array<{ name: string; usedBytes: number }>;
+    measuredAt: string;
+  };
   quickBoot?: boolean;
   snapshots?: boolean;
   recovering?: boolean;
@@ -122,7 +135,7 @@ export const sessionsApi = {
       method: 'POST', body: jsonBody({ saveOnStop: true, expectedRequestId, ...boot }),
     }),
   snapshots: (id: string, signal: AbortSignal) =>
-    apiRequest<{ snapshots: string[] }>('/sessions/' + encodeURIComponent(id) + '/snapshots', { signal, timeoutMs: 35_000 }),
+    apiRequest<SnapshotInventory>('/sessions/' + encodeURIComponent(id) + '/snapshots', { signal, timeoutMs: 35_000 }),
   updateSnapshot: (id: string, action: 'save' | 'delete', name: string) =>
     apiRequest<{ ok: boolean }>('/sessions/' + encodeURIComponent(id) + '/snapshots', {
       method: 'POST', body: jsonBody({ action, name }), timeoutMs: action === 'save' ? 140_000 : 65_000,

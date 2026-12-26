@@ -52,12 +52,12 @@ function validateBuildRequest(request) {
 
 export function validateControlRequest(request) {
   if (!request || typeof request !== 'object' || Array.isArray(request) ||
-      typeof request.op !== 'string' || !['virtualDeviceStatus', 'virtualDeviceDelete', 'hostInfo', 'recover', 'verifyRecovery', 'inventory', 'start', 'stop', 'diagnostics', 'containerPerformance', 'setEgress', 'androidSnapshots', 'emuConsole', 'networkInspector', 'cameraImage', 'setPolicy', 'apksimBuildStatus', 'apksimBuild', 'emulatorCatalog', 'emulatorCatalogStatus', 'emulatorBuild', 'emulatorCancel', 'emulatorJobs', 'prewarmImage', 'imageCache', 'imageCacheRemove'].includes(request.op)) {
+      typeof request.op !== 'string' || !['virtualDeviceStatus', 'virtualDeviceUsage', 'virtualDeviceDelete', 'hostInfo', 'recover', 'verifyRecovery', 'inventory', 'start', 'stop', 'diagnostics', 'containerPerformance', 'setEgress', 'androidSnapshots', 'emuConsole', 'networkInspector', 'cameraImage', 'setPolicy', 'apksimBuildStatus', 'apksimBuild', 'emulatorCatalog', 'emulatorCatalogStatus', 'emulatorBuild', 'emulatorCancel', 'emulatorJobs', 'prewarmImage', 'imageCache', 'imageCacheRemove'].includes(request.op)) {
     throw new Error(diagnostic('control-ipc.6b12683987'));
   }
   const fields = {
     imageCache: ['op','protectedRefs'], imageCacheRemove:['op','ids','protectedRefs'],
-    virtualDeviceStatus: ['op'], virtualDeviceDelete: ['op', 'virtualDevice', 'confirmId'],
+    virtualDeviceStatus: ['op'], virtualDeviceUsage: ['op', 'virtualDevice'], virtualDeviceDelete: ['op', 'virtualDevice', 'confirmId'],
     hostInfo: ['op'], recover: ['op'], verifyRecovery: ['op', 'sessionId', 'containerId'], inventory: ['op', 'sessionId'],
     start: ['op', 'sessionId', 'profile', 'adbPublicKey'],
     stop: ['op', 'sessionId', 'captureDiagnostics'], diagnostics: ['op', 'sessionId'], setEgress: ['op', 'sessionId', 'enabled'],
@@ -86,6 +86,7 @@ export function validateControlRequest(request) {
     if(!Array.isArray(request.protectedRefs) || request.protectedRefs.length>1000 || request.protectedRefs.some(ref=>typeof ref!=='string'||ref.length>512))throw new Error(diagnostic('control-ipc.45e450463f'));
     if(request.op==='imageCacheRemove' && (!Array.isArray(request.ids)||!request.ids.length||request.ids.length>100||request.ids.some(id=>typeof id!=='string'||!/^sha256:[a-f0-9]{64}$/.test(id))))throw new Error(diagnostic('control-ipc.c252c9352e'));
   }
+  if (request.op === 'virtualDeviceUsage') validateVirtualDevice(request.virtualDevice);
   if (request.op === 'virtualDeviceDelete') validateDiskDeletion(request);
   if (request.op === 'networkInspector') validateNetworkInspectorParams(request.params);
   if (request.op === 'setEgress' && typeof request.enabled !== 'boolean') throw new Error(diagnostic('control-ipc.3cc5b36350'));
@@ -192,6 +193,7 @@ export class ControlClient {
   imageCache(protectedRefs) { return this.request('imageCache',{protectedRefs},60000); }
   imageCacheRemove(ids,protectedRefs) { return this.request('imageCacheRemove',{ids,protectedRefs},60000); }
   virtualDeviceStatus() { return this.request('virtualDeviceStatus'); }
+  virtualDeviceUsage(virtualDevice) { return this.request('virtualDeviceUsage', { virtualDevice }, 17_000); }
   virtualDeviceDelete(virtualDevice, confirmId) { return this.request('virtualDeviceDelete', { virtualDevice, confirmId }, 55_000); }
   hostInfo() { return this.request('hostInfo'); }
   recover(options = {}) { return this.request('recover', {}, STOP_TIMEOUT_MS, options); }

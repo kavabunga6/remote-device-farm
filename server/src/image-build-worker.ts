@@ -65,21 +65,33 @@ export class ImageBuildWorker {
       const imported = await transaction(this.pool, async client => {
         // Serializes catalog polling, workers and multiple API replicas, including profile creation.
         await client.query('SELECT pg_advisory_xact_lock(649736216)');
+        const verified = job.state === 'done' && completeImageCheck(job.validation);
+        const tag = job.image.slice(repository.length + 1);
+        const finishedAt = job.finishedAt && Number.isFinite(Date.parse(job.finishedAt)) ? new Date(job.finishedAt) : null;
         const receipt = await client.query(
-          `INSERT INTO emulator_image_job_receipts(host_id,job_id,state,repository,package,digest)
-           VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(host_id,job_id) DO NOTHING RETURNING job_id`,
-          [hostId, job.id, job.state, repository, job.package, job.digest ?? null]);
-        if (!receipt.rowCount) return null;
+          `INSERT INTO emulator_image_job_receipts(host_id,job_id,state,repository,package,digest,verified_tag,built_at,validation)
+           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(host_id,job_id) DO NOTHING RETURNING job_id`,
+          [hostId, job.id, job.state, repository, job.package, job.digest ?? null,
+            verified ? tag : null, verified ? (finishedAt ?? new Date()) : null, verified ? job.validation : null]);
+        if (!receipt.rowCount) {
+          // A builder may still retain the original evidence for a pre-upgrade receipt.
+          // Backfill only that exact job. Never republish it or recreate its profiles.
+          if (verified && finishedAt) await client.query(
+            `UPDATE emulator_image_job_receipts SET verified_tag=$6,built_at=$7,validation=$8
+             WHERE host_id=$1 AND job_id=$2 AND state='done' AND repository=$3 AND package=$4 AND digest=$5
+               AND validation IS NULL AND recorded_at >= $7`,
+            [hostId, job.id, repository, job.package, job.digest, tag, finishedAt, job.validation]);
+          return null;
+        }
         if (job.state !== 'done') return [];
         if ((await client.query('SELECT 1 FROM image_removals WHERE repository=$1 AND digest=$2', [repository, job.digest])).rowCount) return [];
         if ('validation' in job && !completeImageCheck(job.validation)) throw new Error(diagnostic('image-build-worker.47407b48da'));
-        const finishedAt = job.finishedAt && Number.isFinite(Date.parse(job.finishedAt)) ? new Date(job.finishedAt) : new Date();
         const latest = await client.query(
           `INSERT INTO emulator_images(package,repository,tag,digest,size_mb,builder_host_id,built_at,validation) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
            ON CONFLICT (repository,package) DO UPDATE SET tag=EXCLUDED.tag,digest=EXCLUDED.digest,size_mb=EXCLUDED.size_mb,
              builder_host_id=EXCLUDED.builder_host_id,built_at=EXCLUDED.built_at,validation=EXCLUDED.validation
            WHERE emulator_images.built_at <= EXCLUDED.built_at RETURNING digest`,
-          [job.package, repository, job.image.slice(repository.length + 1), job.digest, job.sizeMb ?? null, hostId, finishedAt, job.validation ?? null]);
+          [job.package, repository, tag, job.digest, job.sizeMb ?? null, hostId, finishedAt ?? new Date(), job.validation ?? null]);
         if (!latest.rowCount) return [];
         return createProfiles(client, box, job, repository);
       });

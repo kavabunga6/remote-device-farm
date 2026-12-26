@@ -2,13 +2,11 @@ import { useAccess } from './permissions';
 import { t } from './i18n';
 import { useEffect, useState } from 'react';
 import { api, type Profile } from './api';
-import { Icon } from './icons';
+import { AdminActionConfirm } from './AdminActionConfirm';
 import { UserManagement } from './UserManagement';
 import { ProfileModal } from './ProfileModal';
 import { AdminProfiles } from './AdminProfiles';
-import { useAdminDialog } from './useAdminDialog';
 import { useNotifications } from './notifications';
-import './AdminActionConfirm.css';
 
 type ProfileLink = { id: string };
 function profileLinkFromHash(): ProfileLink | null {
@@ -43,12 +41,10 @@ export function AdminTools({ section, profiles, allowLocalUsers, onRefresh }: { 
   const [actionBusy, setActionBusy] = useState(false);
   const { notify, notifyError } = useNotifications();
   const closeAction = () => { if (!actionBusy) setPendingAction(null); };
-  const dialogRef = useAdminDialog(Boolean(pendingAction), actionBusy, closeAction);
 
-  const confirmAction = async () => {
+  const confirmAction = async (dialog: HTMLDivElement | null) => {
     if (!pendingAction) return;
     if (actionBusy) return;
-    const dialog = dialogRef.current;
     setActionBusy(true);
     try {
       if (pendingAction.kind === 'delete-profile') { await api.deleteProfile(pendingAction.id); onRefresh(); notify({ kind: 'success', title: t('ui.925efb6367cf'), message: pendingAction.name }); }
@@ -69,17 +65,12 @@ export function AdminTools({ section, profiles, allowLocalUsers, onRefresh }: { 
       onDelete={profile => setPendingAction({ kind: 'delete-profile', id: profile.id, name: profile.name })}/>}
     {section === 'users' && <UserManagement allowLocalUsers={allowLocalUsers} onChanged={onRefresh} />}
     {can('profiles.manage') && activeEditor && <ProfileModal key={activeEditor === 'new' ? 'new' : activeEditor.id} current={activeEditor === 'new' ? null : activeEditor} onClose={closeEditor} onSaved={() => { closeEditor(); onRefresh(); }} />}
-    {pendingAction && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) closeAction(); }}>
-      <div ref={dialogRef} tabIndex={-1} className="modal confirm-modal admin-action-confirm" role="alertdialog" aria-modal="true" aria-labelledby="admin-action-heading" aria-describedby="admin-action-target admin-action-description" aria-busy={actionBusy}>
-        <header className="admin-action-heading"><span className="confirm-icon danger"><Icon name={pendingAction.kind === 'delete-profile' ? 'trash' : 'alert'} size={22}/></span><h2 id="admin-action-heading">{pendingAction.kind === 'delete-profile' ? t('ui.b745f551a951') : pendingAction.kind === 'disable-profile' ? t('ui.916399b78fa6') : t('ui.2289d3c906a0')}</h2></header>
-        <div className="admin-action-target" id="admin-action-target"><strong>{pendingAction.name || pendingAction.id}</strong>{pendingAction.name && <code>{pendingAction.id}</code>}</div>
-        <p id="admin-action-description">{pendingAction.kind === 'delete-profile'
-          ? t('ui.da17c1292d53')
-          : pendingAction.kind === 'disable-profile'
-            ? t('ui.5a5e29ae2076')
-            : t('ui.2869ee1fa949')}</p>
-        <div className="modal-actions"><button type="button" className="button outline" onClick={closeAction} disabled={actionBusy}>{t('ui.8fbe9b75cbdf')}</button><button type="button" className="button danger" onClick={() => void confirmAction()} disabled={actionBusy}>{actionBusy ? t('ui.7e4f3baf839f') : pendingAction.kind === 'delete-profile' ? t('ui.be99b1361201') : pendingAction.kind === 'disable-profile' ? t('ui.bb5bdd176cdf') : t('ui.b66927e0fc8e')}</button></div>
-      </div>
-    </div>}
+    {pendingAction && <AdminActionConfirm danger busy={actionBusy}
+      icon={pendingAction.kind === 'delete-profile' ? 'trash' : 'alert'}
+      heading={pendingAction.kind === 'delete-profile' ? t('ui.b745f551a951') : t('ui.916399b78fa6')}
+      target={<><strong>{pendingAction.name || pendingAction.id}</strong>{pendingAction.name && <code>{pendingAction.id}</code>}</>}
+      description={pendingAction.kind === 'delete-profile' ? t('ui.da17c1292d53') : t('ui.5a5e29ae2076')}
+      confirm={pendingAction.kind === 'delete-profile' ? t('ui.be99b1361201') : t('ui.bb5bdd176cdf')}
+      onClose={closeAction} onConfirm={confirmAction} />}
   </>;
 }

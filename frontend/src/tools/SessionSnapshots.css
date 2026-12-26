@@ -41,8 +41,11 @@
 .session-snapshots input[aria-invalid=true] + small { color: var(--danger); }
 .snapshot-row { border-top: 1px solid var(--ui-border); padding-top: .75rem; }
 .session-layout .info-panel .snapshot-row .icon-button { width: max(40px, 2.5rem); height: max(40px, 2.5rem); }
+.snapshot-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .25rem .75rem; }
+.snapshot-entry small { font-variant-numeric: tabular-nums; }
 .snapshot-row[role=alert] { color: var(--danger); }
 @container (max-width: 24rem) {
+  .snapshot-entry { grid-template-columns: minmax(0, 1fr); }
   .session-snapshots form, .snapshot-row[role=alert] { grid-template-columns: minmax(0, 1fr); gap: .625rem; }
   .session-snapshots form .button { grid-area: auto; }
 }

@@ -27,7 +27,6 @@ async function fixture(page: Page, occupied = false) {
   await page.goto('/');
   await page.getByRole('button', { name: 'Новая сессия', exact: true }).first().click();
   const modal = page.getByRole('dialog');
-  await modal.locator('#create-tab-settings').click();
   await openLaunchSection(modal, 'connection');
   await openLaunchSection(modal, 'storage');
   await expect(modal.getByRole('combobox', { name: 'Ключ ADB', exact: true })).toBeEnabled();
@@ -66,9 +65,9 @@ test('invalid storage keeps the reason visible when the settings section is clos
   await expect(launch).toBeDisabled();
   await modal.locator('.create-storage-section > summary').click();
   await expect(modal.locator('.create-launch-status')).toContainText('0,125');
-  await modal.locator('#create-tab-device').click();
+  await modal.locator('#create-settings-toggle').click();
   await modal.locator('.create-launch-status button').click();
-  await expect(modal.locator('#create-tab-settings')).toHaveAttribute('aria-selected', 'true');
+  await expect(modal.locator('.create-settings')).toHaveAttribute('open');
   await expect(card).toBeFocused();
   await expect(card).toBeInViewport();
   await card.fill('0.125');
@@ -94,7 +93,7 @@ test('settings expand on pointer and stay instant with the keyboard or reduced m
   expect(await duration()).toBe('0s');
 });
 
-test('privileged launch explains the node restriction from the settings tab', async ({ page }, testInfo) => {
+test('privileged launch explains the node restriction from the settings disclosure', async ({ page }, testInfo) => {
   await page.clock.install();
   const state = await fixture(page);
   const modal = page.getByRole('dialog');
@@ -119,9 +118,9 @@ test('privileged launch explains the node restriction from the settings tab', as
   await privileged.scrollIntoViewIfNeeded();
   await modal.screenshot({ path: testInfo.outputPath('privileged-blocker.png') });
   await footer.getByRole('button', { name: 'Что мешает запуску' }).click();
-  await expect(modal.locator('#create-tab-device')).toBeFocused();
+  await expect(modal.locator('#create-settings-toggle')).toBeFocused();
   await expect(modal.getByRole('region', { name: 'Проверка запуска', exact: true })).toContainText('Выключите Privileged-режим');
-  await modal.locator('#create-tab-settings').click();
+  await modal.locator('#create-settings-toggle').click();
   await privileged.uncheck();
   await expect(launch).toBeEnabled();
 });
@@ -173,7 +172,7 @@ test('reset is a button enabled only for changed resources, storage or arguments
   await expect(reset).toBeDisabled();
 });
 
-test('launch tabs preserve drafts and ADB selection with keyboard navigation', async ({ page }) => {
+test('launch settings preserve drafts and ADB selection with keyboard navigation', async ({ page }) => {
   const state = await fixture(page), modal = page.getByRole('dialog');
   const cpu = modal.getByLabel('CPU контейнера', { exact: true });
   const disk = modal.getByLabel('Раздел данных, ГБ', { exact: true });
@@ -181,48 +180,46 @@ test('launch tabs preserve drafts and ADB selection with keyboard navigation', a
   await cpu.fill('3');
   await disk.fill('24');
   await adb.selectOption('selected-key');
-  const options = modal.getByRole('tab', { name: 'Параметры запуска', exact: true });
-  await options.focus();
-  await page.keyboard.press('Home');
-  await expect(modal.getByRole('tab', { name: 'Устройство', exact: true })).toBeFocused();
-  await expect(modal.getByRole('tabpanel', { name: 'Устройство', exact: true })).toBeVisible();
+  const options = modal.locator('#create-settings-toggle');
+  await options.press('Enter');
+  await expect(options).toBeFocused();
+  await expect(modal.locator('.create-device-field')).toBeVisible();
   await expect(cpu).toBeHidden();
   await modal.getByRole('switch', { name: 'Ускорение GPU' }).check();
-  await modal.getByRole('tab', { name: 'Устройство', exact: true }).focus();
-  await page.keyboard.press('ArrowRight');
+  await options.press('Space');
   await expect(options).toBeFocused();
-  await expect(options).toHaveAttribute('aria-selected', 'true');
+  await expect(modal.locator('.create-settings')).toHaveAttribute('open');
   await expect(cpu).toHaveValue('3');
   await expect(disk).toHaveValue('24');
   await expect(adb).toHaveValue('selected-key');
   await expect(modal.locator('.create-connection-section')).toHaveAttribute('open');
-  const motion = await modal.locator('#create-panel-settings').evaluate(element => getComputedStyle(element).transitionDuration);
+  const motion = await modal.locator('.create-settings').evaluate(element => getComputedStyle(element, '::details-content').transitionDuration);
   expect(motion).toBe('0s');
-  await page.keyboard.press('ArrowLeft');
-  await expect(modal.locator('#create-tab-device')).toBeFocused();
-  await page.keyboard.press('End');
+  await options.press('Enter');
+  await expect(cpu).toBeHidden();
+  await options.press('Enter');
   await expect(options).toBeFocused();
   await modal.getByRole('button', { name: 'Запустить', exact: true }).click();
   await expect.poll(() => state.requests.length).toBe(1);
   expect(state.requests[0]).toMatchObject({ adbKeyId: 'selected-key', gpuMode: 'nvidia', launchOptions: { cpu: 3, diskGb: 24 } });
 });
 
-test('hidden tab controls are skipped by the dialog focus cycle', async ({ page }) => {
+test('collapsed controls are skipped by the dialog focus cycle', async ({ page }) => {
   await fixture(page); const modal = page.getByRole('dialog');
-  await modal.locator('#create-tab-device').click();
-  const settings = modal.locator('#create-panel-settings');
+  await modal.locator('#create-settings-toggle').click();
+  const settings = modal.locator('.create-launch-settings');
   const seen: string[] = [];
-  await modal.locator('#create-tab-device').focus();
+  await modal.locator('#create-settings-toggle').focus();
   for (let index = 0; index < 8; index++) {
     await page.keyboard.press('Tab');
     const location = await modal.evaluate(element => {
       const active = document.activeElement;
-      return { within: element.contains(active), hidden: Boolean(active?.closest('[hidden]')), id: active?.id || active?.tagName || '' };
+      return { within: element.contains(active), hidden: Boolean(active?.closest('[hidden],.create-launch-settings')), id: active?.id || active?.tagName || '' };
     });
-    expect(location.within).toBe(true);
+    expect(location.within, seen.join(',') + ' → ' + location.id).toBe(true);
     expect(location.hidden).toBe(false);
     seen.push(location.id);
   }
   await expect(settings).toBeHidden();
-  expect(seen).toContain('create-tab-device');
+  expect(seen).toContain('create-settings-toggle');
 });

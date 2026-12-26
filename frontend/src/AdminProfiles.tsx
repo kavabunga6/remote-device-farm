@@ -10,6 +10,7 @@ import { EmulatorCatalogDialog } from './EmulatorCatalogDialog';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, type Profile } from './api';
 import { Icon } from './icons';
+import { AdminSearch } from './AdminSearch';
 import { ProfileRow } from './ProfileRow';
 import { useDisclosureDismiss } from './useDisclosureDismiss';
 import { profileFacetLabel, profileFacetValue, UNKNOWN_FACET, type ProfileFacet } from './profile-catalog';
@@ -144,10 +145,8 @@ export function AdminProfiles({ profiles, onCreate, onEdit, onToggle, onDelete, 
     </div>
     <div className="admin-profiles-controls">
       <div className="admin-profiles-toolbar">
-        <label className="admin-profiles-search"><Icon name="search" size={17}/>
-          <input type="search" aria-label={t('ui.799525e87625')} placeholder={t('ui.3fe77c2e6713')} value={query}
-            onChange={event => { setQuery(event.target.value); setPage(0); }}/>
-        </label>
+        <AdminSearch className="admin-profiles-search" label={t('ui.799525e87625')} placeholder={t('ui.3fe77c2e6713')}
+          value={query} onChange={value => { setQuery(value); setPage(0); }}/>
         {renderFilter(FILTERS[0]!)}
         <label><span className="sr-only">{t('ui.f5ebb4335b88')}</span>
           <select aria-label={t('ui.f5ebb4335b88')} value={status} onChange={event => { setStatus(event.target.value as ProfileStatus | ''); setPage(0); }}>

@@ -4,6 +4,7 @@ import { getLocale, localizeText, t } from './i18n';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, type AgentCredential, type Host, type NodeOccupant, type NodeSettingsInput, type Profile } from './api';
 import { Icon } from './icons';
+import { AdminSearch } from './AdminSearch';
 import { useAdminDialog } from './useAdminDialog';
 import './NodeManagement.css';
 import './AdminAgents.css';
@@ -219,7 +220,7 @@ export function NodeManagement({ hosts, profiles = [], onRefresh }: { hosts: Hos
   const selected = hosts.find(host => host.id === selectedId);
   return <section id="adm-nodes" className="content-section admin-tools"><div className="section-heading"><div><h2>{t('ui.f3a46c2f2b5c')}</h2><p>{t('ui.ba757a7d2c9d')}</p></div><HeadingSlot slot="actions">{can('nodes.credentials') && <button className="button primary small" type="button" onClick={() => setConnectOpen(true)}><Icon name="plus" size={16} />{t('ui.6e43edf6aded')}</button>}</HeadingSlot></div>
     {hosts.length > 0 && <NodePoolSummary hosts={hosts} />}
-    {hosts.length > 1 && <div className="admin-filter-bar"><label className="admin-search"><Icon name="search" size={18} /><input aria-label={t('ui.f211301b5e9a')} value={nodeQuery} onChange={event => setNodeQuery(event.target.value)} placeholder={t('ui.621fad681f19')} /></label>{nodeNeedle && <button type="button" className="button outline small" onClick={() => setNodeQuery('')}>{t('ui.407f871778d3')}</button>}</div>}
+    {hosts.length > 1 && <div className="admin-filter-bar"><AdminSearch label={t('ui.f211301b5e9a')} placeholder={t('ui.621fad681f19')} value={nodeQuery} onChange={setNodeQuery}/>{nodeNeedle && <button type="button" className="button outline small" onClick={() => setNodeQuery('')}>{t('ui.407f871778d3')}</button>}</div>}
     {hosts.length && !visibleHosts.length ? <p className="agent-empty">{t('ui.1766b97ee90b')}</p> : null}
     {hosts.length ? <div className="node-overview-grid">{visibleHosts.map(host =>
       <HostCard key={host.id} host={host} canManage={can('nodes.manage')} className="node-overview" />

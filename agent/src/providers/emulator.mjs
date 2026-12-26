@@ -84,6 +84,7 @@ export class EmulatorProvider extends DeviceProvider {
   get nodeOps() {
     return {
       'virtual-device-status': () => this.control.virtualDeviceStatus(),
+      'virtual-device-usage': params => this.control.virtualDeviceUsage(params?.virtualDevice),
       'virtual-device-delete': params => this.withDiskChange(params?.virtualDevice,
         () => this.control.virtualDeviceDelete(params?.virtualDevice, params?.confirmId)),
       'set-policy': (params) => this.applyPolicy(params?.policy),

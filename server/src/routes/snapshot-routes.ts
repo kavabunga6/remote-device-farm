@@ -1,4 +1,5 @@
 import type { Express, Request, Response } from 'express';
+import { snapshotSizes } from '../android-disk-usage.js';
 import { incompatibleBoot, snapshotName } from '../android-boot.js';
 import { ApiError, route } from '../http-common.js';
 import { uiMessage } from '../messages.js';
@@ -40,10 +41,10 @@ export function registerSnapshotRoutes(app: Express, context: ServerContext) {
   }
 
   app.get('/api/sessions/:id/snapshots', requireAuth, route(async (req, res) => {
-    const { snapshots } = await send(req, res);
+    const { snapshots, snapshotSizes: sizes } = await send(req, res);
     if (!Array.isArray(snapshots) || snapshots.length > 5 || !snapshots.every(snapshotName) ||
         new Set(snapshots).size !== snapshots.length) throw unconfirmed();
-    res.json({ snapshots });
+    res.json({ snapshots, ...snapshotSizes(sizes, snapshots) });
   }));
 
   app.post('/api/sessions/:id/snapshots', requireAuth, route(async (req, res) => {

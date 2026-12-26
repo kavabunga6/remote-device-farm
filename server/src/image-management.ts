@@ -1,3 +1,4 @@
+import { rollbackImage, readRollbacks } from './image-rollback.js';
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { AgentHub } from './agent.js';
@@ -65,7 +66,10 @@ export class ImageManagement {
       UNION ALL SELECT 'prewarm',host_id,host_id,image FROM image_prewarm_jobs WHERE state IN ('queued','pulling')`)).rows;
     return rows as ImageUse[];
   }
-  async registryImages(db: DB = this.pool) {
+  rollback(input: unknown, authorize: Parameters<typeof rollbackImage>[3]) {
+    return rollbackImage(this.pool, this.registry, input, authorize);
+  }
+  async registryImages(db: DB = this.pool, includeRollbacks = false) {
     const settings = await readRegistrySettings(db);
     if (settings.mode !== 'builtin' || !settings.builtinAddress) return { supported: false, repository: null, items: [] as ManagedImage[], maintenance: false, blockers: [] as string[] };
     const repository = settings.builtinAddress + '/' + IMAGE_REPOSITORY;
@@ -74,7 +78,10 @@ export class ImageManagement {
     const refs = await this.uses(db);
     const completed = (await db.query("SELECT digest FROM emulator_image_job_receipts WHERE repository=$1 AND state='done' UNION SELECT digest FROM emulator_images WHERE repository=$1", [repository])).rows;
     const known = new Set(completed.map(row => row.digest));
+    const options = includeRollbacks && !inventory.maintenance
+      ? await readRollbacks(db, repository, inventory.items, refs.filter(ref => ref.kind === 'profile')) : undefined;
     const items: ManagedImage[] = inventory.items.map(item => ({
+      ...(options?.has(item.digest) ? { rollback: options.get(item.digest) } : {}),
       ...item, known: known.has(item.digest),
       uses: refs.filter(ref => imageMatches(ref.image, repository, item)).sort((a, b) => (a.kind + a.id).localeCompare(b.kind + b.id)), blockers: []
     }));

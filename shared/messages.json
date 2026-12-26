@@ -11519,6 +11519,26 @@
     "ru": "Не используется",
     "en": "Unused"
   },
+  "images.rollback": {
+    "ru": "Откатить сборку",
+    "en": "Roll back build"
+  },
+  "images.rollbackTitle": {
+    "ru": "Вернуть предыдущую сборку?",
+    "en": "Restore the previous build?"
+  },
+  "images.rollbackHint": {
+    "ru": "Профили перейдут на эту сборку при новых запусках. Работающие и сохранённые сессии не изменятся.",
+    "en": "New sessions for these profiles will use this build. Running and saved sessions will stay unchanged."
+  },
+  "images.rollbackBuild": {
+    "ru": "Проверенная сборка от {p0}",
+    "en": "Verified build from {p0}"
+  },
+  "images.rollbackDone": {
+    "ru": "Профили переведены на предыдущую сборку",
+    "en": "Profiles now use the previous build"
+  },
   "images.latest": {
     "ru": "Актуальная сборка",
     "en": "Current build"
@@ -15566,6 +15586,18 @@
   "boot.upgrade": {
     "ru": "Выберите узел с поддержкой снимков или отключите обе опции.",
     "en": "Select a node that supports snapshots or turn off both options."
+  },
+  "sessionStorage.used": {
+    "ru": "На диске {size}",
+    "en": "Disk usage {size}"
+  },
+  "sessionStorage.included": {
+    "ru": "из них снимки {size}",
+    "en": "including {size} in snapshots"
+  },
+  "sessionStorage.measured": {
+    "ru": "Замер {time}",
+    "en": "Measured {time}"
   },
   "boot.mode": {
     "ru": "Способ запуска",

@@ -3,7 +3,7 @@ import { t, localizeText } from './i18n';
 import { permissionCatalog, permissionLabel, roleLabel, togglePermission, useAccess, type AccessRole } from './permissions';
 import { roleApi } from './roles-api';
 import { Icon } from './icons';
-import { useAdminDialog } from './useAdminDialog';
+import { AdminActionConfirm } from './AdminActionConfirm';
 import { useNotifications } from './notifications';
 import './RoleManagement.css';
 import { HeadingSlot } from './HeadingSlot';
@@ -18,7 +18,6 @@ export function RoleManagement({ onChanged }: { onChanged: () => void }) {
  const [busy, setBusy] = useState(false), [removing, setRemoving] = useState<AccessRole | null>(null);
  const [deleteError, setDeleteError] = useState('');
  const closeDelete = () => { if (!busy) setRemoving(null); };
- const dialog = useAdminDialog(Boolean(removing), busy, closeDelete);
  const current = roles.find(role => role.id === selected);
  const locked = current?.builtin === 'admin' || !can('roles.manage');
  const choose = (role: AccessRole | null) => { setSelected(role?.id ?? null); setName(role?.name ?? ''); setPermissions(role?.permissions ?? []); setError(''); };
@@ -79,6 +78,8 @@ export function RoleManagement({ onChanged }: { onChanged: () => void }) {
    </form>
   </div>}
   {loading && error && <p className="inline-error" role="alert">{localizeText(error)}</p>}
-  {removing && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) closeDelete(); }}><div className="modal confirm-modal" ref={dialog} tabIndex={-1} role="alertdialog" aria-modal="true" aria-labelledby="role-delete-heading"><h2 id="role-delete-heading">{t('roles.delete')}</h2><p>{t('roles.deleteDescription', { p0: roleLabel(removing) })}</p>{deleteError && <p className="inline-error" role="alert">{localizeText(deleteError)}</p>}<div className="role-editor-actions"><button type="button" className="button outline" disabled={busy} onClick={closeDelete}>{t('ui.8fbe9b75cbdf')}</button><button type="button" className="button danger" disabled={busy} onClick={() => void remove()}>{t('roles.delete')}</button></div></div></div>}
+  {removing && <AdminActionConfirm danger icon="trash" heading={t('roles.delete')}
+    description={t('roles.deleteDescription', { p0: roleLabel(removing) })} error={deleteError}
+    busy={busy} confirm={t('roles.delete')} onClose={closeDelete} onConfirm={remove} />}
  </section>;
 }

@@ -30,13 +30,20 @@ for dir in "$root"/rdf_*; do
       if [[ -L "$file" || ! -f "$file" || ! -s "$file" ]]; then state=partial; break; fi
     done
   fi
-  printf '%s %s\\n' "$state" "$name"
+  bytes=""
+  if [[ "$state" == complete && "\${1:-}" == 1 ]]; then
+    # Allocation is optional telemetry. Keep it out of mutation and verification paths.
+    if usage=$(timeout -k 0.1 0.35 du -sx -B1 -- "$dir" 2>/dev/null); then
+      bytes=" \${usage%%[[:space:]]*}"
+    fi
+  fi
+  printf '%s %s%s\\n' "$state" "$name" "$bytes"
 done
 `;
 
-async function inventory(docker, id, budget) {
+async function inventory(docker, id, budget, includeSizes = false) {
   const consoleText = await runSnapshotConsole(docker, id, { action: 'list' }, budget(5000));
-  const result = await execInContainer(docker, id, ['bash', '-c', READ_INDEX], [], budget(4000), 1024);
+  const result = await execInContainer(docker, id, ['bash', '-c', READ_INDEX, 'rdf-index', includeSizes ? '1' : '0'], [], budget(4000), 1024);
   if (result.exitCode !== 0 || result.truncated) throw new Error('snapshot_unconfirmed');
   const [free, mode, ...rows] = result.stdout.trimEnd().split('\n');
   const freeKiB = Number(free);
@@ -48,15 +55,20 @@ async function inventory(docker, id, budget) {
   const listed = new Set([...consoleText.matchAll(/(?<![A-Za-z0-9_-])rdf_([A-Za-z0-9_-]+)/g)].map(m => m[1]));
   const reserved = new Set(listed);
   const names = [];
+  const sizes = [];
   for (const row of rows) {
-    const [state, name, extra] = row.split(' ');
-    if (extra !== undefined || !['complete', 'partial'].includes(state) || !validSnapshotName(name)) {
+    const [state, name, used, extra] = row.split(' ');
+    if (extra !== undefined || (used !== undefined && (!includeSizes || !/^\d+$/.test(used) ||
+        !Number.isSafeInteger(Number(used)))) || !['complete', 'partial'].includes(state) || !validSnapshotName(name)) {
       throw new Error('snapshot_unconfirmed');
     }
     reserved.add(name);
-    if (state === 'complete' && listed.has(name)) names.push(name);
+    if (state === 'complete' && listed.has(name)) {
+      names.push(name);
+      if (used !== undefined) sizes.push([name, Number(used)]);
+    }
   }
-  return { names: names.sort(), reserved, freeKiB, mode };
+  return { names: names.sort(), reserved, freeKiB, mode, sizes };
 }
 
 async function writer(control, { sessionId, containerId, virtualDevice }) {
@@ -89,8 +101,8 @@ export async function androidSnapshots(control, request, signal) {
   };
   const { docker } = control;
   const { id, requiredKiB } = await writer(control, request);
-  const { names, reserved, freeKiB, mode } = await inventory(docker, id, budget);
-  if (action === 'list') return { snapshots: names };
+  const { names, reserved, freeKiB, mode, sizes } = await inventory(docker, id, budget, action === 'list');
+  if (action === 'list') return { snapshots: names, ...(sizes.length && { snapshotSizes: Object.fromEntries(sizes) }) };
   if (action === 'save') {
     if (mode === 'readonly') throw new Error('snapshot_unavailable');
     if (names.includes(name)) throw new Error('snapshot_exists');

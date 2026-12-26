@@ -60,6 +60,7 @@ export async function hostInfo(docker, config) {
     cpuThreads: Number.isSafeInteger(info?.NCPU) ? info.NCPU : null,
     memoryTotalBytes: Number.isSafeInteger(info?.MemTotal) ? info.MemTotal : null,
     ...await probeGpuReadiness(info, config.driDevice),
+    androidDiskUsage: Boolean(config.trustedPrefixes?.[0]),
     androidSnapshots: kvm && Boolean(config.trustedPrefixes?.[0]),
     kvm,
   };

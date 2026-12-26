@@ -1,3 +1,4 @@
+import { ImageBuildWorker } from '../src/image-build-worker.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
@@ -194,5 +195,74 @@ test('immutable references through an old registry hostname remain associated an
     assert.equal(plan.items[0].uses[0].id, 'alias'); await f.manager.enqueue({ ...input, token: plan.token }, null); await f.manager.poll(); await f.manager.poll();
     assert.equal((await f.db.query("SELECT enabled FROM profiles WHERE id='alias'")).rows[0].enabled, false);
     await assert.rejects(f.db.query("UPDATE profiles SET enabled=true WHERE id='alias'"), /image_removed/);
+  } finally { await f.close(); }
+});
+
+test('rollback pins only confirmed profiles and rejects stale or unsafe operations atomically', async () => {
+  const f = await fixture();
+  try {
+    const validation = { version: 1, checks: { off: { bootCompleted: true, adbSecure: true, unauthorizedAdb: true, rendererVerified: true, deviceVerified: true, resourcesVerified: true } } };
+    const actor = { id: 'f3599999-0000-4444-8111-ffffffffffff', username: 'admin' };
+    await f.db.query("INSERT INTO users(id,provider,subject,username,display_name,role) VALUES($1,'local','builder-test','builder-test','Builder','admin')", [actor.id]);
+    const pkg = 'system-images;android-36.1;google_apis;x86_64';
+    f.inventory.forEach(item => { item.package = pkg; item.tags = item.digest === B ? ['a'] : []; });
+    const worker = new ImageBuildWorker(f.pool, f.hub as any);
+    const job = (id: string, digest: string, day: number) => ({
+      id, state: 'done' as const, package: pkg, image: repo + ':a', digest, validation, profiles: [{ id: 'a' }], finishedAt: new Date(2026, 0, day).toISOString(),
+    });
+    const old = job('old', A, 1), fresh = job('new', B, 2);
+    // Simulate old receipts without runtime evidence, then a matching proof from the same builder.
+    await f.db.query("INSERT INTO emulator_image_job_receipts(host_id,job_id,state,repository,package,digest) VALUES('node','old','done',$1,$2,$3)", [repo,pkg,A]);
+    const original = repo + ':a@' + B, target = repo + ':a@' + A;
+    await f.profile('a',original); await f.profile('b',repo + ':a'); await f.profile('other', repo + ':another@' + B);
+    await worker.recordJobs([fresh], 'node');
+    const plan = async () => (await f.manager.registryImages(f.pool, true)).items.find(item => item.digest === B)?.rollback;
+    assert.equal(await plan(), undefined);
+    await worker.recordJobs([{ ...old, digest: C }], 'node');
+    assert.equal(await plan(), undefined);
+    await worker.recordJobs([old], 'node');
+    const preview = await plan(); assert.ok(preview);
+    assert.deepEqual(preview.profiles, ['a','b']);
+    const request = { digest: B, token: preview.token };
+    const authorize = async () => actor;
+    const run = () => f.manager.rollback(request, authorize);
+    const state = async () => (await f.db.query("SELECT image FROM profiles WHERE id IN ('a','b','other') ORDER BY id")).rows.map(row => row.image);
+    const before = await state();
+    for (const invalid of [null, [], { ...request, token: '' }, { ...request, digest: 'bad' }, { ...request, force: true }]) {
+      await assert.rejects(f.manager.rollback(invalid, authorize), { code: 'invalid' });
+    }
+    await assert.rejects(f.manager.rollback(request, async () => { throw new Error('revoked'); }), /revoked/);
+    let seed = 271828;
+    for (let i = 0; i < 24; i++) {
+      seed = (seed * 16807) % 2147483647;
+      const op = seed % 5;
+      if (op === 0) f.inventory[0].digest = C;
+      if (op === 1) await f.db.query("UPDATE profiles SET name='changed' WHERE id='a'");
+      if (op === 2) await f.db.query("INSERT INTO image_removals(repository,digest) VALUES ($1,$2)",[repo,A]);
+      if (op === 3) await f.db.query("INSERT INTO image_cleanup_jobs(id,scope,payload) VALUES(gen_random_uuid(),'registry','{}')");
+      if (op === 4) await f.db.query("UPDATE registry_settings SET mode='external'");
+      await assert.rejects(run(), { code: 'changed' });
+      assert.deepEqual(await state(), before);
+      f.inventory[0].digest = A;
+      await f.db.exec("UPDATE profiles SET name='a' WHERE id='a'; DELETE FROM image_removals; DELETE FROM image_cleanup_jobs; UPDATE registry_settings SET mode='builtin'");
+    }
+    // A competing confirmation commits while this one is still waiting for its inventory.
+    const inventory = f.registry.inventory;
+    f.registry.inventory = async () => {
+      const result = await inventory();
+      await f.db.query("UPDATE profiles SET image=$1 WHERE id='a'", [target]);
+      return result;
+    };
+    await assert.rejects(run(), { code: 'changed' });
+    f.registry.inventory = inventory;
+    await f.db.query("UPDATE profiles SET image=$1 WHERE id='a'", [original]);
+    await assert.rejects(f.manager.rollback(request, async () => ({ ...actor, id: 'not-a-uuid' })));
+    assert.deepEqual(await state(), before);
+    assert.deepEqual(await run(), { digest: A, updated: ['a','b'] });
+    assert.deepEqual(await state(), [target,target,repo + ':another@' + B]);
+    assert.equal(await plan(), undefined);
+    await assert.rejects(run(), { code: 'changed' });
+    assert.equal((await f.db.query("SELECT digest FROM emulator_images WHERE package=$1", [pkg])).rows[0].digest,B);
+    assert.equal((await f.db.query("SELECT * FROM audit_events WHERE action='emulator_image.rolled_back'")).rows.length,1);
   } finally { await f.close(); }
 });

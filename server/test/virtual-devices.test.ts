@@ -334,8 +334,10 @@ test('save from ordinary session, keep through relaunch, erase only on an explic
     assert.equal((await db.query('SELECT session_id FROM host_slots')).rows[0]?.session_id, second);
     await request(path + '/start', 'POST', {}, 409);
     await request('!sessions/' + second, 'DELETE', decide(second, 'save'), 409);
+    await db.query("UPDATE virtual_devices SET disk_usage=$1 WHERE id=$2", [{ snapshots: [{ name: 'discarded' }] }, saved.id]);
     controls.acknowledge = true;
     await context.hub.releaseSession(second);
+    assert.equal((await db.query('SELECT disk_usage FROM virtual_devices WHERE id=$1', [saved.id])).rows[0]?.disk_usage, null);
     assert.deepEqual(controls.deleted, [disk.id, disk.id]);
     assert.equal((await request(path)).persistent, false);
     assert.equal((await request(path)).state, 'off');
@@ -586,5 +588,52 @@ test('opt-in snapshots travel through the queue and keep the original GPU but ne
       await request('!sessions/' + last, 'DELETE', decide(last, 'save'), 202);
       await context.hub.releaseSession(last);
     }
+  } finally { await f.close(); }
+});
+
+test('disk metering is lazy, single-flight and a late result cannot cross a restart', async () => {
+  const f = await fixture();
+  const { request, db, context } = f;
+  try {
+    const device = await request('', 'POST', phone, 201);
+    const path = '/' + device.id;
+    const run = async () => {
+      const session = (await request(path + '/start', 'POST', {}, 202)).requestId;
+      await f.dispatch();
+      await db.query("UPDATE sessions SET state='running' WHERE id=$1", [session]);
+      await request('!sessions/' + session, 'DELETE', decide(session, 'save'), 202);
+      await context.hub.releaseSession(session);
+    };
+    await run();
+    assert.equal((await request(path)).storage, undefined);
+    await db.query(`UPDATE hosts SET metrics='{"androidDiskUsage":true,"androidHardwareModels":true}' WHERE id='node'`);
+    const data = { usedBytes: 7168, snapshotBytes: 2048, quickBootBytes: 512, snapshots: [{ name: 'one', usedBytes: 1536 }] };
+    let reads = 0;
+    let resume!: () => void;
+    const gate = new Promise<void>(resolve => { resume = resolve; });
+    const baseCommand = context.hub.command;
+    context.hub.command = async (host, id, action, params) => {
+      if (action !== 'virtual-device-usage') return baseCommand(host, id, action, params);
+      assert.equal(host, 'node');
+      assert.deepEqual(params.virtualDevice, { id: device.id, ownerId: OWNER, imageDigest: digest });
+      if (++reads === 1) await gate;
+      return { storage: data };
+    };
+    for (let i = 0; i < 3; i++) assert.equal((await request(path)).storage, undefined);
+    assert.equal(reads, 1);
+    await run();
+    resume();
+    // Allow the database write for the first lease to finish before checking.
+    await new Promise(resolve => setImmediate(resolve));
+    const result = await db.query('SELECT disk_usage FROM virtual_devices WHERE id=$1', [device.id]);
+    assert.equal(result.rows[0]?.disk_usage, null);
+    let response = await request(path);
+    for (let i = 0; !response.storage && i < 4; i++) response = await request(path);
+    assert.equal(response.storage.usedBytes, data.usedBytes);
+    assert.ok(Date.parse(response.storage.measuredAt));
+    await request(path);
+    assert.equal(reads, 2);
+    f.as(OTHER);
+    assert.deepEqual((await request()).devices, []);
   } finally { await f.close(); }
 });

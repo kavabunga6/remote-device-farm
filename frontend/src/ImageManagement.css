@@ -32,16 +32,13 @@ button.image-summary-item:hover,button.image-summary-item[aria-pressed=true]{col
 .image-summary-item[aria-pressed=true]>svg{color:var(--accent)}
 .image-summary-item strong{font-size:inherit;font-weight:650;font-variant-numeric:tabular-nums;color:var(--ui-text)}
 .image-summary-hint{font-size:inherit;font-variant-numeric:tabular-nums;color:var(--ui-muted)}
-.image-controls{display:grid;grid-template-columns:minmax(0,1fr) minmax(9rem,.25fr) minmax(9rem,.2fr);gap:8px;min-width:0}
+.image-controls{--admin-filter-height:2.25rem;display:grid;grid-template-columns:minmax(0,1fr) minmax(9rem,.25fr) minmax(9rem,.2fr);gap:8px;min-width:0}
 .image-controls.has-node{grid-template-columns:minmax(8rem,.23fr) minmax(0,1fr) minmax(9rem,.25fr) minmax(9rem,.2fr)}
 .image-controls>label{display:block;min-width:0}
-.image-management :is(.image-controls input,.image-controls select,.image-policy-field input){box-sizing:border-box;min-width:0;width:100%;height:2.25rem;min-height:2.25rem;margin:0;padding:.375rem .625rem;border:1px solid var(--ui-border);border-radius:7px;background-color:var(--ui-inset);color:var(--ui-text);font:inherit;font-size:.8125rem;line-height:1.4}
+.image-management :is(.image-controls select,.image-policy-field input){box-sizing:border-box;min-width:0;width:100%;height:2.25rem;min-height:2.25rem;margin:0;padding:.375rem .625rem;border:1px solid var(--ui-border);border-radius:7px;background-color:var(--ui-inset);color:var(--ui-text);font:inherit;font-size:.8125rem;line-height:1.4}
 .image-management .image-controls select{padding-inline-end:2.5rem}
 .image-management input::placeholder{color:var(--ui-muted)}
 .image-management input:disabled,.image-management select:disabled{opacity:.6;cursor:not-allowed}
-.image-search-control{position:relative;min-width:0}
-.image-search-control>svg{position:absolute;inset-inline-start:.75rem;top:50%;transform:translateY(-50%);pointer-events:none;color:var(--ui-muted)}
-.image-management .image-search-control input{padding-inline-start:2.25rem}
 .image-inventory-list{display:grid;gap:.5rem;min-width:0}
 .image-selection{display:flex;align-items:center;gap:12px;min-width:0;min-height:2.25rem;padding:2px 0}
 .image-selection-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;min-width:0;width:100%}

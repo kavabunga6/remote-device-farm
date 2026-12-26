@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { StoredImage } from './image-maintenance-client.js';
 export const validDigest = (value: unknown): value is string => typeof value === 'string' && /^sha256:[a-f0-9]{64}$/.test(value);
 export interface ImageUse { kind: string; id: string; name: string; image: string }
-export interface ManagedImage extends StoredImage { uses: ImageUse[]; blockers: string[]; known: boolean }
+export interface ManagedImage extends StoredImage { rollback?: import('./image-rollback.js').Rollback; uses: ImageUse[]; blockers: string[]; known: boolean }
 export interface CleanupPolicy { registryEnabled: boolean; registryKeep: number; registryDays: number; cacheEnabled: boolean; cacheDays: number; cacheMaxGb: number; intervalHours: number }
 export const defaultPolicy: CleanupPolicy = { registryEnabled: false, registryKeep: 3, registryDays: 30, cacheEnabled: false, cacheDays: 30, cacheMaxGb: 0, intervalHours: 24 };
 export function imageMatches(image: string, repository: string, item: Pick<StoredImage, 'digest' | 'tags'>): boolean {

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { api } from '../api';
+import { api, type SnapshotInventory } from '../api';
+import { storageSize } from '../SavedSessionUsage';
 import { t } from '../i18n';
 import { Icon } from '../icons';
 import { SnapshotName, validSnapshotName } from '../SnapshotName';
@@ -8,7 +9,8 @@ import './SessionSnapshots.css';
 export function SessionSnapshots({ sessionId, active }: { sessionId: string; active: boolean }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
-  const [entries, setEntries] = useState<string[]>();
+  const [inventory, setInventory] = useState<SnapshotInventory>();
+  const entries = inventory?.snapshots;
   const [error, setError] = useState('');
   const [reading, setReading] = useState(false);
   const [writing, setWriting] = useState(false);
@@ -23,10 +25,10 @@ export function SessionSnapshots({ sessionId, active }: { sessionId: string; act
     const { signal } = controller;
     setReading(true);
     api.snapshots(sessionId, signal).then(result => {
-      if (!signal.aborted) setEntries(result.snapshots);
+      if (!signal.aborted) setInventory(result);
     }, cause => {
       if (signal.aborted) return;
-      setEntries(undefined);
+      setInventory(undefined);
       setError(cause.message);
     }).finally(() => { if (!signal.aborted) setReading(false); });
     return () => controller.abort();
@@ -65,7 +67,10 @@ export function SessionSnapshots({ sessionId, active }: { sessionId: string; act
           onClick={() => { setError(''); setRevision(value => value + 1); }}>{t('ui.603e460bf59c')}</button>
       </div>}
       {entries?.map(entry => <div key={entry} className="snapshot-row">
-        <bdi dir="ltr">{entry}</bdi>
+        <div className="snapshot-entry">
+          <bdi dir="ltr">{entry}</bdi>
+          <small>{storageSize(inventory?.snapshotSizes?.[entry])}</small>
+        </div>
         <button type="button" className="icon-button danger-icon" aria-label={t('ui.be99b1361201') + ' ' + entry}
           title={t('ui.be99b1361201')} disabled={busy} onClick={() => void change('delete', entry)}><Icon name="trash" size={17}/></button>
       </div>)}

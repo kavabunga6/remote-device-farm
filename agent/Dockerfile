@@ -30,6 +30,7 @@ RUN groupadd --gid 10001 rdf \
 
 LABEL remote-device-farm.packet-capture="1"
 LABEL remote-device-farm.network-proxy="1"
+LABEL remote-device-farm.disk-usage-reader="1"
 
 WORKDIR /app
 COPY package*.json ./

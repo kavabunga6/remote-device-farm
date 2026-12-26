@@ -3026,6 +3026,61 @@ paths:
                 $ref: "#/components/schemas/Error"
       operationId: getAdminImagemanagementRegistry
       x-permission: images.view
+  /api/admin/image-management/rollback:
+    post:
+      tags: [ Emulator images ]
+      summary: Pin matching profiles to the previous verified built-in registry build
+      description: "Requires images.build. Use the current digest and its latest rollback token. A stale selection cannot change profiles. Running sessions, saved disks and published tags are unchanged."
+      operationId: postAdminImagemanagementRollback
+      x-permission: images.build
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                digest:
+                  type: string
+                  pattern: "^sha256:[a-f0-9]{64}$"
+                token:
+                  type: string
+                  pattern: "^[a-f0-9]{64}$"
+              required: [ digest, token ]
+      responses:
+        "200":
+          description: The restored digest and updated profile IDs
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  digest:
+                    type: string
+                  updated:
+                    type: array
+                    items:
+                      type: string
+                required: [ digest, updated ]
+        "403":
+          description: Missing image build permission
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Stale preview, missing build or conflicting registry maintenance
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Request rejected
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /api/admin/image-management/cache/{hostId}:
     get:
       tags: [ Emulator images ]
@@ -4572,6 +4627,11 @@ paths:
                     uniqueItems: true
                     items:
                       $ref: "#/components/schemas/AndroidSnapshotName"
+                  snapshotSizes:
+                    type: object
+                    description: Allocated bytes by listed snapshot name. Missing values are unknown.
+                    maxProperties: 5
+                    additionalProperties: { type: integer, format: int64, minimum: 0 }
         default:
           description: Session unavailable or access denied.
           content:
@@ -5542,6 +5602,29 @@ components:
       description: >
         An explicit data decision is available to the owner while running. Temporary data expires
         with the lease unless saved. Saved data is retained unless explicitly discarded.
+    AndroidDiskUsage:
+      type: object
+      description: >
+        Allocated bytes on the stopped volume. The first read may start a background
+        measurement. Missing data means unknown. A measurement is scoped to one
+        disk and one launch, and is never a guarantee of snapshot availability.
+      required: [ usedBytes, snapshotBytes, quickBootBytes, measuredAt ]
+      properties:
+        usedBytes: { type: integer, format: int64, minimum: 0, description: Allocated disk blocks including snapshots. }
+        snapshotBytes: { type: integer, format: int64, minimum: 0, description: All snapshot data including Quick Boot and partial files. }
+        quickBootBytes: { type: integer, format: int64, minimum: 0 }
+        measuredAt: { type: string, format: date-time }
+        snapshots:
+          type: array
+          description: Named directories only. Requires sessions.create and sessions.control.
+          maxItems: 5
+          items:
+            type: object
+            required: [ name, usedBytes ]
+            properties:
+              name:
+                $ref: "#/components/schemas/AndroidSnapshotName"
+              usedBytes: { type: integer, format: int64, minimum: 0 }
     VirtualDevice:
       type: object
       required: [ id, name, profileId, profileName, androidVersion, hostId, persistent, model, state, sessionId, requestId, queueState, errorCode ]
@@ -5557,6 +5640,8 @@ components:
         persistent: { type: boolean }
         quickBoot: { type: boolean, description: Supports opt-in Quick Boot. A usable snapshot is not guaranteed. }
         snapshots: { type: boolean, description: Named snapshots enabled. }
+        storage:
+          $ref: "#/components/schemas/AndroidDiskUsage"
         model: { type: string, nullable: true, enum: [ phone-hd, phone-fhd, phone-qhd ] }
         display:
           $ref: "#/components/schemas/AndroidDisplay"
@@ -8285,6 +8370,22 @@ components:
     getAdminImagemanagementRegistryResponseItemsItem:
       type: object
       properties:
+        rollback:
+          type: object
+          description: Available for profiles using the latest build when a compatible previous build is present.
+          properties:
+            digest:
+              type: string
+            builtAt:
+              type: string
+              format: date-time
+            profiles:
+              type: array
+              items:
+                type: string
+            token:
+              type: string
+          required: [ digest, builtAt, profiles, token ]
         digest:
           type: string
         id:

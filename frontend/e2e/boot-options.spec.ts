@@ -75,7 +75,7 @@ for (const theme of ['light', 'dark']) {
     const opts = modal.locator('.create-boot-section');
     const open = async () => {
       await page.getByRole('button', { name: 'Новая сессия', exact: true }).first().click();
-      await modal.locator('#create-tab-settings').click();
+      await modal.locator('#create-settings-toggle').click();
       await expect(opts).not.toHaveAttribute('open');
       await opts.locator('summary').click();
       await expect(opts.locator('input:checked')).toHaveCount(0);

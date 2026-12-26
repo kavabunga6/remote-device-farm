@@ -52,6 +52,7 @@ test('image management API enforces independent view, node, settings, cleanup an
     assert.equal((await request('/registry', 'GET', undefined, '')).status, 401);
     for (const path of ['/registry', '/policy', '/jobs']) assert.equal((await request(path)).status, 200);
     assert.equal((await request('/cache/node')).status, 403);
+    assert.equal((await request('/rollback', 'POST', {})).status, 403);
     assert.equal((await request('/preview', 'POST', { scope: 'cache', action: 'retention', hostId: 'node' })).status, 403);
     assert.equal((await request('/preview', 'POST', { scope: 'registry', action: 'retention' })).status, 200);
     assert.equal((await request('/jobs', 'POST', { scope: 'registry', action: 'delete' })).status, 403);

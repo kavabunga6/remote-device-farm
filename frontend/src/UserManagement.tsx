@@ -6,6 +6,7 @@ import { getLocale, localizeText, t } from './i18n';
 import { useEffect, useState } from 'react';
 import { api, type AdminUser } from './api';
 import { Icon } from './icons';
+import { AdminSearch } from './AdminSearch';
 import { HeadingSlot } from './HeadingSlot';
 import { useAdminDialog } from './useAdminDialog';
 import { useNotifications } from './notifications';
@@ -132,7 +133,7 @@ export function UserManagement({ allowLocalUsers, onChanged }: { allowLocalUsers
     </div>
     {can('roles.view') && roles.length > 0 && <RegistrationSettings roles={roles}/>}
     {users.length > 0 && <div className="admin-filter-bar">
-      <label className="admin-search"><Icon name="search" size={18} /><input aria-label={t('ui.b8bcabd66839')} value={query} onChange={event => setQuery(event.target.value)} placeholder={t('ui.477c5ac57267')} /></label>
+      <AdminSearch label={t('ui.b8bcabd66839')} placeholder={t('ui.477c5ac57267')} value={query} onChange={setQuery}/>
       {companies.length > 0 && <select aria-label={t('ui.64d92044a1ff')} value={companyFilter} onChange={event => setCompanyFilter(event.target.value)}><option value="">{t('ui.a3cc5e58235f')}</option>{companies.map(value => <option key={value} value={value}>{value}</option>)}</select>}
       {jobs.length > 0 && <select aria-label={t('ui.65e47aff6622')} value={jobFilter} onChange={event => setJobFilter(event.target.value)}><option value="">{t('ui.9b92007123a5')}</option>{jobs.map(value => <option key={value} value={value}>{value}</option>)}</select>}
       <div className="role-pills" role="group" aria-label={t('ui.ebd4563f5ac7')}>{([['', t('ui.d8c315182fcb'), users.length], ...roleChoices] as const).map(([value, label, count]) => <button key={value} type="button" className="role-pill" aria-pressed={roleFilter === value} onClick={() => setRoleFilter(value)}>{label} <b>{count}</b></button>)}</div>

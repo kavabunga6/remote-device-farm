@@ -128,7 +128,6 @@
 .admin-profiles-controls{border-radius:16px}
 .admin-profiles-filters label>span{font-size:.6875rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
 
-.admin-filter-bar .admin-search{flex:1 1 16rem;min-width:14rem}
 :root:not([data-effective-theme="dark"]){--state-online-bg:#d1fae5;--state-disabled-bg:#e8edf4;--state-offline-bg:#fee2e2}
 
 /* State colour fades into the card: keep the state background-color, overlay a gradient image. */

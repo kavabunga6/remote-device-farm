@@ -33,7 +33,7 @@ export async function discardStoppedDisk(pool: Pool, hub: Pick<AgentHub, 'comman
 export async function forgetDiscardedDisk(client: PoolClient, disk: Disposal) {
   const where = ' WHERE id=$1 AND request_id=$2 AND disk_id=$3';
   const reset = disk.removeCard ? 'DELETE FROM virtual_devices'
-    : 'UPDATE virtual_devices SET disk_id=NULL,pinned_image=NULL,host_id=initial_host_id';
+    : 'UPDATE virtual_devices SET disk_id=NULL,pinned_image=NULL,disk_usage=NULL,host_id=initial_host_id';
   const result = await client.query(reset + where, [disk.deviceId, disk.sessionId, disk.diskId]);
   if (!result.rowCount) throw deviceConflict();
   if (!disk.removeCard) {

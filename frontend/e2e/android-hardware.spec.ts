@@ -41,8 +41,7 @@ for (const theme of ['light', 'dark']) for (const width of [390, 1366]) {
     await page.getByRole('button', { name: busy ? 'Встать в очередь' : 'Новая сессия', exact: true }).first().click();
     const modal = page.getByRole('dialog');
     const device = modal.getByRole('combobox', { name: 'Устройство', exact: true });
-    const settings = modal.locator('#create-tab-settings');
-    const deviceTab = modal.locator('#create-tab-device');
+    const settings = modal.locator('#create-settings-toggle');
     const resources = modal.locator('.create-resources-section > summary');
     const screen = modal.locator('.create-display');
     const screenToggle = screen.locator('summary');
@@ -112,7 +111,7 @@ for (const theme of ['light', 'dark']) for (const width of [390, 1366]) {
     await screenToggle.click();
     await expect(field('width')).toBeHidden();
     await expect(submit).toBeDisabled();
-    await deviceTab.click();
+    await settings.click();
     await modal.locator('.create-launch-blocker button').click();
     await expect(field('width')).toBeFocused();
     await expect(field('width')).toHaveValue('319');
@@ -132,11 +131,11 @@ for (const theme of ['light', 'dark']) for (const width of [390, 1366]) {
     await field('guestCores').fill('1');
 
     await field('dpi').fill('360');
-    await deviceTab.click();
+    await settings.click();
     await device.selectOption('tablet');
     await settings.click();
     await expectValues(tablet.displayDefaults);
-    await deviceTab.click();
+    await settings.click();
     await device.selectOption('legacy');
     await expect(screen).toHaveCount(0);
     await device.selectOption('phone');
@@ -156,7 +155,7 @@ for (const theme of ['light', 'dark']) for (const width of [390, 1366]) {
     await modal.screenshot({ path: testInfo.outputPath('display-' + theme + '-' + width + '.png') });
     await screenToggle.click();
     await expect(field('dpi')).toBeHidden();
-    await deviceTab.click();
+    await settings.click();
     await expect(modal.locator('.create-profile-meta')).toContainText(display.width + ' × ' + display.height + ' · ' + display.dpi + ' DPI');
     const posted = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/api/' + endpoint));
     await modal.getByRole('button', { name: busy ? 'Встать в очередь' : 'Запустить', exact: true }).click();

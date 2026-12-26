@@ -41,7 +41,7 @@ export function cleanAgentMetrics(input: unknown): Record<string, unknown> {
   const numbers = ['cpuCores', 'cpuThreads', 'cpuPhysicalCores', 'memoryTotalMb',
     'memoryFreeMb', 'memoryAvailableMb', 'diskFreeGb', 'diskTotalGb',
     'maxNodeSlots', 'dynamicSlotLimit', 'cpuAllocatableCores', 'memoryAllocatableMb', 'agentCpuLimitCores', 'agentMemoryLimitMb'];
-  const booleans = ['kvm', 'nvidiaGpuAvailable', 'driGpuAvailable', 'gpuPresent', 'privilegedEmulatorsAllowed', 'androidHardwareModels', 'androidCustomDisplay', 'androidSnapshots'];
+  const booleans = ['kvm', 'nvidiaGpuAvailable', 'driGpuAvailable', 'gpuPresent', 'privilegedEmulatorsAllowed', 'androidHardwareModels', 'androidCustomDisplay', 'androidSnapshots', 'androidDiskUsage'];
   const strings = ['cpuModel', 'architecture', 'gpuModel', 'gpuVendor', 'virtualizationType', 'hostIp'];
   if (Array.isArray(source.gpuCapabilities)) result.gpuCapabilities = [...new Set(source.gpuCapabilities.filter(value => value === 'cuda' || value === 'gpu'))];
   for (const key of numbers) {

@@ -1,3 +1,5 @@
+import { measureDisk } from './disk-usage.mjs';
+import { recoverDiskReaders } from './disk-reader.mjs';
 import { androidSnapshots } from './android-snapshots.mjs';
 import { diagnostic } from './diagnostics.mjs';
 import { PacketCapture } from './packet-capture.mjs';
@@ -42,6 +44,7 @@ export class AgentControl {
     this.prewarmQueue = Promise.resolve();
     this.sessionLocks = new Map();
     this.busyDisks = new Set();
+    this.diskReader = null;
     this.knownContainers = new Map();
     this.preparing = new Map();
     this.imageValidator = new EmulatorImageValidator({
@@ -62,6 +65,7 @@ export class AgentControl {
   }
 
   async recoverImageChecks() {
+    await recoverDiskReaders(this.docker, this.config.agentId);
     await this.images.builder.recover();
     await this.imageValidator.recover();
   }
@@ -79,7 +83,14 @@ export class AgentControl {
     const { id } = validateVirtualDevice(device);
     if (this.busyDisks.has(id)) throw new Error('virtual_device_disk_busy');
     this.busyDisks.add(id);
-    try { return await work(); } finally { this.busyDisks.delete(id); }
+    try {
+      // A low-priority reader yields to the next start or delete.
+      if (this.diskReader?.id === id) {
+        this.diskReader.cancel.abort();
+        await this.diskReader.done.catch(() => {});
+      }
+      return await work();
+    } finally { this.busyDisks.delete(id); }
   }
 
   async handle(request, { onProgress, onLog, signal } = {}) {
@@ -87,6 +98,15 @@ export class AgentControl {
       case 'virtualDeviceStatus': {
         const repository = this.config.trustedPrefixes?.[0] ?? null;
         return { supported: Boolean(repository), version: DISK_VERSION, repository };
+      }
+      case 'virtualDeviceUsage': {
+        const { id } = validateVirtualDevice(request.virtualDevice);
+        if (this.diskReader || this.busyDisks.has(id)) throw new Error('virtual_device_disk_busy');
+        const cancel = new AbortController();
+        const done = measureDisk(this, request.virtualDevice,
+          signal ? AbortSignal.any([signal, cancel.signal]) : cancel.signal);
+        this.diskReader = { id, cancel, done };
+        try { return await done; } finally { this.diskReader = null; }
       }
       case 'virtualDeviceDelete': return this.withDisk(request.virtualDevice, () => deleteDisk(this.docker, this.config.agentId, request));
       case 'hostInfo': return this.hostInfo();

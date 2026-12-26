@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react';
 import type { Host } from './api';
 import { t, getLocale, localizeText } from './i18n';
 import { Icon } from './icons';
+import { AdminSearch } from './AdminSearch';
 import { ActivityIndicator } from './ActivityIndicator';
 import { EmulatorCatalogDialog } from './EmulatorCatalogDialog';
+import { ImageRollbackDialog } from './ImageRollbackDialog';
 import { ImageInventorySummary } from './ImageInventorySummary';
 import { HeadingSlot } from './HeadingSlot';
 import { useDisclosureDismiss } from './useDisclosureDismiss';
@@ -27,6 +29,7 @@ function ImageDate({ value }: { value?: string | null }) {
 export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged: () => void }) {
   const can = useAccess(), { notify, notifyError } = useNotifications();
   const cleanupMenu = useDisclosureDismiss(), repositoryMenu = useDisclosureDismiss();
+  const [rollback, setRollback] = useState<ManagedImage | null>(null);
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [tab, setTab] = useState<'registry' | 'cache' | 'policy' | 'history'>('registry');
   const [registry, setRegistry] = useState<{ supported: boolean; repository: string | null; items: ManagedImage[]; maintenance: boolean } | null>(null);
@@ -166,7 +169,7 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
           <ImageInventorySummary items={items} usage={usage} onFilter={setUsage} formatBytes={bytes} />
           <div className={'image-controls' + (tab === 'cache' ? ' has-node' : '')}>
             {tab === 'cache' && <label className="image-node-field"><span className="sr-only">{t('images.node')}</span><select value={hostId} disabled={busy || loading} onChange={event => setHostId(event.target.value)}>{hosts.map(host => <option key={host.id} value={host.id}>{host.name}{host.status === 'offline' ? ' · ' + t('images.offline') : ''}</option>)}</select></label>}
-            <label className="image-search-field"><span className="sr-only">{t('images.search')}</span><div className="image-search-control"><Icon name="search" size={17} /><input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder={t('images.searchHint')} /></div></label>
+            <AdminSearch className="image-search-field" label={t('images.search')} placeholder={t('images.searchHint')} value={query} onChange={setQuery}/>
             <label className="image-usage-field"><span className="sr-only">{t('images.state')}</span><select value={usage} onChange={event => setUsage(event.target.value as typeof usage)}>
               <option value="all">{t('images.filter.all')}</option><option value="unused">{t('images.filter.unused')}</option><option value="protected">{t('images.filter.protected')}</option>
             </select></label>
@@ -187,7 +190,11 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
               <td><ManagedImageDetails item={item} onCopy={value => void copy(value)} /></td>
               <td className="image-numeric">{bytes(item.sizeBytes)}</td>
               <td className="image-date">{tab === 'cache' && !item.lastUsedAt ? <><span>{t('images.lastUseUnknown')}</span><small>{t('images.discovered', { p0: date(item.firstSeenAt) })}</small></> : <ImageDate value={tab === 'registry' ? item.createdAt : item.lastUsedAt} />}</td>
-              <td><ManagedImageUsage item={item} /></td>
+              <td><ManagedImageUsage item={item} />
+                {tab === 'registry' && item.rollback && can('images.build') &&
+                  <button type="button" className="image-policy-link" disabled={busy || active}
+                    onClick={() => setRollback(item)}><Icon name="back" size={14} />{t('images.rollback')}</button>}
+              </td>
               {deletionAllowed && <td className="image-action-cell"><button className="icon-button danger-icon" type="button" title={item.blockers.length ? item.blockers.map(reason).join(', ') : t('images.delete')} aria-label={t('images.deleteImage', { p0: item.package ?? key(item) })} disabled={busy || active || Boolean(item.blockers.length)} onClick={() => void preview({ scope: tab, action: 'delete', ...(tab === 'registry' ? { digests: [key(item)] } : { hostId, ids: [key(item)] }) })}><Icon name={item.blockers.length ? 'shield' : 'trash'} size={17} /></button></td>}
             </tr>)}</tbody></table></div> : empty(filtered ? t('images.noMatches') : t('images.empty'), filtered ? t('images.noMatchesHint') : t(tab === 'cache' ? 'images.emptyCacheHint' : 'images.emptyRegistryHint'))}
             <div className="image-inventory-footer"><span>{t('images.shown', { p0: visible.length, p1: items.length })}</span>{savedPolicy && <button type="button" className="image-policy-link" onClick={() => changeTab('policy')}><Icon name={automaticCleanup ? 'check' : 'pause'} size={14} />{t(automaticCleanup ? 'images.automaticEvery' : 'images.automaticOff', { p0: savedPolicy.intervalHours })}<Icon name="chevronDown" size={13} /></button>}</div>
@@ -236,6 +243,10 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
       {profiles.length > 0 && <div className="image-profile-impact"><h3>{t('images.linkedProfiles')}</h3><p>{t('images.profilesDisabled')}</p><ul>{[...new Map(profiles.map(profile => [profile.id, profile])).values()].map(profile => <li key={profile.id}>{profile.name}</li>)}</ul><label className="image-switch"><input type="checkbox" checked={plans[0].removeProfiles === true} disabled={busy} onChange={event => void toggleProfiles(event.target.checked)} />{t('images.removeProfiles')}</label></div>}
       {!hasWork && <p>{t('images.nothingToClean')}</p>}{dialogError && <p className="inline-error" role="alert">{localizeText(dialogError)}</p>}
     </div><footer><button className="button outline" type="button" disabled={busy} onClick={close}>{t('images.cancel')}</button><button className="button danger" type="button" disabled={busy || !hasWork || Boolean(dialogError)} onClick={() => void apply()}>{busy ? t('images.submitting') : t('images.confirmAction')}</button></footer></section></div>}
+    {rollback && <ImageRollbackDialog item={rollback} onClose={() => setRollback(null)} onDone={() => {
+      setRollback(null); setSelected([]); notify({ kind: 'success', title: t('images.rollbackDone') });
+      void reload(); onChanged();
+    }} />}
     {catalogOpen && <EmulatorCatalogDialog onClose={() => setCatalogOpen(false)} onChanged={() => { void reload(); onChanged(); }} />}
   </section>;
 }

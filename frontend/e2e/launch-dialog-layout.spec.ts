@@ -5,7 +5,7 @@ for (const [name, theme, width, height, scale, language] of [
   ['laptop', 'dark', 1366, 768, 1, 'en'], ['large-german', 'light', 1280, 1000, 1.5, 'de'],
   ['arabic', 'dark', 1440, 1000, 1, 'ar'], ['narrow', 'light', 390, 844, 1, 'ru'],
 ] as const) {
-  test('launch dialog tabs preserve hierarchy and frame in ' + name, async ({ page }, testInfo) => {
+  test('launch dialog disclosures preserve hierarchy and frame in ' + name, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.route('**/api/profiles', route => route.fulfill({ json: { profiles: [{
@@ -38,8 +38,8 @@ for (const [name, theme, width, height, scale, language] of [
     await expect(dialog.locator('.create-summary-resources')).toBeVisible();
     await expect(dialog.locator('.create-profile-meta')).toBeVisible();
     await expect(dialog.locator('.create-profile-meta')).toContainText('Pixel');
-    await expect(dialog.getByRole('tab')).toHaveCount(2);
-    await expect(dialog.locator('.modal-top,h2')).toHaveCount(0);
+    await expect(dialog.getByRole('tab')).toHaveCount(0);
+    await expect(dialog.locator('.create-session-toolbar h2')).toBeVisible();
     await expect(dialog.locator('.create-session-toolbar > .create-session-close')).toBeVisible();
     const toolbar = await dialog.locator('.create-session-toolbar').evaluate(element => {
       const row = element.getBoundingClientRect(), close = element.querySelector('.create-session-close')!.getBoundingClientRect();
@@ -50,8 +50,8 @@ for (const [name, theme, width, height, scale, language] of [
     });
     expect(toolbar.centerDifference).toBeLessThanOrEqual(1);
     expect(Math.abs(toolbar.endGap - toolbar.endPadding)).toBeLessThanOrEqual(1);
-    await expect(dialog.locator('#create-tab-device')).toHaveAttribute('aria-selected', 'true');
-    await expect(dialog.locator('#create-panel-settings')).toBeHidden();
+    await expect(dialog.locator('.create-settings')).not.toHaveAttribute('open');
+    await expect(dialog.locator('.create-launch-settings')).toBeHidden();
     if (scale === 1 && width >= 1000) {
       const size = await dialog.boundingBox();
       expect(size!.width).toBeLessThanOrEqual(641);
@@ -76,15 +76,15 @@ for (const [name, theme, width, height, scale, language] of [
       const rect = element.getBoundingClientRect(), footer = element.querySelector('.create-session-footer')!.getBoundingClientRect();
       return { top: rect.top, height: rect.height, footerTop: footer.top };
     });
-    await dialog.locator('#create-tab-settings').click();
-    await expect(dialog.locator('#create-tab-settings')).toHaveAttribute('aria-selected', 'true');
-    await expect(dialog.locator('#create-panel-device')).toBeHidden();
+    await dialog.locator('#create-settings-toggle').click();
+    await expect(dialog.locator('.create-settings')).toHaveAttribute('open');
+    await expect(dialog.locator('.create-device-field')).toBeVisible();
     const afterSwitch = await dialog.evaluate(element => {
       const rect = element.getBoundingClientRect(), footer = element.querySelector('.create-session-footer')!.getBoundingClientRect();
       return { top: rect.top, height: rect.height, footerTop: footer.top };
     });
     expect(afterSwitch).toEqual(beforeSwitch);
-    await expect(dialog.locator('.create-summary-resources')).toBeHidden();
+    await expect(dialog.locator('.create-summary-resources')).toBeVisible();
     await expect(dialog.locator('.create-resource-fields input')).toHaveCount(4);
     await expect(dialog.locator('.create-storage-section')).not.toHaveAttribute('open');
     await expect(dialog.locator('.create-connection-section')).not.toHaveAttribute('open');
@@ -197,7 +197,7 @@ test('ADB load failure reveals connection settings and allows a keyboard retry',
   await page.locator('.page-heading button.primary').first().click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.locator('.create-connection-section .inline-warning')).toBeVisible();
-  await expect(dialog.locator('#create-tab-settings')).toHaveAttribute('aria-selected', 'true');
+  await expect(dialog.locator('.create-settings')).toHaveAttribute('open');
   await expect(dialog.locator('.create-connection-section')).toHaveAttribute('open');
   failKeys = false;
   const retry = dialog.locator('.inline-warning button');

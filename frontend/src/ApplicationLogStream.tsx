@@ -3,6 +3,7 @@ import { TranslatedText } from './TranslatedText';
 import { getLanguage, getLocale, localizeText, t } from './i18n';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './icons';
+import { AdminSearch } from './AdminSearch';
 import './ApplicationLogStream.css';
 
 type Entry = { id: string; occurredAt: string; level: 'debug' | 'info' | 'warning' | 'error'; source?: 'server' | 'agent' | 'emulator'; message: string };
@@ -72,7 +73,7 @@ export function ApplicationLogStream() {
     </div>
     <div className="application-log-toolbar">
       <div className="application-log-filters">
-        <div className="application-log-field"><label htmlFor="application-log-search">{t('ui.295dffaa0ab3')}</label><input id="application-log-search" type="search" placeholder={t('ui.0dd731e54a41')} value={search} onChange={event => setSearch(event.target.value)} /></div>
+        <div className="application-log-field"><label htmlFor="application-log-search">{t('ui.295dffaa0ab3')}</label><AdminSearch id="application-log-search" placeholder={t('ui.0dd731e54a41')} value={search} onChange={setSearch}/></div>
         <div className="application-log-field"><label htmlFor="application-log-level">{t('ui.7f67af3d6cd9')}</label><select id="application-log-level" value={level} onChange={event => setLevel(event.target.value)}><option value="">{t('ui.56894a445022')}</option><option value="debug">{t('ui.1a03bd2fd107')}</option><option value="info">{t('ui.3319b9b01f2a')}</option><option value="warning">{t('ui.d6155fcb9bcd')}</option><option value="error">{t('ui.bb095483d8f2')}</option></select></div>
       </div>
       <div className="application-log-actions">

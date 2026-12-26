@@ -13,6 +13,7 @@ export function requestPermission(method: string, path: string): string | undefi
  if (path.startsWith('/api/admin/hosts')) return read ? 'nodes.view' : 'nodes.manage';
  if (path.startsWith('/api/admin/launch-settings')) return read ? 'profiles.view' : 'profiles.manage';
  if (path.startsWith('/api/admin/profiles')) return read ? 'profiles.view' : 'profiles.manage';
+ if (path === '/api/admin/image-management/rollback') return 'images.build';
  if(path.startsWith('/api/admin/image-management'))return read || path.endsWith('/preview') ? 'images.view' : path.endsWith('/policy') ? 'images.settings' : 'images.view';
  if (path.startsWith('/api/admin/registry')) return read ? 'images.view' : 'images.settings';
  if (path.startsWith('/api/admin/emulator-images')) return read ? 'images.view' : 'images.build';
