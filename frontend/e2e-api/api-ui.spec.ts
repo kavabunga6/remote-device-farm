@@ -106,7 +106,10 @@ test('browser login, selected launch resources, environment proxy and asynchrono
   await page.getByRole('button', { name: 'New session', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'New session', exact: true });
   await expect(dialog).toBeVisible();
-  await dialog.getByRole('tab', { name: 'Launch options', exact: true }).click();
+  const options = dialog.locator('#create-settings-toggle');
+  await expect(options).toHaveText('Launch options');
+  await options.click();
+  await expect(dialog.getByLabel('Android cores', { exact: true })).toBeVisible();
   await dialog.getByLabel('Android cores', { exact: true }).fill('1');
   await dialog.getByLabel('Container CPU', { exact: true }).fill('3');
   await dialog.getByLabel('Android memory, MB', { exact: true }).fill('1536');
