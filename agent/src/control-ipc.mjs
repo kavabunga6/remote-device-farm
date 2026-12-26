@@ -6,7 +6,7 @@ import { agentMessage } from './messages.mjs';
 import { chmod, mkdir, rm } from 'node:fs/promises';
 import { validateNodePolicy } from './node-policy.mjs';
 import { validateDiskDeletion, validateVirtualDevice } from './virtual-disk.mjs';
-import { validateRegistryAuth } from './config.mjs';
+import { validateCustomDisplay, validateRegistryAuth } from './config.mjs';
 import { validateEmuConsoleArgs } from './emu-console.mjs';
 import { normalizeStartupProgress, progressReporter } from './startup-progress.mjs';
 
@@ -83,9 +83,10 @@ export function validateControlRequest(request) {
   if (request.op === 'emulatorJobs' && request.acknowledged !== undefined && (!Array.isArray(request.acknowledged) || request.acknowledged.length > 50 || request.acknowledged.some(id => typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,64}$/.test(id)))) throw new Error(diagnostic('control-ipc.bd727c5d26'));
   if (request.op === 'start' &&
       (!request.profile || typeof request.profile !== 'object' || Array.isArray(request.profile) ||
-       Object.keys(request.profile).some((key) => !['virtualDevice', 'image', 'cpu', 'memoryMb', 'guestMemoryMb', 'guestCores', 'diskGb', 'sdcardGb', 'sdCardMb', 'emulatorParams', 'containerEnv', 'dockerOptions', 'gpuMode', 'gpuBackend', 'deviceType', 'form', 'model', 'resolution', 'density', 'registryAuth'].includes(key)))) {
+       Object.keys(request.profile).some((key) => !['virtualDevice', 'image', 'cpu', 'memoryMb', 'guestMemoryMb', 'guestCores', 'diskGb', 'sdcardGb', 'sdCardMb', 'emulatorParams', 'containerEnv', 'dockerOptions', 'gpuMode', 'gpuBackend', 'deviceType', 'form', 'model', 'customDisplay', 'resolution', 'density', 'registryAuth'].includes(key)))) {
     throw new Error(diagnostic('control-ipc.dc8c1d2ec2'));
   }
+  if (request.op === 'start' && request.profile.customDisplay !== undefined) validateCustomDisplay(request.profile);
   if (request.op === 'start' && request.profile.virtualDevice !== undefined) validateVirtualDevice(request.profile.virtualDevice);
   if (request.op === 'start' &&
       (typeof request.adbPublicKey !== 'string' || request.adbPublicKey.length > 4096 ||

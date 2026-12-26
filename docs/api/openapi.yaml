@@ -5421,9 +5421,23 @@ components:
         Current adb connect target. Returned only for running sessions owned by the caller when
         sessions.adb, a connected agent and an unexpired port grant are all present. Read it again
         after every launch. IPv6 addresses use brackets.
+    AndroidDisplay:
+      type: object
+      additionalProperties: false
+      required: [ width, height, dpi ]
+      description: >
+        Pixel width, pixel height and density for a farm Android phone or tablet.
+        Use the profile's displayDefaults as a starting point. An override requires
+        an agent advertising androidCustomDisplay and permission to change launch options.
+        It preserves the form of the selected profile and cannot be combined with model.
+      properties:
+        width: { type: integer, minimum: 320, maximum: 4096, example: 1080 }
+        height: { type: integer, minimum: 320, maximum: 4096, example: 2400 }
+        dpi: { type: integer, minimum: 120, maximum: 640, example: 420 }
     VirtualDeviceInput:
       type: object
       additionalProperties: false
+      not: { required: [ model, display ] }
       required: [ name, profileId ]
       properties:
         name: { type: string, minLength: 1, maxLength: 60 }
@@ -5432,7 +5446,9 @@ components:
         model:
           type: string
           enum: [ phone-hd, phone-fhd, phone-qhd ]
-          description: Optional model id from hardwareModels. Subject to profile launch policy.
+          description: Legacy phone screen preset from hardwareModels. Subject to profile launch policy.
+        display:
+          $ref: "#/components/schemas/AndroidDisplay"
         persistent:
           type: boolean
           default: false
@@ -5470,6 +5486,8 @@ components:
           $ref: "#/components/schemas/SessionDiskMode"
         persistent: { type: boolean }
         model: { type: string, nullable: true, enum: [ phone-hd, phone-fhd, phone-qhd ] }
+        display:
+          $ref: "#/components/schemas/AndroidDisplay"
         state: { type: string, enum: [ "off", queued, starting, running, stopping, deleting ] }
         sessionId: { type: string, format: uuid, nullable: true }
         requestId: { type: string, format: uuid, nullable: true }
@@ -5795,14 +5813,17 @@ components:
     LaunchOptions:
       type: object
       additionalProperties: false
+      not: { required: [ model, display ] }
       description: Per-session overrides. Requires profile or global launch permission; effective values remain
         bounded by profile and node policy.
       properties:
         model:
           type: string
           enum: [ phone-hd, phone-fhd, phone-qhd ]
-          description: Optional phone hardware preset from the selected profile's hardwareModels list. Requires an
-            agent advertising androidHardwareModels. Omit to use the profile display.
+          description: Legacy phone screen preset from the selected profile's hardwareModels list. Requires an
+            agent advertising androidHardwareModels. Omit both model and display to use the profile defaults.
+        display:
+          $ref: "#/components/schemas/AndroidDisplay"
         privileged:
           type: boolean
           description: Agent support for this mode is not yet implemented; the API field alone does not enable it. A
@@ -6086,6 +6107,8 @@ components:
           nullable: true
         launchOverridesAllowed:
           type: boolean
+        displayDefaults:
+          $ref: "#/components/schemas/AndroidDisplay"
         hardwareModels:
           type: array
           items:
@@ -6697,6 +6720,8 @@ components:
     postSessionsByidRotateResponseSessionLaunchOptions:
       type: object
       properties:
+        display:
+          $ref: "#/components/schemas/AndroidDisplay"
         model:
           type: string
           enum: [ phone-hd, phone-fhd, phone-qhd ]
@@ -7282,6 +7307,9 @@ components:
             $ref: "#/components/schemas/patchAdminHostsByidSettingsResponseHostMetricsGpuTelemetryItem"
         androidHardwareModels:
           type: boolean
+        androidCustomDisplay:
+          type: boolean
+          description: Supports per-launch Android screen resolution and DPI.
         privilegedEmulatorsAllowed:
           type: boolean
         cpuCores:

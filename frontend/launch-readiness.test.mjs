@@ -28,6 +28,57 @@ test('model selection survives draft parsing, blocks stale models and targets co
   assert.equal(launchReadiness(profile(), [host()], 'software').state, 'ready');
 });
 
+test('display edits use untouched profile fields, reject invalid drafts and reset without an override', () => {
+  const defaults = Object.freeze({ width: 1080, height: 2400, dpi: 420 });
+  const p = Object.freeze(profile({ resolution: '1080x2400', deviceModel: 'Phone', displayDefaults: defaults }));
+  const cases = {
+    width: ['', '-1', '319', '320', '1080', '1440', '4096', '4097', '360.5', '1e3'],
+    height: ['', '319', '320', '2400', '3200', '4096', '4097', 'Infinity'],
+    dpi: ['', '119', '120', '420', '560', '640', '641', '420.5', '420px'],
+  };
+  let seed = 20261225;
+  const pick = list => list[(seed = Math.imul(1664525, seed) + 1013904223 >>> 0) % list.length];
+  let draft = {};
+  for (let step = 0; step < 1000; step++) {
+    const field = pick(['width', 'height', 'dpi', 'reset', 'restore']);
+    if (field === 'reset') draft = {};
+    else if (field === 'restore') draft = { width: '1080', height: '2400', dpi: '420' };
+    else draft[field] = pick(cases[field]);
+    const expected = { ...defaults };
+    const invalid = Object.keys(defaults).find(key => {
+      if (!(key in draft)) return false;
+      const n = expected[key] = Number(draft[key]);
+      return String(n) !== draft[key] || !Number.isInteger(n) || (key === 'dpi' ? n < 120 || n > 640 : n < 320 || n > 4096);
+    });
+    const parsed = parseLaunchDraft(draft, defaults);
+    assert.equal(parsed.field, invalid, JSON.stringify(draft));
+    assert.equal(Boolean(parsed.error), Boolean(invalid));
+    const changed = Object.keys(defaults).some(key => expected[key] !== defaults[key]);
+    assert.equal(hasLaunchDraftChanges(p, draft), Boolean(invalid) || changed);
+    assert.deepEqual(parsed.options, !invalid && changed ? { display: expected } : {});
+    if (invalid) continue;
+    const effective = effectiveLaunchProfile(p, parsed.options);
+    assert.equal(effective.resolution, expected.width + 'x' + expected.height);
+    assert.equal(effective.deviceModel, 'Phone');
+  }
+  assert.ok(parseLaunchDraft({ dpi: '320' }).error);
+  assert.ok(parseLaunchDraft({ model: 'phone-qhd', dpi: '320' }, defaults).error);
+});
+
+test('only custom displays require a compatible profile and a capable agent', () => {
+  const p = profile({ displayDefaults: { width: 1080, height: 2400, dpi: 420 } });
+  const options = { display: { width: 1440, height: 3200, dpi: 560 } };
+  const old = host('old', { androidHardwareModels: true });
+  const current = host('current', { androidCustomDisplay: true });
+  const select = (profile, nodes) => launchReadiness(profile, nodes, 'software', '', false, options);
+  assert.equal(launchReadiness(p, [old], 'software').state, 'ready');
+  assert.equal(select(p, [old]).state, 'blocked');
+  assert.equal(select(p, [old, current]).host.id, 'current');
+  assert.equal(select(p, [old, { ...current, activeSessions: 1 }]).state, 'busy');
+  assert.equal(select(profile(), [current]).state, 'blocked');
+  assert.ok(launchResourceError(p, { ...options, model: 'phone-qhd' }));
+});
+
 test('all profiles can use GPU when the node supports it, ignoring old profile restrictions', () => {
   for (const gpuSupport of [undefined, 'none', 'cuda', 'gpu']) {
     const p = profile({ gpuSupport });

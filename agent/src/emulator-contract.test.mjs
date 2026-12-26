@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { DockerClient, contractEnv } from './docker.mjs';
 import { ANDROID_HARDWARE } from './generated/android-hardware.mjs';
 import { validateProfile } from './config.mjs';
+import { validateControlRequest } from './control-ipc.mjs';
 
 const CONTRACT = { Labels: { 'remote-device-farm.contract': 'emulator-v1' }, Env: ['PATH=/usr/bin'] };
 
@@ -66,6 +67,55 @@ test('every phone preset survives validation and contract generation as a unit',
       'remote-device-farm.system-image': 'system-images;android-34;android-tv;x86_64' } }]) {
       await assert.rejects(create(validated, config), /hardware model/i);
     }
+  }
+});
+
+const custom = {
+  image: 'rdf-emulator:34-google_apis-x86_64', cpu: 4, memoryMb: 6144, diskGb: 8,
+  deviceType: 'mobile', form: 'phone', customDisplay: true, resolution: '970x2160', density: 382,
+};
+const mobileImage = { Labels: { ...CONTRACT.Labels, 'remote-device-farm.system-image': 'system-images;android-34;google_apis;x86_64' } };
+const throughSocket = profile => validateControlRequest({ op: 'start', sessionId: 'session-1234', profile, adbPublicKey: 'QUJDRA==' }).profile;
+
+test('generated screen sizes preserve the profile form and DPI through both agents and the Docker request', async () => {
+  const edges = [319, 320, 720, 1440, 3200, 4096, 4097];
+  for (const form of ['phone', 'tablet']) {
+    for (const w of edges) for (const h of edges) for (const density of [119, 120, 375, 640, 641]) {
+      const resolution = w + 'x' + h;
+      const input = { ...custom, form, resolution, density };
+      if (w < 320 || w > 4096 || h < 320 || h > 4096 || density < 120 || density > 640) {
+        assert.throws(() => validateProfile(input, ['rdf-emulator']));
+        assert.throws(() => throughSocket(input));
+        continue;
+      }
+      const forwarded = throughSocket(validateProfile(input, ['rdf-emulator']));
+      const checked = validateProfile(forwarded, ['rdf-emulator']);
+      assert.deepEqual(checked, forwarded);
+      assert.equal(checked.customDisplay, true);
+      assert.equal(checked.model, undefined);
+      const { Env } = await create(checked, mobileImage);
+      for (const [key, value] of [['RDF_DEVICE', form], ['RDF_SCREEN', resolution], ['RDF_DENSITY', density]]) {
+        assert.deepEqual(Env.filter(line => line.startsWith(key + '=')), [key + '=' + value]);
+      }
+    }
+  }
+});
+
+test('reject incomplete, noncanonical and mixed screen overrides and incompatible system images', async () => {
+  for (const patch of [
+    ...[false, null, 1, 'true'].map(customDisplay => ({ customDisplay })),
+    ...[undefined, null, '382', 382.5, NaN, [382]].map(density => ({ density })),
+    ...[undefined, null, ['970x2160'], '0970x2160', '970X2160', '970x2160 ', '970x2160.0', '970x2e3'].map(resolution => ({ resolution })),
+    { model: 'phone-fhd', resolution: '1080x2400', density: 420 },
+    { form: undefined }, { form: 'tv' }, { deviceType: 'wear' }, { deviceType: ['mobile'] }, { deviceType: undefined },
+  ]) {
+    const input = { ...custom, ...patch };
+    assert.throws(() => validateProfile(input, ['rdf-emulator']));
+    assert.throws(() => throughSocket(input));
+  }
+  for (const image of [{ Env: [] }, CONTRACT, { Labels: { ...mobileImage.Labels, 'remote-device-farm.contract': 'old' } },
+    { Labels: { ...mobileImage.Labels, 'remote-device-farm.system-image': 'system-images;android-34;android-tv;x86_64' } }]) {
+    await assert.rejects(create(validateProfile(custom, ['rdf-emulator']), image), /display/i);
   }
 });
 

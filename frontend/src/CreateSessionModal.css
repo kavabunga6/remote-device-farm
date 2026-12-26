@@ -88,6 +88,13 @@
 .create-settings-section h4{margin:0}
 .create-field-hint,.create-key-status{margin:0;color:var(--ui-subtle);font-size:1rem;font-weight:400;line-height:1.5;overflow-wrap:anywhere}
 .create-field-hint a{color:var(--accent);text-decoration:underline;text-underline-offset:3px}
+.create-display{container-type:inline-size}
+.create-display-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.create-display-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 16px;min-width:0}
+.create-display-fields>.create-field{grid-row:span 2;grid-template-rows:subgrid;overflow-wrap:anywhere}
+@container (max-width:28rem){
+  .create-display-fields{grid-template-columns:minmax(0,1fr)}
+}
 .create-resource-fields,.create-storage-fields,.create-connection-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 16px;min-width:0}
 .create-resource-fields h5{margin:0 0 4px;padding-bottom:8px;border-bottom:1px solid var(--ui-border)}
 .modal.create-session-modal .create-field{display:grid;gap:8px;min-width:0;color:var(--ui-text);font-size:1rem;line-height:1.5}

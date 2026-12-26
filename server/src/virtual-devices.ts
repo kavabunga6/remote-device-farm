@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { PoolClient } from 'pg';
 import type { User } from './auth.js';
 import { transaction } from './db.js';
@@ -21,8 +22,8 @@ function parseDevice(input: Record<string, unknown>) {
   const hostId = input.hostId == null ? null : boundedString(input.hostId, 100);
   const persistent = input.persistent === undefined ? false : input.persistent;
   if (!name || !profileId || hostId === '' || typeof persistent !== 'boolean' || (persistent && !hostId)
-    || /[\x00-\x1f\x7f]/.test(name) || Object.keys(input).some(key => !['name','profileId','hostId','persistent','model'].includes(key))) throw invalid();
-  const options = parseLaunchOptions(input.model === undefined ? {} : { model: input.model });
+    || /[\x00-\x1f\x7f]/.test(name) || Object.keys(input).some(key => !['name','profileId','hostId','persistent','model','display'].includes(key))) throw invalid();
+  const options = parseLaunchOptions({ model: input.model, display: input.display });
   return { name, profileId, hostId, persistent, options };
 }
 
@@ -40,7 +41,8 @@ export async function createDevice(context: Context, user: User, body: Record<st
       const prior = (await client.query('SELECT * FROM virtual_devices WHERE owner_user_id=$1 AND create_key=$2', [user.id, key])).rows[0];
       if (prior) {
         if (prior.name !== name || prior.profile_id !== profileId || prior.initial_host_id !== hostId ||
-            prior.initial_persistent !== persistent || prior.launch_options.model !== options.model) {
+            prior.initial_persistent !== persistent || prior.launch_options.model !== options.model ||
+            !isDeepStrictEqual(prior.launch_options.display, options.display)) {
           throw new ApiError(409, 'idempotency_conflict', uiMessage('ui.56a9d3126681', {}, 'en'));
         }
         return { id: String(prior.id), created: false };

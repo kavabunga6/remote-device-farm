@@ -1,6 +1,6 @@
 import { MAX_NODE_SLOTS } from './node-policy.mjs';
 import { agentIdentity, agentBrokerUrl } from './connection-config.mjs';
-import { hardwareModel } from './generated/android-hardware.mjs';
+import { hardwareModel, isAndroidDisplay } from './generated/android-hardware.mjs';
 import { diagnostic } from './diagnostics.mjs';
 import os from 'node:os';
 import { GPU_BACKENDS, validateDockerOptions } from './docker-options.mjs';
@@ -53,6 +53,16 @@ export function validateImage(image, allowedPrefixes = [], trustedPrefixes = [])
     throw new Error(diagnostic('config.5c7d02ad51'));
   }
   return image;
+}
+
+// Both the I/O agent and the control socket receive the same typed launch profile.
+export function validateCustomDisplay(profile) {
+  const match = typeof profile.resolution === 'string' && /^([1-9]\d{2,3})x([1-9]\d{2,3})$/.exec(profile.resolution);
+  if (profile.customDisplay !== true || profile.model !== undefined || profile.deviceType !== 'mobile' ||
+      (profile.form !== 'phone' && profile.form !== 'tablet') || !match ||
+      !isAndroidDisplay({ width: Number(match[1]), height: Number(match[2]), dpi: profile.density })) {
+    throw new Error(diagnostic('config.872c97e09f'));
+  }
 }
 
 export function validateProfile(profile, allowedPrefixes = [], trustedPrefixes = []) {
@@ -115,14 +125,17 @@ export function validateProfile(profile, allowedPrefixes = [], trustedPrefixes =
     throw new Error(diagnostic('config.7e13aba6db'));
   }
   const model = hardwareModel(profile.model);
-  if (profile.model !== undefined || profile.density !== undefined) {
+  if (profile.customDisplay !== undefined) validateCustomDisplay(profile);
+  else if (profile.model !== undefined || profile.density !== undefined) {
     if (!model || deviceType !== 'mobile' || form !== model.form ||
         profile.resolution !== model.resolution || profile.density !== model.density) {
       throw new Error(diagnostic('config.872c97e09f'));
     }
   }
   return { image, cpu, memoryMb, guestMemoryMb, guestCores, diskGb,
-    ...(form ? { form } : {}), ...(model ? { model: model.id, density: model.density } : {}), ...(virtualDevice ? { virtualDevice } : {}),
+    ...(form ? { form } : {}), ...(model ? { model: model.id, density: model.density } : {}),
+    ...(profile.customDisplay ? { customDisplay: true, density: profile.density } : {}),
+    ...(virtualDevice ? { virtualDevice } : {}),
     ...(sdCardMb === null ? {} : { sdCardMb }), emulatorParams: checkedParams, containerEnv, dockerOptions, gpuMode,
     gpuBackend: gpuMode === 'nvidia' ? gpuBackend : null, deviceType, resolution, ...(registryAuth ? { registryAuth } : {}) };
 }

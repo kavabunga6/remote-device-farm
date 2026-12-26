@@ -1,3 +1,4 @@
+import type { AndroidDisplay } from '../../shared/android-hardware';
 import { normalizeProviderStatuses, sessionCapabilities } from './generated/device-contract';
 import type { DeviceProviderStatus, DeviceDescriptor, DevicePlatform, PhysicalDeviceKind, DeviceAvailability } from './generated/device-contract';
 import { withRequestDeadline, RequestTimeoutError } from './request-deadline';
@@ -60,6 +61,7 @@ export interface Host extends LiveHostTelemetry {
   providers?: DeviceProviderStatus[];
   privilegedEmulatorsAllowed?: boolean;
   androidHardwareModels?: boolean;
+  androidCustomDisplay?: boolean;
   devices: HostDevice[];
   id: string;
   name: string;
@@ -131,6 +133,7 @@ interface HostPayload {
   metrics?: LiveHostTelemetry & {
     privilegedEmulatorsAllowed?: boolean;
     androidHardwareModels?: boolean;
+    androidCustomDisplay?: boolean;
     cpuCores?: number;
     maxNodeSlots?: number;
     dynamicSlotLimit?: number;
@@ -181,6 +184,7 @@ function hostFromPayload(host: HostPayload): Host {
     agentRuntime: host.metrics?.agentRuntime,
     hostIp: host.metrics?.hostIp,
     androidHardwareModels: host.metrics?.androidHardwareModels === true,
+    androidCustomDisplay: host.metrics?.androidCustomDisplay === true,
     privilegedEmulatorsAllowed: host.metrics?.privilegedEmulatorsAllowed === true,
     diskTotalGb: host.metrics?.diskTotalGb, diskFreeGb: host.metrics?.diskFreeGb,
     maxNodeSlots: host.metrics?.maxNodeSlots, dynamicSlotLimit: host.metrics?.dynamicSlotLimit,
@@ -225,7 +229,8 @@ export interface NodeSettingsInput {
 }
 
 export interface SessionLaunchOptions {
-  /** Optional hardware preset id from the selected profile. */
+  display?: AndroidDisplay;
+  /** Legacy preset used by existing launch snapshots. */
   model?: string;
   /** Container limits for this launch; omitted inherits the profile. */
   cpu?: number;
@@ -275,6 +280,7 @@ export interface Profile {
   apiLevel?: number | null;
   abi?: string | null;
   deviceModel?: string | null;
+  displayDefaults?: AndroidDisplay;
   hardwareModels?: Array<{ id: string; form: 'phone'; resolution: string; density: number }>;
   resolution?: string | null;
 }
@@ -319,6 +325,7 @@ export type DataAction = 'save' | 'discard';
 export type DiskMode = 'temporary' | 'saved';
 
 export interface SavedSession {
+  display?: AndroidDisplay;
   diskMode?: DiskMode;
   id: string; name: string; profileName: string; profileId: string; hostId: string | null;
   model: string | null; persistent: boolean; requestId?: string | null; sessionId: string | null; adbAddress?: string;

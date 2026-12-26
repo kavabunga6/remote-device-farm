@@ -322,9 +322,12 @@ export class DockerClient {
       .map(value => value.slice(0, value.indexOf('='))));
     const imageControlsGpu = imageEnvNames.has('GPU_ACCELERATED');
     const contract = image.Config?.Labels?.['remote-device-farm.contract'] === EMULATOR_CONTRACT;
-    if (profile.model) {
+    if (profile.model || profile.customDisplay) {
+      // The SDK uses the same mobile system image for phone and tablet profiles.
       const systemImage = image.Config?.Labels?.['remote-device-farm.system-image'];
-      if (!contract || parsePackage(systemImage)?.device !== 'phone') throw new Error(agentMessage('hardware.incompatible'));
+      if (!contract || typeof systemImage !== 'string' || parsePackage(systemImage)?.device !== 'phone') {
+        throw new Error(profile.customDisplay ? agentMessage('display.incompatible') : agentMessage('hardware.incompatible'));
+      }
     }
     // Some launchers read guest resources from environment variables instead of farm flags.
     // Only update declared keys and configured guest values; keep image defaults and the

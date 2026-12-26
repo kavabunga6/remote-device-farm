@@ -85,6 +85,8 @@ test('collector reports Docker host capacity and caches hardware probes', async 
   assert.equal(first.environmentType, 'bare-metal');
   assert.equal(first.agentRuntime, 'container');
   assert.equal(first.kvm, true);
+  assert.equal(first.androidHardwareModels, true);
+  assert.equal(first.androidCustomDisplay, true);
   assert.equal(first.gpuTelemetry[0].utilizationPercent, 25);
   assert.equal(first.gpuTelemetry[0].memoryUsedMb, 1024);
   assert.match(first.agentVersion, /^\d+\.\d+\.\d+/);

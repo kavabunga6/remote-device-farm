@@ -81,7 +81,7 @@ export function registerSessionRoutes(app: Express, context: ServerContext): voi
     const hostId = boundedString(req.body?.hostId, 100);
     // Automation may ask for a kind of device instead of a profile id: {"profile": {"android": "14", "deviceType": "tv"}}.
     const profileId = req.body?.profileId === undefined && req.body?.profile !== undefined
-      ? await selectProfileId(pool, current(res).user, parseProfileSelector(req.body.profile), launchOptions.model)
+      ? await selectProfileId(pool, current(res).user, parseProfileSelector(req.body.profile), launchOptions)
       : boundedString(req.body?.profileId, 80);
     if (!hostId || !profileId) throw new ApiError(400, 'invalid_request', uiMessage('ui.097371ad9891', {}, 'en'));
     const gpuMode = parseRequestedGpuMode(req.body?.gpuMode);

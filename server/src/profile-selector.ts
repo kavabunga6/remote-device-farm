@@ -1,9 +1,11 @@
-import { profileForm, profileHardwareModels } from './profile-hardware.js';
+import { profileDisplayDefaults, profileForm, profileHardwareModels } from './profile-hardware.js';
 export { profileForm } from './profile-hardware.js';
 import { diagnostic } from './diagnostics.js';
 import type { Pool } from 'pg';
 import { ApiError } from './http-common.js';
 import { allowedProfileIds } from './teams.js';
+import { launchOverridesAllowed } from './launch-permissions.js';
+import type { LaunchOptions } from './launch-options.js';
 
 type Actor = { id: string; role: string };
 
@@ -80,11 +82,20 @@ export function rankProfiles<T extends Record<string, unknown>>(rows: T[]): T[] 
 }
 
 /** The id of the best enabled profile this user may launch; 404 when nothing matches. */
-export async function selectProfileId(pool: Pool, user: Actor, selector: ProfileSelector, model?: string): Promise<string> {
-  const { rows } = await pool.query<Record<string, unknown>>(`SELECT * FROM profiles WHERE enabled=true AND removed_at IS NULL AND id NOT LIKE 'device-%'`);
+export async function selectProfileId(pool: Pool, user: Actor, selector: ProfileSelector,
+  { model, display }: Pick<LaunchOptions, 'model' | 'display'> = {}): Promise<string> {
+  const { rows } = await pool.query<Record<string, unknown>>(`
+    SELECT p.*, s.allow_launch_overrides AS farm_overrides
+    FROM profiles p LEFT JOIN launch_settings s ON s.id=true
+    WHERE p.enabled=true AND p.removed_at IS NULL AND p.id NOT LIKE 'device-%'`);
   const allowed = await allowedProfileIds(pool, user);
-  const match = rankProfiles(rows.filter(row => (!allowed || allowed.includes(String(row.id))) && matchesSelector(row, selector)
-    && (model === undefined || profileHardwareModels(row).some(item => item.id === model))))[0];
+  const ranked = rankProfiles(rows.filter(row => (!allowed || allowed.includes(String(row.id))) && matchesSelector(row, selector)
+    && (!display || profileDisplayDefaults(row))
+    && (model === undefined || profileHardwareModels(row).some(item => item.id === model))));
+  // Admission rechecks policy under lock and returns 403 when all matching profiles forbid overrides.
+  const match = model || display
+    ? ranked.find(row => launchOverridesAllowed(user, row, row.farm_overrides === true)) ?? ranked[0]
+    : ranked[0];
   if (!match) throw new ApiError(404, 'no_matching_profile', diagnostic('profile-selector.e4a2fc6a8d', { p0: JSON.stringify(selector) }));
   return String(match.id);
 }

@@ -5,20 +5,23 @@ const phone = {
   deviceType: 'mobile', deviceModel: 'Phone', resolution: '1080x2400', imageFlavor: 'google_apis',
   image: 'registry.example/rdf-emulator:36-google_apis-x86_64', cpu: 4, memoryMb: 4096,
   guestCores: 2, guestMemoryMb: 2048, diskGb: 8, enabled: true, launchOverridesAllowed: true,
+  displayDefaults: { width: 1080, height: 2400, dpi: 420 },
   hardwareModels: [
     { id: 'phone-hd', form: 'phone', resolution: '720x1600', density: 320 },
     { id: 'phone-qhd', form: 'phone', resolution: '1440x3200', density: 560 },
   ],
 };
-const tablet = { ...phone, id: 'tablet', name: 'Планшет', resolution: '2560x1600', deviceModel: 'Tablet', hardwareModels: [] };
+const tablet = { ...phone, id: 'tablet', name: 'Планшет', resolution: '2560x1600', deviceModel: 'Tablet', hardwareModels: [],
+  displayDefaults: { width: 2560, height: 1600, dpi: 320 } };
+const legacy = { ...phone, id: 'legacy', name: 'Legacy', displayDefaults: undefined };
 
 for (const theme of ['light', 'dark']) for (const width of [390, 1366]) {
-  test('Android model follows profile and aligned controls: ' + theme + ' ' + width, async ({ page }, testInfo) => {
+  test('Android display follows profile, validates and aligns controls: ' + theme + ' ' + width, async ({ page }, testInfo) => {
     const busy = width === 390;
     const endpoint = busy ? 'queue' : 'sessions';
     await page.setViewportSize({ width, height: busy ? 844 : 850 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.route('**/api/profiles', route => route.fulfill({ json: { profiles: [phone, tablet] } }));
+    await page.route('**/api/profiles', route => route.fulfill({ json: { profiles: [phone, tablet, legacy] } }));
     await page.route('**/api/me/preferences', route => route.fulfill({ json: { preferences: {
       theme, fontFamily: 'system', fontScale: theme === 'dark' ? 1.25 : 1, defaultAdbKeyId: null,
     } } }));
@@ -26,7 +29,7 @@ for (const theme of ['light', 'dark']) for (const width of [390, 1366]) {
       const result = await (await route.fetch()).json();
       for (const host of result.hosts) {
         Object.assign(host, { status: 'online', slotMemoryMb: 8192, slots: 2, usedSlots: busy ? 2 : 0, lastSeenAt: new Date().toISOString() });
-        host.metrics = { ...host.metrics, androidHardwareModels: true };
+        host.metrics = { ...host.metrics, androidHardwareModels: true, androidCustomDisplay: true };
       }
       await route.fulfill({ json: result });
     });
@@ -38,34 +41,78 @@ for (const theme of ['light', 'dark']) for (const width of [390, 1366]) {
     await page.getByRole('button', { name: busy ? 'Встать в очередь' : 'Новая сессия', exact: true }).first().click();
     const modal = page.getByRole('dialog');
     const device = modal.getByRole('combobox', { name: 'Устройство', exact: true });
-    const model = modal.getByRole('combobox', { name: 'Модель устройства', exact: true });
+    const settings = modal.locator('#create-tab-settings');
+    const deviceTab = modal.locator('#create-tab-device');
+    const screen = modal.locator('.create-display');
+    const reset = screen.getByRole('button', { name: 'Сбросить параметры экрана' });
+    const field = (name: string) => modal.locator('input[name="' + name + '"]');
+    const submit = modal.locator('[type="submit"]');
+    const expectValues = async (display: typeof phone.displayDefaults) => {
+      for (const [name, value] of Object.entries(display)) await expect(field(name)).toHaveValue(String(value));
+    };
     await device.selectOption('phone');
-    await model.selectOption('phone-qhd');
-    await expect(model.locator('option:checked')).toHaveText('QHD · 1440×3200 · 560 DPI');
+    await expect(modal.getByText('Модель устройства', { exact: true })).toHaveCount(0);
+    await settings.click();
+    await expectValues(phone.displayDefaults);
+    await expect(reset).toBeDisabled();
     await page.evaluate(() => document.fonts.ready);
-    const [image, hardware] = await Promise.all([device.boundingBox(), model.boundingBox()]);
-    for (const key of ['x', 'width', 'height'] as const) {
-      expect(Math.abs(image![key] - hardware![key])).toBeLessThanOrEqual(1);
+    const geometry = await screen.locator('label').evaluateAll(labels => labels.map(label => {
+      const input = label.querySelector('input')!;
+      const { x, y, width, height } = input.getBoundingClientRect();
+      return { x, y, width, height, overflow: label.scrollWidth - label.clientWidth };
+    }));
+    expect(geometry).toHaveLength(3);
+    for (const [i, box] of geometry.entries()) {
+      expect(box.overflow).toBeLessThanOrEqual(1);
+      for (const key of ['height', 'width', busy ? 'x' : 'y'] as const) {
+        expect(Math.abs(box[key] - geometry[0][key])).toBeLessThanOrEqual(1);
+      }
+      if (i) {
+        const previous = geometry[i - 1];
+        expect(busy ? box.y - previous.y - previous.height : box.x - previous.x - previous.width).toBeGreaterThanOrEqual(8);
+      }
     }
-    expect(image!.y + image!.height).toBeLessThan(hardware!.y);
-    expect(await modal.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
-    const overrun = await model.evaluate(element => {
-      const field = element as HTMLSelectElement;
-      const style = getComputedStyle(field);
-      const canvas = document.createElement('canvas').getContext('2d')!;
-      canvas.font = style.font;
-      const width = canvas.measureText(field.selectedOptions[0].text).width;
-      return width + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) - field.clientWidth;
-    });
-    expect(overrun).toBeLessThanOrEqual(1);
-    await page.screenshot({ path: testInfo.outputPath('dialog.png') });
+    await field('guestCores').fill('1');
+    await field('width').fill('319');
+    await expect(field('width')).toHaveAttribute('aria-invalid', 'true');
+    await expect(modal.locator('#create-launch-error')).toContainText('4096');
+    await expect(submit).toBeDisabled();
+    await deviceTab.click();
+    await modal.locator('.create-launch-blocker button').click();
+    await expect(field('width')).toBeFocused();
+    await field('width').fill('1440');
+    await field('dpi').fill('640.5');
+    await expect(field('dpi')).toHaveAttribute('aria-invalid', 'true');
+    await expect(submit).toBeDisabled();
+    await reset.click();
+    await expectValues(phone.displayDefaults);
+    await expect(field('guestCores')).toHaveValue('1');
+    await expect(reset).toBeDisabled();
+
+    await field('dpi').fill('360');
+    await deviceTab.click();
     await device.selectOption('tablet');
-    await expect(model).toHaveCount(0);
+    await settings.click();
+    await expectValues(tablet.displayDefaults);
+    await deviceTab.click();
+    await device.selectOption('legacy');
+    await expect(screen).toHaveCount(0);
     await device.selectOption('phone');
-    await expect(model).toHaveValue('');
-    await model.selectOption('phone-qhd');
+    await settings.click();
+    await expectValues(phone.displayDefaults);
+    const display = busy ? { ...phone.displayDefaults, dpi: 440 } : { width: 1440, height: 3200, dpi: 560 };
+    for (const [name, value] of Object.entries(display)) {
+      if (!busy || name === 'dpi') await field(name).fill(String(value));
+    }
+    await screen.locator('h4').click();
+    expect(await modal.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+    await modal.screenshot({ path: testInfo.outputPath('display-' + theme + '-' + width + '.png') });
+    await deviceTab.click();
+    await expect(modal.locator('.create-profile-meta')).toContainText(display.width + ' × ' + display.height + ' · ' + display.dpi + ' DPI');
     const posted = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/api/' + endpoint));
     await modal.getByRole('button', { name: busy ? 'Встать в очередь' : 'Запустить', exact: true }).click();
-    expect((await posted).postDataJSON()).toMatchObject({ profileId: phone.id, launchOptions: { model: 'phone-qhd' } });
+    const payload = (await posted).postDataJSON();
+    expect(payload).toMatchObject({ profileId: phone.id, launchOptions: { display } });
+    expect(payload.launchOptions).not.toHaveProperty('model');
   });
 }

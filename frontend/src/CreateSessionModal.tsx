@@ -12,7 +12,7 @@ import { LaunchReadiness } from './LaunchReadiness';
 import { hostGpuBackend, launchReadiness } from './launch-readiness';
 import { memoryLabel, profileEnvironment } from './profile-metadata';
 import { preserveProfileSelection, type CatalogProfile } from './profile-catalog';
-import { HardwareModelPicker } from './HardwareModelPicker';
+import { LaunchDisplayFields } from './LaunchDisplayFields';
 import { ProfilePicker } from './ProfilePicker';
 import { useAccess } from './permissions';
 
@@ -22,8 +22,8 @@ import './CreateSessionModal.css';
 type GpuMode = 'software' | 'nvidia';
 // Facts the profile does not define are left out here; they are listed (as missing) in the admin catalogue.
 const isUnset = (value: string) => [t('ui.c5ae8cdbe7dd'), t('ui.e895fb5ecd06'), t('ui.011e1ca54824')].includes(value);
-function profileFacts(environment: ReturnType<typeof profileEnvironment>): Array<[string, string]> {
-  const facts: Array<[string, string]> = [[t('ui.f3bdf7cce355'), environment.model], [t('ui.c062341615dc'), environment.resolution]];
+function profileFacts(environment: ReturnType<typeof profileEnvironment>, dpi?: number): Array<[string, string]> {
+  const facts: Array<[string, string]> = [[t('ui.f3bdf7cce355'), environment.model], [t('ui.c062341615dc'), dpi ? `${environment.resolution} · ${dpi} DPI` : environment.resolution]];
   return facts.filter(([, value]) => !isUnset(value));
 }
 
@@ -41,7 +41,6 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
   const profiles = useMemo(() => allowedProfileIds === null ? allProfiles : allProfiles.filter(profile => allowedProfileIds.includes(profile.id)), [allProfiles, allowedProfileIds, getLanguage()]);
   const [hostId, setHostId] = useState('');
   const [draft, setDraft] = useState<LaunchDraft>({});
-  const parsedDraft = parseLaunchDraft(draft);
   const setLaunchField = (field: keyof LaunchDraft, value: string | null) => { setDraft(current => ({ ...current, [field]: value })); setError(''); };
   // Start on the first profile some online node can actually run; fall back to the first enabled one.
   const fits = (profile: CatalogProfile) => launchReadiness(profile, hosts, 'software').state === 'ready';
@@ -66,6 +65,9 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
   const revealReadiness = useRef(false);
   const selectedProfile = profiles.find(profile => profile.id === profileId);
   const canEditLaunch = canConfigureContainer || selectedProfile?.launchOverridesAllowed === true;
+  const displayDefaults = canEditLaunch && (canConfigureContainer || can('sessions.launchOptions'))
+    ? selectedProfile?.displayDefaults : undefined;
+  const parsedDraft = parseLaunchDraft(draft, displayDefaults);
   const extraOptions = canEditLaunch ? parsedDraft.options : {};
   const draftError = canEditLaunch ? parsedDraft.error : '';
   const argumentError = parsedDraft.field === 'emulatorParams' ? draftError : '';
@@ -150,9 +152,9 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
   const cardError = showStorage && sdcardGb !== 0 && (!Number.isInteger(sdcardGb * 1024) || sdcardGb < 0.125 || sdcardGb > sdcardMax)
     ? t('launch.sdCardSizeInvalid', { min: storageNumber.format(0.125), max: storageNumber.format(sdcardMax) }) : '';
   const resourceIssue = launchResourceIssue(selectedProfile, extraOptions, canConfigureContainer);
-  const invalidField = canEditLaunch && selectedProfile && (
+  const invalidField = canEditLaunch && selectedProfile ? (
     diskError ? 'diskGb' : cardError ? 'sdCardMb' : draftError ? parsedDraft.field : resourceIssue?.field
-  );
+  ) : undefined;
   const launchError = diskError || cardError || draftError || resourceIssue?.error ||
     (extraOptions.privileged && !canConfigureContainer ? t('ui.ab4d9e952621') : '');
   const launchOptions: SessionLaunchOptions = { ...extraOptions, ...(canEditLaunch && ownChoice ? { diskGb, sdCardMb: sdcardGb * 1024 } : {}) };
@@ -163,7 +165,7 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
   };
   const focusInvalidField = () => {
     if (!invalidField) return;
-    selectTab(invalidField === 'model' ? 'device' : 'settings');
+    selectTab('settings');
     requestAnimationFrame(() => {
       const field = dialogRef.current?.querySelector<HTMLElement>(`[name="${invalidField}"]`);
       if (!field) return;
@@ -246,13 +248,10 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
         <div className="create-session-panels" data-animate={animateTab || undefined}>
         <div className="create-session-body create-device-panel" id="create-panel-device" role="tabpanel" aria-labelledby="create-tab-device" tabIndex={0} hidden={activeTab !== 'device'}>
           <ProfilePicker profiles={profiles} selectedId={profileId} onSelect={chooseProfile} disabled={busy}/>
-          {canEditLaunch && (canConfigureContainer || can('sessions.launchOptions')) &&
-            <HardwareModelPicker profile={selectedProfile} value={draft.model} disabled={busy}
-              onChange={model => { setDraft(current => ({ ...current, model })); setError(''); }}/>}
           <aside className="create-launch-panel" aria-label={t('ui.4e701eb36c6c')}>
             <div className="create-selected-profile">
               {environment && <>
-                <div className="create-profile-meta">{profileFacts(environment).map(([label, value]) => <span key={label} title={label}><bdi dir={label === t('ui.c062341615dc') ? 'ltr' : 'auto'}>{value}</bdi></span>)}</div>
+                <div className="create-profile-meta">{profileFacts(environment, extraOptions.display?.dpi ?? displayDefaults?.dpi).map(([label, value]) => <span key={label} title={label}><bdi dir={label === t('ui.c062341615dc') ? 'ltr' : 'auto'}>{value}</bdi></span>)}</div>
                 <dl className="create-summary-resources">
                   <div><dt><Icon name="phone" size={18}/>{t('ui.6ee4b2429634')}</dt><dd>{[isUnset(environment.cores) ? '' : t('copy.CreateSessionModal.c301bee9', { p0: environment.cores }), isUnset(environment.memory) ? '' : environment.memory].filter(Boolean).map((value, index) => <span key={index}>{index > 0 && ' · '}<bdi>{value}</bdi></span>)}{isUnset(environment.cores) && isUnset(environment.memory) && t('ui.95807be9fda9')}</dd></div>
                   <div><dt><Icon name="server" size={18}/>{t('ui.b0cedecc718e')}</dt><dd><bdi dir="ltr"><TranslatedText message="copy.CreateSessionModal.c640bd31" values={{ p0: effectiveProfile?.cpu ?? '—', p1: <bdi>{memoryLabel(effectiveProfile?.memoryMb)}</bdi> }} /></bdi></dd></div>
@@ -270,6 +269,12 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
           {selectedProfile && <p className="create-active-device">{selectedProfile.name}</p>}
           <div className="create-settings">
           <div className="create-launch-settings">
+            {displayDefaults && <LaunchDisplayFields defaults={displayDefaults} draft={draft} disabled={busy}
+              invalidField={invalidField} onChange={setLaunchField}
+              onReset={() => {
+                setDraft(current => ({ ...current, width: undefined, height: undefined, dpi: undefined }));
+                setError('');
+              }}/>}
             {canEditLaunch && <section className="create-settings-section" aria-labelledby="create-resources-title">
               <h4 id="create-resources-title">{t('ui.eba267d9f828')}</h4>
               <p className="create-field-hint" id="create-resources-hint">{t('ui.518763865297')}</p>

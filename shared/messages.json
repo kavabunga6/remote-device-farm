@@ -15307,9 +15307,45 @@
     "en": "Google AVD",
     "ru": "Google AVD"
   },
-  "hardware.default": {
-    "ru": "Как в профиле",
-    "en": "Profile default"
+  "display.width": {
+    "ru": "Ширина, пикс.",
+    "en": "Width, px"
+  },
+  "display.height": {
+    "ru": "Высота, пикс.",
+    "en": "Height, px"
+  },
+  "display.dpi": {
+    "ru": "Плотность, DPI",
+    "en": "Density, DPI"
+  },
+  "display.sizeInvalid": {
+    "ru": "Введите целое число от 320 до 4096.",
+    "en": "Enter a whole number from 320 to 4096."
+  },
+  "display.dpiInvalid": {
+    "ru": "Введите целое число от 120 до 640.",
+    "en": "Enter a whole number from 120 to 640."
+  },
+  "display.invalid": {
+    "ru": "Проверьте разрешение и плотность экрана.",
+    "en": "Check the screen resolution and density."
+  },
+  "display.incompatible": {
+    "ru": "Этот образ не поддерживает настройку экрана.",
+    "en": "This image doesn’t support custom display settings."
+  },
+  "display.unsupported": {
+    "ru": "Агент не поддерживает настройку экрана.",
+    "en": "This agent doesn’t support custom display settings."
+  },
+  "display.upgrade": {
+    "ru": "Обновите агент или верните параметры экрана из профиля.",
+    "en": "Update the agent or restore the profile’s display settings."
+  },
+  "display.reset": {
+    "ru": "Сбросить параметры экрана",
+    "en": "Reset display settings"
   },
   "hardware.incompatible": {
     "ru": "Аппаратная модель несовместима с этим образом.",

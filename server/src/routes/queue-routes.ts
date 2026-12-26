@@ -109,7 +109,7 @@ export function registerQueueRoutes(app: Express, context: ServerContext, option
     const body = (req.body ?? {}) as Record<string, unknown>;
     const launchOptions = mergeLaunchStorage(body.launchOptions, parseStorageRequest(body));
     const profileId = body.profileId === undefined && body.profile !== undefined
-      ? await selectProfileId(pool, user, parseProfileSelector(body.profile), launchOptions.model)
+      ? await selectProfileId(pool, user, parseProfileSelector(body.profile), launchOptions)
       : boundedString(body.profileId, 100);
     const requestedGpuMode = parseRequestedGpuMode(body.gpuMode);
     assertLaunchOptionsAccess(launchOptions, user);

@@ -214,6 +214,66 @@ test('generated power and recovery sequences never allocate two sessions or rele
 const interactive = { profileId: phone.profileId, hostId: phone.hostId, saveOnStop: true };
 const decide = (id: string, dataAction: string) => ({ dataAction, confirmId: id });
 
+test('manual display follows permission, host support, idempotent queue and saved session replay', async () => {
+  const f = await fixture();
+  const { db, request, context, launches } = f;
+  const display = { width: 1920, height: 1280, dpi: 360 };
+  const reordered = { dpi: 360, height: 1280, width: 1920 };
+  const changed = { ...display, dpi: 361 };
+  const launch = (settings: typeof display) => ({ ...interactive, launchOptions: { display: settings } });
+  try {
+    await request('!sessions', 'POST', launch(display), 403);
+    await request('!queue', 'POST', launch(display), 403);
+    await request('', 'POST', { ...phone, display }, 403);
+    await db.query('UPDATE launch_settings SET allow_launch_overrides=true');
+    await request('!sessions', 'POST', launch(display), 409);
+    await request('!queue', 'POST', launch(display), 409);
+    await request('', 'POST', { ...phone, display }, 409);
+    assert.equal(launches.length, 0);
+    await db.query(`UPDATE hosts SET metrics='{"androidCustomDisplay":true}' WHERE id='node'`);
+
+    // A preferred profile may be locked by its owner. Explicit IDs still enforce that lock.
+    await db.query(`INSERT INTO profiles(id,name,android_version,image,cpu,memory_mb,disk_gb,device_type,device_model,resolution,recommended,allow_launch_overrides)
+      SELECT 'locked','Preferred',android_version,image,cpu,memory_mb,disk_gb,device_type,device_model,resolution,true,false
+      FROM profiles WHERE id='android'`);
+    await request('!sessions', 'POST', { ...launch(display), profileId: 'locked' }, 403);
+    const bySelector = { ...launch(display), profileId: undefined, profile: { android: '16', form: 'phone' } };
+    const queued = await request('!queue', 'POST', bySelector, 201, 'custom');
+    assert.equal(queued.profileId, 'android');
+    assert.deepEqual(queued.launchOptions.display, display);
+    assert.equal((await request('!queue', 'POST', launch(reordered), 200, 'custom')).id, queued.id);
+    await request('!queue', 'POST', launch(changed), 409, 'custom');
+    await f.dispatch();
+    const id = queued.id;
+    const user = { id: OWNER, role: 'user' };
+    assert.equal(await createSession(context, user, { ...launch(reordered), sessionId: id }), id);
+    await assert.rejects(createSession(context, user, { ...launch(changed), sessionId: id }), { code: 'session_conflict' });
+    assert.equal(launches.length, 1);
+    const path = '!sessions/' + id;
+    assert.deepEqual((await request(path)).session.launchOptions.display, display);
+    await db.query("UPDATE sessions SET state='running' WHERE id=$1", [id]);
+    await request(path, 'DELETE', decide(id, 'save'), 202);
+    await context.hub.releaseSession(id);
+    const [saved] = (await request()).devices;
+    assert.deepEqual(saved.display, display);
+    await request('/' + saved.id + '/start', 'POST', { saveOnStop: true }, 202);
+    await f.dispatch();
+    assert.equal(launches.length, 2);
+    assert.equal(launches[1]?.virtualDevice.requireExisting, true);
+    for (const payload of launches) {
+      assert.equal(payload.customDisplay, true);
+      assert.equal(payload.form, 'phone');
+      assert.equal(payload.resolution, '1920x1280');
+      assert.equal(payload.density, 360);
+      assert.equal(payload.model, undefined);
+    }
+    const explicit = await request('', 'POST', { ...phone, display }, 201, 'explicit');
+    assert.deepEqual(explicit.display, display);
+    assert.equal((await request('', 'POST', { ...phone, display: reordered }, 200, 'explicit')).id, explicit.id);
+    await request('', 'POST', { ...phone, display: changed }, 409, 'explicit');
+  } finally { await f.close(); }
+});
+
 test('save from ordinary session, keep through relaunch, erase only on an explicit owner decision', async () => {
   const f = await fixture();
   const { db, request, context, controls } = f;

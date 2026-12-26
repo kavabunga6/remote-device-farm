@@ -74,7 +74,7 @@ export function SavedSessionCard({ item, host, onChange, limitReached }: {
 
   return <SessionCardFrame saved status={pending ? 'starting' : item.state === 'deleting' ? 'stopping' : 'stopped'}
     statusLabel={item.state === 'queued' ? t('ui.b22a2454bd69') : item.state === 'deleting' ? t('vd.deleting') : undefined}
-    title={item.name} meta={[item.name !== item.profileName && item.profileName, item.model, host?.name].filter(Boolean).join(' · ')}
+    title={item.name} meta={[item.name !== item.profileName && item.profileName, item.display ? `${item.display.width} × ${item.display.height} · ${item.display.dpi} DPI` : item.model, host?.name].filter(Boolean).join(' · ')}
     identity={'#' + (requestId ?? item.id).slice(0, 8)}>
     {(error || failed || removing) && <span className="saved-session-notice" role="alert">
       {error || (removing ? t('vd.confirm') : t('vd.failed'))}

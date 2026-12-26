@@ -22,7 +22,14 @@ import { recordAuditEvent } from '../audit.js';
 import { ApiError, boundedString, hostJson, isUuid, parseProfile, profileJson, route } from '../http-common.js';
 
 function pickUserMetrics(metrics: Record<string, unknown>) {
-  return { architecture: metrics.architecture, ...(Array.isArray(metrics.gpuCapabilities) ? { gpuCapabilities: metrics.gpuCapabilities.filter(value => value === 'cuda' || value === 'gpu') } : {}), nvidiaGpuAvailable: metrics.nvidiaGpuAvailable === true, driGpuAvailable: metrics.driGpuAvailable === true };
+  return {
+    architecture: metrics.architecture,
+    ...(Array.isArray(metrics.gpuCapabilities) ? { gpuCapabilities: metrics.gpuCapabilities.filter(value => value === 'cuda' || value === 'gpu') } : {}),
+    nvidiaGpuAvailable: metrics.nvidiaGpuAvailable === true,
+    driGpuAvailable: metrics.driGpuAvailable === true,
+    androidCustomDisplay: metrics.androidCustomDisplay === true,
+    androidHardwareModels: metrics.androidHardwareModels === true,
+  };
 }
 
 export function registerAdminRoutes(app: Express, context: ServerContext, images?: Pick<ImageManagement, 'navigationCount'>): void {

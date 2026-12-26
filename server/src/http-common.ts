@@ -1,4 +1,4 @@
-import { profileHardwareModels } from './profile-hardware.js';
+import { profileDisplayDefaults, profileHardwareModels } from './profile-hardware.js';
 import { diagnostic } from './diagnostics.js';
 import { devicePlatform, normalizeProviderStatuses, normalizeDeviceMetadata, sessionCapabilities, type DevicePlatform, type DeviceCapabilityReasons } from './generated/device-contract.js';
 import { uiMessage } from './messages.js';
@@ -125,6 +125,7 @@ export function profileJson(row: Record<string, unknown>, includeEnv = false) {
     apiLevel: row.api_level == null ? null : Number(row.api_level),
     abi: row.abi == null ? null : String(row.abi),
     hardwareModels: profileHardwareModels(row),
+    displayDefaults: profileDisplayDefaults(row),
     deviceModel: row.device_model == null ? null : String(row.device_model),
     resolution: row.resolution == null ? null : String(row.resolution),
     emulatorParams: String(row.emulator_params || ''),

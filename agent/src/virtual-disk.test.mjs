@@ -45,7 +45,7 @@ test('profile validation and typed IPC preserve hardware, reject foreign pins, o
 
 // Exercise the real control admission, recovery, Docker request generation and cleanup against a
 // single-device engine model. The disk, unlike the agent process, survives each simulated reboot.
-function engine() {
+function engine(expectedDensity = 560) {
   const docker = new DockerClient('/unused');
   docker.image = { Id: 'sha256:' + '1'.repeat(64), RepoDigests: [profile.image], Config: { Labels: {
     'remote-device-farm.contract': 'emulator-v1', 'remote-device-farm.persistence': 'avd-v1',
@@ -85,7 +85,7 @@ function engine() {
       assert.equal(path, '/containers/create?name=rdf-writer-' + virtualDevice.id);
       assert.deepEqual(body.HostConfig.Mounts, [{ Type: 'volume', Target: '/rdf-data', Source: docker.disk.Name, VolumeOptions: { NoCopy: true } }]);
       assert.ok(body.Env.includes('RDF_PERSISTENCE=avd-v1'));
-      assert.ok(body.Env.includes('RDF_DENSITY=560'));
+      assert.ok(body.Env.includes('RDF_DENSITY=' + expectedDensity));
       docker.writer = { Id: 'cid', Name: '/' + path.split('=')[1], Config: body, State: { Running: false },
         NetworkSettings: { Networks: body.NetworkingConfig.EndpointsConfig },
         Mounts: [{ Type: 'volume', Destination: '/rdf-data', Name: docker.disk.Name, RW: true }] };
@@ -133,6 +133,26 @@ test('node actions pass explicit deletion and compatibility checks through both 
   assert.throws(() => validateControlRequest({ ...deletion, force: true }));
   await assert.rejects(registry.nodeAction('virtual-device-delete', { virtualDevice }));
   assert.deepEqual(await registry.nodeAction('virtual-device-delete', { virtualDevice, confirmId: virtualDevice.id }), { deleted: true });
+});
+
+test('a saved tablet keeps its custom screen and disk across agent restart', async () => {
+  const docker = engine(375);
+  let disk;
+  for (const [sessionId, existing] of [['session1', false], ['session2', true]]) {
+    const agent = control(docker);
+    const request = start(sessionId, existing);
+    delete request.profile.model;
+    Object.assign(request.profile, { customDisplay: true, form: 'tablet', resolution: '1152x768', density: 375 });
+    await agent.handle(validateControlRequest(request));
+    if (existing) assert.equal(docker.disk, disk);
+    else disk = docker.disk;
+    for (const value of ['RDF_DEVICE=tablet', 'RDF_SCREEN=1152x768', 'RDF_DENSITY=375', 'RDF_REQUIRE_EXISTING=' + Number(existing)]) {
+      assert.ok(docker.writer.Config.Env.includes(value), value);
+    }
+    await agent.handle({ op: 'stop', sessionId });
+    assert.equal(docker.writer, undefined);
+    assert.equal(docker.disk, disk);
+  }
 });
 
 test('reject racing starts and deletes, tolerate a lost response and refuse to release a hung writer', async () => {

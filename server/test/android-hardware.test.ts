@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Pool } from 'pg';
 import { ANDROID_HARDWARE } from '../src/generated/android-hardware.js';
+import { profileJson } from '../src/http-common.js';
 import { cleanAgentMetrics } from '../src/agent-report.js';
 import { launchDisplay, profileHardwareModels } from '../src/profile-hardware.js';
 import { profileForm, selectProfileId } from '../src/profile-selector.js';
@@ -68,6 +69,64 @@ test('generated launch, queue, replay and invalidation sequences preserve the pr
   assert.deepEqual(profileHardwareModels({ ...base, device_type: 'wear' }), []);
 });
 
+test('custom display snapshots keep the original form across generated retries, JSON storage and host changes', () => {
+  let seed = 0x916da2;
+  const next = () => (seed = Math.imul(1664525, seed) + 1013904223 >>> 0);
+  const supported = cleanAgentMetrics({ androidCustomDisplay: true });
+  const legacy = cleanAgentMetrics({ androidHardwareModels: true, androidCustomDisplay: 'true' });
+  assertHostLaunchOptions({ model: 'phone-qhd' }, legacy);
+  for (const form of ['phone', 'tablet'] as const) {
+    const row = { ...base, device_model: form, resolution: null };
+    assert.deepEqual(profileJson(row).displayDefaults, form === 'phone'
+      ? { width: 1080, height: 2400, dpi: 420 }
+      : { width: 2560, height: 1600, dpi: 320 });
+    for (let i = 0; i < 96; i++) {
+      const width = [320, 4096][i] ?? 320 + next() % 3777;
+      const height = [4096, 320][i] ?? 320 + next() % 3777;
+      const dpi = [120, 640][i] ?? 120 + next() % 521;
+      const display = { width, height, dpi };
+      const expected = { customDisplay: true, form, resolution: width + 'x' + height, density: dpi };
+      let snapshot = resolveLaunchOptions(row, { display: { dpi, height, width } });
+      for (let step = 0; step < 6; step++) {
+        const replay = mergeLaunchStorage(JSON.parse(JSON.stringify(snapshot)));
+        switch (next() % 4) {
+          case 0:
+            assert.throws(() => assertHostLaunchOptions(replay, legacy), { code: 'display_unavailable' });
+            break;
+          case 1:
+            assert.throws(() => resolveLaunchOptions({ ...row, device_type: 'tv' }, replay));
+            break;
+          default:
+            assertHostLaunchOptions(replay, supported);
+            snapshot = resolveLaunchOptions({ ...row, resolution: '1920x1080' }, replay);
+        }
+        assert.deepEqual(snapshot.display, display);
+        assert.deepEqual(launchDisplay(row, snapshot.model, snapshot.display), expected);
+      }
+    }
+  }
+});
+
+test('display overrides require an exact bounded triple and a compatible profile', async () => {
+  const display = { width: 1440, height: 3200, dpi: 480 };
+  assert.deepEqual(profileJson({ ...base, resolution: '1440x3200' }).displayDefaults, { ...display, dpi: 420 });
+  assert.throws(() => parseLaunchOptions({ model: 'phone-hd', display }));
+  for (const bad of [null, [], {}, true, '1440x3200', { ...display, density: 480 }, { ...display, form: 'tablet' }])
+    assert.throws(() => parseLaunchOptions({ display: bad }));
+  for (const [field, min, max] of [['width', 320, 4096], ['height', 320, 4096], ['dpi', 120, 640]] as const) {
+    for (const value of [undefined, null, false, min - 1, max + 1, min + 0.5, String(max), NaN, Infinity])
+      assert.throws(() => parseLaunchOptions({ display: { ...display, [field]: value } }));
+  }
+  const unsupported = [{ image: 'other:stable' }, { device_type: 'tv' }, { device_type: 'wear' }, { resolution: 'bad' }]
+    .map((change, i) => ({ ...base, id: 'excluded-' + i, ...change, recommended: true }));
+  for (const row of unsupported) {
+    assert.equal(profileJson(row).displayDefaults, undefined);
+    assert.throws(() => resolveLaunchOptions(row, { display }), { code: 'invalid_launch_options' });
+  }
+  const pool = { query: async () => ({ rows: [...unsupported, base] }) } as unknown as Pool;
+  assert.equal(await selectProfileId(pool, { id: 'a', role: 'admin' }, {}, { display }), base.id);
+});
+
 test('model request filters selector candidates without dropping API, ABI or image flavor', async () => {
   const phone = { ...base, api_level: 36, abi: 'x86_64', image_flavor: 'google_apis' };
   const rows = [{ ...phone, id: 'tablet', device_model: 'Tablet', recommended: true },
@@ -76,8 +135,8 @@ test('model request filters selector candidates without dropping API, ABI or ima
   const user = { id: 'a', role: 'admin' };
   const selector = { api: 36, flavor: 'google_apis', abi: 'x86_64' } as const;
   assert.equal(await selectProfileId(pool, user, selector), 'tablet');
-  assert.equal(await selectProfileId(pool, user, selector, 'phone-qhd'), phone.id);
+  assert.equal(await selectProfileId(pool, user, selector, { model: 'phone-qhd' }), phone.id);
   for (const change of [{ api: 35 }, { flavor: 'google_play' }, { form: 'tablet' }] as const) {
-    await assert.rejects(selectProfileId(pool, user, { ...selector, ...change }, 'phone-qhd'), { code: 'no_matching_profile' });
+    await assert.rejects(selectProfileId(pool, user, { ...selector, ...change }, { model: 'phone-qhd' }), { code: 'no_matching_profile' });
   }
 });

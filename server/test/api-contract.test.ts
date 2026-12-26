@@ -115,6 +115,13 @@ test('device contract requires a host for persistent storage and accepts optiona
   const create = (requestBody: unknown) =>
     validate({ method: 'POST', url: '/api/virtual-devices', status: 201, requestBody, body: device });
   assert.deepEqual(create(request), []);
+  const display = { width: 320, height: 4096, dpi: 640 };
+  const custom = { name: request.name, profileId: request.profileId, display };
+  assert.deepEqual(create(custom), []);
+  assert.notDeepEqual(create({ ...request, display }), []);
+  for (const bad of [{ dpi: 119 }, { width: 319 }, { height: 4097 }, { dpi: 400.5 }, { density: 480 }]) {
+    assert.notDeepEqual(create({ ...custom, display: { ...display, ...bad } }), []);
+  }
   assert.deepEqual(create({ ...request, persistent: true, hostId: 'agent-1' }), []);
   for (const hostId of [undefined, null, '']) assert.notDeepEqual(create({ ...request, persistent: true, hostId }), []);
   for (const requestBody of [undefined, { confirmId: id }]) {

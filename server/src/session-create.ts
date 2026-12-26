@@ -15,6 +15,7 @@ import { registryAuthFor } from './registry.js';
 import { initializeSessionLease, parseLeaseTtlSeconds } from './session-lease.js';
 import { assertProfileHostArchitecture } from './profile-host.js';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { allocateAdbPortAccess } from './adb-access.js';
 import { transaction } from './db.js';
 import { ApiError } from './http-common.js';
@@ -60,7 +61,7 @@ export async function createSession(
     if (existing.rows[0]) {
       if (existing.rows[0].owner_user_id !== user.id || existing.rows[0].profile_id !== profileId ||
           (requestedGpuMode !== undefined && existing.rows[0].gpu_mode != null && existing.rows[0].gpu_mode !== requestedGpuMode) ||
-          Object.entries(requestedLaunchOptions).some(([key, value]) => existing.rows[0].launch_options?.[key] !== value)) {
+          Object.entries(requestedLaunchOptions).some(([key, value]) => !isDeepStrictEqual(existing.rows[0].launch_options?.[key], value))) {
         throw new ApiError(409, 'session_conflict', uiMessage('ui.24c83821db84', {}, 'en'));
       }
       return id;
@@ -180,7 +181,7 @@ export async function createSession(
       profile: {
         id: profile.id, name: profile.name, image: profile.image,
         ...(profile.virtualDevice ? { virtualDevice: profile.virtualDevice } : {}),
-        androidVersion: profile.android_version, deviceType: profile.device_type ?? null, ...launchDisplay(profile, profile.launchOptions.model), cpu: profile.launchOptions.cpu,
+        androidVersion: profile.android_version, deviceType: profile.device_type ?? null, ...launchDisplay(profile, profile.launchOptions.model, profile.launchOptions.display), cpu: profile.launchOptions.cpu,
         memoryMb: profile.launchOptions.memoryMb, guestMemoryMb: profile.launchOptions.guestMemoryMb, guestCores: profile.launchOptions.guestCores, diskGb: profile.launchOptions.diskGb, sdCardMb: profile.launchOptions.sdCardMb,
         ...(profile.launchOptions.privileged === true ? { privileged: true } : {}),
         ...(registryAuth ? { registryAuth } : {}),
@@ -203,7 +204,7 @@ export function launchSession(
 ): Promise<void> {
   const { pool, hub } = context;
   const profile = params.profile as Record<string, unknown> | undefined;
-  const safeProfile = profile ? Object.fromEntries(['id', 'name', 'image', 'deviceType', 'model', 'form', 'resolution', 'density', 'cpu', 'memoryMb',
+  const safeProfile = profile ? Object.fromEntries(['id', 'name', 'image', 'deviceType', 'model', 'customDisplay', 'form', 'resolution', 'density', 'cpu', 'memoryMb',
     'guestMemoryMb', 'guestCores', 'diskGb', 'sdCardMb', 'gpuMode', 'gpuBackend', 'emulatorParams'].map(key => [key, profile[key]])) : { kind: params.kind };
   const secrets = profile ? [...Object.values(profile.containerEnv as Record<string, string> || {}),
     String((profile.registryAuth as Record<string, unknown> | undefined)?.password || '')] : [];

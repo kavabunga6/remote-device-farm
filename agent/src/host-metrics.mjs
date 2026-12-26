@@ -257,6 +257,7 @@ export class HostMetricsCollector {
       hostIp,
       kvm: Boolean(info?.kvm),
       androidHardwareModels: true,
+      androidCustomDisplay: true,
       nvidiaGpuAvailable: Boolean(info?.nvidiaRuntime),
       driGpuAvailable: Boolean(info?.driGpu),
       gpuCapabilities: [...(info?.nvidiaRuntime === true ? ['cuda'] : []), ...(info?.driGpu === true ? ['gpu'] : [])],

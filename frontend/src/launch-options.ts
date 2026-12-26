@@ -1,3 +1,4 @@
+import { ANDROID_DISPLAY_LIMITS, isAndroidDisplay, type AndroidDisplay } from '../../shared/android-hardware';
 import { t } from './i18n';
 import type { Profile, SessionLaunchOptions } from './api';
 
@@ -9,7 +10,8 @@ export const LAUNCH_RESOURCE_LIMITS = {
 } as const;
 export type LaunchResourceField = keyof typeof LAUNCH_RESOURCE_LIMITS;
 const RESOURCE_FIELDS = Object.keys(LAUNCH_RESOURCE_LIMITS) as LaunchResourceField[];
-export type LaunchDraft = { model?: string; diskGb?: string; sdCardMb?: string; emulatorParams?: string; privileged?: boolean;
+export type DisplayField = keyof AndroidDisplay;
+export type LaunchDraft = Partial<Record<DisplayField, string>> & { model?: string; diskGb?: string; sdCardMb?: string; emulatorParams?: string; privileged?: boolean;
   cpu?: string; memoryMb?: string; guestCores?: string | null; guestMemoryMb?: string | null };
 function resourceValueError(field: LaunchResourceField, value: unknown): string {
   const { min, max, label } = LAUNCH_RESOURCE_LIMITS[field];
@@ -23,11 +25,13 @@ export function effectiveLaunchProfile<T extends Profile>(profile: T, options: S
     result.deviceModel = hardware.id;
     result.resolution = hardware.resolution;
   }
+  const display = options.display ?? (!options.model ? profile.displayDefaults : undefined);
+  if (display) result.resolution = display.width + 'x' + display.height;
   for (const field of RESOURCE_FIELDS) if (options[field] !== undefined) Object.assign(result, { [field]: options[field] });
   return result;
 }
 /** Validate the requested resources against the effective container and the caller's profile allowance. */
-export function launchResourceIssue(profile: Profile | undefined, options: SessionLaunchOptions = {}, canConfigureContainer = false): { field: LaunchResourceField | 'model'; error: string } | undefined {
+export function launchResourceIssue(profile: Profile | undefined, options: SessionLaunchOptions = {}, canConfigureContainer = false): { field: LaunchResourceField | 'model' | DisplayField; error: string } | undefined {
   for (const field of RESOURCE_FIELDS) {
     const value = options[field];
     if (value === undefined || (value === null && (field === 'guestCores' || field === 'guestMemoryMb'))) continue;
@@ -35,6 +39,10 @@ export function launchResourceIssue(profile: Profile | undefined, options: Sessi
     if (error) return { field, error };
   }
   if (!profile) return;
+  if (options.display) {
+    if (!profile.displayDefaults) return { field: 'width', error: t('display.incompatible') };
+    if (options.model || !isAndroidDisplay(options.display)) return { field: 'width', error: t('display.invalid') };
+  }
   if (options.model && !profile.hardwareModels?.some(model => model.id === options.model)) return { field: 'model', error: t('hardware.incompatible') };
   if (!canConfigureContainer) {
     if (options.cpu !== undefined && options.cpu > Number(profile.cpu)) return { field: 'cpu', error: t('ui.ceb6d7a6faf6', { p0: profile.cpu }) };
@@ -65,6 +73,12 @@ export function launchResourceError(profile: Profile | undefined, options: Sessi
 
 const normalizeEmulatorParams = (value: string) => value.trim().replace(/\s+/g, ' ');
 
+export const DISPLAY_FIELDS = ['width', 'height', 'dpi'] as const;
+
+export function displayChanged(defaults: AndroidDisplay | undefined, draft: LaunchDraft): boolean {
+  return DISPLAY_FIELDS.some(field => draft[field] !== undefined && (!/^\d+$/.test(draft[field]) || Number(draft[field]) !== defaults?.[field]));
+}
+
 /** Reset becomes available only when the editable values differ from this profile. */
 export function hasLaunchDraftChanges(profile: Profile | undefined, draft: LaunchDraft): boolean {
   if (!profile) return false;
@@ -74,12 +88,26 @@ export function hasLaunchDraftChanges(profile: Profile | undefined, draft: Launc
     const baseline = profile[field] ?? null;
     return raw === null || raw === '' ? baseline !== null : Number(raw) !== baseline;
   });
-  return resourcesChanged || draft.model !== undefined || draft.privileged === true || (draft.emulatorParams !== undefined &&
+  return resourcesChanged || displayChanged(profile.displayDefaults, draft) || draft.model !== undefined || draft.privileged === true || (draft.emulatorParams !== undefined &&
     normalizeEmulatorParams(draft.emulatorParams) !== normalizeEmulatorParams(profile.emulatorParams ?? ''));
 }
 
-export function parseLaunchDraft(draft: LaunchDraft): { options: SessionLaunchOptions; error: string; field?: keyof LaunchDraft } {
+export function parseLaunchDraft(draft: LaunchDraft, defaults?: AndroidDisplay): { options: SessionLaunchOptions; error: string; field?: keyof LaunchDraft } {
   const options: SessionLaunchOptions = {};
+  if (displayChanged(defaults, draft)) {
+    if (!defaults || draft.model) return { options, field: 'width', error: t('display.incompatible') };
+    const display = { ...defaults };
+    for (const field of DISPLAY_FIELDS) {
+      const raw = draft[field];
+      if (raw === undefined) continue;
+      const { min, max } = ANDROID_DISPLAY_LIMITS[field];
+      if (!/^\d+$/.test(raw) || Number(raw) < min || Number(raw) > max) {
+        return { options, field, error: field === 'dpi' ? t('display.dpiInvalid') : t('display.sizeInvalid') };
+      }
+      display[field] = Number(raw);
+    }
+    options.display = display;
+  }
   if (draft.model) options.model = draft.model;
   if (draft.privileged !== undefined) options.privileged = draft.privileged;
   for (const field of RESOURCE_FIELDS) {

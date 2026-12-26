@@ -15,7 +15,7 @@ export function profileAndroidVersion(profile: CatalogProfile): string {
 export function profileOptionLabel(profile: CatalogProfile, profiles: CatalogProfile[]): string {
   const duplicate = profiles.some(item => item.id !== profile.id && item.name === profile.name && item.abi === profile.abi);
   const details: string[] = [];
-  if (profile.hardwareModels?.length) {
+  if (profile.displayDefaults || profile.hardwareModels?.length) {
     const version = profileAndroidVersion(profile);
     if (version && !profile.name.includes('Android ' + version)) details.push('Android ' + version);
     const variant = imageTypeLabel(profile);
