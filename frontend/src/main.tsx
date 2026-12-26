@@ -1,4 +1,4 @@
-import './LanguageControl.css';
+import './page-styles';
 import { initializeLanguage } from './i18n';
 import React from 'react';
 import { createRoot } from 'react-dom/client';

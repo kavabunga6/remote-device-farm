@@ -1,4 +1,4 @@
-import { Component, type ReactNode } from 'react';
+import { Component, Suspense, type ReactNode } from 'react';
 import { t } from './i18n';
 import { LoadingDialog } from './LoadingDialog';
 
@@ -22,4 +22,13 @@ export class FeatureBoundary extends Component<{
       ? <LoadingDialog onClose={this.props.onClose} title={this.props.title ?? t('ui.8f9c4884b8f9')}>{error}</LoadingDialog>
       : error;
   }
+}
+
+/** Limit loading and a failed chunk to the current page, leaving navigation usable. */
+export function PageBoundary({ children }: { children: ReactNode }) {
+  return <FeatureBoundary>
+    <Suspense fallback={<div className="loading-box" role="status">{t('ui.f416ed081b69')}</div>}>
+      {children}
+    </Suspense>
+  </FeatureBoundary>;
 }

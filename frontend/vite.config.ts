@@ -12,6 +12,13 @@ export default defineConfig(async () => {
   }
   return {
     plugins,
+    // RU and EN are also used synchronously for matching old server messages.
+    // Keep this shared dictionary cacheable across releases of the application.
+    build: {
+      rollupOptions: {
+        output: { manualChunks: { messages: [resolve(process.cwd(), '../shared/messages.json')] } },
+      },
+    },
     optimizeDeps: { include: ['prettier/standalone', 'prettier/plugins/html'] },
     server: {
       fs: { allow: [searchForWorkspaceRoot(process.cwd()), resolve(process.cwd(), '../shared')] },

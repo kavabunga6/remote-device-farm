@@ -13,10 +13,8 @@ import { api, ApiError, type AppConfig, type DeviceSession, type Host, type Prof
 import { Icon } from './icons';
 import { Dashboard } from './Dashboard';
 import { SessionPage } from './SessionPage';
-import { FeatureBoundary } from './FeatureBoundary';
+import { FeatureBoundary, PageBoundary } from './FeatureBoundary';
 import { SidebarNavigation } from './SidebarNavigation';
-import { TokenManager } from './TokenManager';
-import { UserSettingsPage } from './UserSettingsPage';
 import { teamsApi, type MyLimits } from './teams-api';
 import { SharedRedeemPage } from './ShareControl';
 import { useSessionNotificationState, useSessionNotifications } from './useSessionNotifications';
@@ -33,6 +31,8 @@ import { canChooseData, SessionConfirmDialog } from './SessionConfirmDialog';
 
 import { navigate, routeFromHash, routeTitle, type Route, type Page } from './app-routes';
 
+const TokenManager = lazy(() => import('./TokenManager').then(module => ({ default: module.TokenManager })));
+const UserSettingsPage = lazy(() => import('./UserSettingsPage').then(module => ({ default: module.UserSettingsPage })));
 const CreateSessionModal = lazy(() => import('./CreateSessionModal').then(module => ({ default: module.CreateSessionModal })));
 
 function displayError(error: unknown): string {
@@ -400,10 +400,12 @@ export default function App() {
               onKill={can(user, 'sessions.manageAll') ? session => setConfirm({ id: session.id, kind: 'kill', session }) : undefined}
               onObserved={observeSession} onUpdated={() => void loadInventory()} />
           </FeatureBoundary>
-        : allowedRoute.page === 'tokens' ?
-          <TokenManager user={user} onChanged={() => void loadInventory()} />
-        : allowedRoute.page === 'account' ?
-          <UserSettingsPage user={user} />
+        : allowedRoute.page === 'tokens' || allowedRoute.page === 'account' ?
+          <PageBoundary key={user.id + ':' + allowedRoute.page}>
+            {allowedRoute.page === 'tokens'
+              ? <TokenManager user={user} onChanged={() => void loadInventory()} />
+              : <UserSettingsPage user={user} />}
+          </PageBoundary>
         : <Dashboard user={user} sessionLimitValue={myLimits?.maxSessions ?? config.limits?.maxSessionsPerUser ?? 0}
             hosts={hosts} profiles={profiles} adminProfiles={adminProfiles} sessions={sessions}
             page={allowedRoute.page} adminSection={allowedRoute.page === 'admin' ? allowedRoute.section : undefined}

@@ -1,17 +1,19 @@
-import { ServerSettings } from './ServerSettings';
-import { ImageManagement } from './ImageManagement';
 import { useAccess } from './permissions';
-import { RoleManagement } from './RoleManagement';
 import { getLocale, t } from './i18n';
-import { useState } from 'react';
+import { lazy, useState } from 'react';
+import { PageBoundary } from './FeatureBoundary';
 import type { DeviceSession, Host, Profile } from './api';
 import { Icon } from './icons';
 import { adminSections, type AdminSection } from './admin-navigation';
-import { AdminTools } from './AdminTools';
-import { AdminOps } from './AdminOps';
-import { AdminJournal } from './AdminJournal';
-import { NodeManagement } from './NodeManagement';
 import { DeviceInventory } from './DeviceInventory';
+
+const NodeManagement = lazy(() => import('./NodeManagement').then(module => ({ default: module.NodeManagement })));
+const AdminTools = lazy(() => import('./AdminTools').then(module => ({ default: module.AdminTools })));
+const ImageManagement = lazy(() => import('./ImageManagement').then(module => ({ default: module.ImageManagement })));
+const RoleManagement = lazy(() => import('./RoleManagement').then(module => ({ default: module.RoleManagement })));
+const ServerSettings = lazy(() => import('./ServerSettings').then(module => ({ default: module.ServerSettings })));
+const AdminOps = lazy(() => import('./AdminOps').then(module => ({ default: module.AdminOps })));
+const AdminJournal = lazy(() => import('./AdminJournal').then(module => ({ default: module.AdminJournal })));
 
 const statusLabels = { get starting() { return t('ui.a207dbeaf97a'); }, get running() { return t('ui.0232a305412b'); }, get stopping() { return t('ui.546ea337315e'); }, get stopped() { return t('ui.39e74d43c11a'); }, get error() { return t('ui.bf22dfeeba8b'); } };
 const dateLabel = (date: string) => new Intl.DateTimeFormat(getLocale(), { dateStyle: 'short', timeStyle: 'short' }).format(new Date(date));
@@ -53,14 +55,16 @@ export function AdminWorkspace(props: Props) {
   const { section } = props;
   return <div className="admin-workspace">
     <section className="admin-section-panel" id={'admin-panel-' + section} aria-label={adminSections.find(item => item.id === section)?.label}>
-      {section === 'sessions' && <Sessions {...props} />}
-      {section === 'nodes' && <><NodeManagement hosts={props.hosts} profiles={props.profiles} onRefresh={props.onRefresh} /><DeviceInventory hosts={props.hosts} onRefresh={props.onRefresh} /></>}
-      {(section === 'profiles' || section === 'users') && <AdminTools key={section} section={section} profiles={props.profiles} allowLocalUsers={props.allowLocalUsers} onRefresh={props.onRefresh} />}
-      {section === 'images' && <ImageManagement hosts={props.hosts} onChanged={props.onRefresh}/> }
-      {section === 'roles' && <RoleManagement onChanged={props.onRefresh} />}
-      {section === 'settings' && <ServerSettings />}
-      {section === 'ops' && <AdminOps />}
-      {section === 'journal' && <AdminJournal hosts={props.hosts} sessions={props.sessions} />}
+      <PageBoundary key={section}>
+        {section === 'sessions' && <Sessions {...props} />}
+        {section === 'nodes' && <><NodeManagement hosts={props.hosts} profiles={props.profiles} onRefresh={props.onRefresh} /><DeviceInventory hosts={props.hosts} onRefresh={props.onRefresh} /></>}
+        {(section === 'profiles' || section === 'users') && <AdminTools section={section} profiles={props.profiles} allowLocalUsers={props.allowLocalUsers} onRefresh={props.onRefresh} />}
+        {section === 'images' && <ImageManagement hosts={props.hosts} onChanged={props.onRefresh} />}
+        {section === 'roles' && <RoleManagement onChanged={props.onRefresh} />}
+        {section === 'settings' && <ServerSettings />}
+        {section === 'ops' && <AdminOps />}
+        {section === 'journal' && <AdminJournal hosts={props.hosts} sessions={props.sessions} />}
+      </PageBoundary>
     </section>
   </div>;
 }
