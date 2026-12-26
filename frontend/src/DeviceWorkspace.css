@@ -247,7 +247,9 @@
 /* A 340px viewer, the 22px divider and at least 320px for tools. */
 @container device-workspace (min-width: 682px) {
   .device-workspace:not([data-shared])[data-workspace-mode=split] .workspace-grid:not([data-landscape],[data-console-resized]) {
-    grid-template-columns: clamp(340px,42%,680px) minmax(0,1fr);
+    /* A tall window needs enough width for the full phone and its control rail.
+       Preserve the tool minimum. The user's explicit split is handled below. */
+    grid-template-columns: min(100% - 342px, max(clamp(340px,42%,680px), min(60%, var(--viewer-width)))) minmax(0,1fr);
     column-gap: 22px;
   }
   .device-workspace:not([data-shared])[data-workspace-mode=split] .workspace-grid,

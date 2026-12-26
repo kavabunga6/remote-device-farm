@@ -1,3 +1,4 @@
+import { validateSnapshotCommand } from './snapshot-options.mjs';
 import { diagnostic } from './diagnostics.mjs';
 // Console access stays inside the emulator container: Google images use internal port
 // 5556; compatible images commonly use 5554. A protocol client consumes greeting,
@@ -113,6 +114,21 @@ export async function runEmuConsole(docker, containerId, args, { timeoutMs } = {
   if (!Number.isInteger(timeoutMs) || timeoutMs < 3000 || timeoutMs > CONSOLE_TIMEOUT_MS) {
     throw new Error(diagnostic('emu-console.e5dd6dafad'));
   }
+  return executeConsole(docker, containerId, valid, timeoutMs);
+}
+
+// The general-purpose emuConsole IPC remains unable to issue snapshot commands.
+// Only the verified AVD workflow can use this narrower command vocabulary.
+export async function runSnapshotConsole(docker, containerId, params, timeoutMs) {
+  const { action, name } = validateSnapshotCommand(params);
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 3000 || timeoutMs > 30_000) throw new Error('snapshot_invalid');
+  const args = ['avd', 'snapshot', action, ...(name ? ['rdf_' + name] : [])];
+  const result = await executeConsole(docker, containerId, args, timeoutMs);
+  if (result.exitCode !== 0 || /^KO(?:[: ]|$)/m.test(result.stdout)) throw new Error('snapshot_unconfirmed');
+  return result.stdout;
+}
+
+async function executeConsole(docker, containerId, valid, timeoutMs) {
   const result = await execInContainer(docker, containerId, ['sh', '-c', CONSOLE_SCRIPT], [
     'EMU_CMD=' + valid.join(' '), 'EMU_CONSOLE_PORTS=5556 5554',
     // Let the in-container watchdog terminate before Docker's outer request deadline.

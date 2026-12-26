@@ -1,0 +1,48 @@
+.session-snapshots {
+  container-type: inline-size;
+  flex: none;
+  min-width: 0;
+  border: 1px solid var(--ui-border);
+  border-radius: .75rem;
+  color: var(--ui-text);
+  overflow-wrap: anywhere;
+}
+.session-snapshots summary {
+  display: flex;
+  align-items: center;
+  gap: .625rem;
+  min-height: 44px;
+  padding: .625rem .875rem;
+  border-radius: inherit;
+  font-weight: 600;
+  line-height: 1.4;
+  list-style: none;
+  cursor: pointer;
+}
+.session-snapshots summary::-webkit-details-marker { display: none; }
+.session-snapshots summary svg { flex: none; }
+.session-snapshots summary svg:last-child { margin-inline-start: auto; }
+.session-snapshots[open] summary svg:last-child { transform: rotate(180deg); }
+.session-snapshots[open] > div { display: grid; gap: .75rem; min-width: 0; padding: 0 .875rem .875rem; }
+.session-snapshots p, .session-snapshots small { margin: 0; color: var(--ui-subtle); font-size: .875rem; line-height: 1.4; }
+.session-snapshots form, .snapshot-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .375rem .75rem; align-items: center; }
+.session-snapshots .snapshot-name { display: grid; grid-template-rows: subgrid; grid-row: span 3; min-width: 0; }
+.session-snapshots form .button { grid-area: 2 / 2; align-self: stretch; }
+.session-snapshots :is(input, .button) { min-width: 0; min-height: max(40px, 2.5rem); box-sizing: border-box; }
+.session-snapshots input {
+  width: 100%;
+  border-radius: .5rem;
+  border: 1px solid var(--ui-border);
+  padding: .375rem .625rem;
+  background: var(--ui-inset);
+  color: var(--ui-text);
+}
+.session-snapshots input[aria-invalid=true] { border-color: var(--danger); }
+.session-snapshots input[aria-invalid=true] + small { color: var(--danger); }
+.snapshot-row { border-top: 1px solid var(--ui-border); padding-top: .75rem; }
+.session-layout .info-panel .snapshot-row .icon-button { width: max(40px, 2.5rem); height: max(40px, 2.5rem); }
+.snapshot-row[role=alert] { color: var(--danger); }
+@container (max-width: 24rem) {
+  .session-snapshots form, .snapshot-row[role=alert] { grid-template-columns: minmax(0, 1fr); gap: .625rem; }
+  .session-snapshots form .button { grid-area: auto; }
+}

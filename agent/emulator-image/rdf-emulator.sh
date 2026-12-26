@@ -13,6 +13,9 @@
 #   RDF_GPU          off | nvidia | dri                     (default off = SwiftShader software rendering)
 #   RDF_PERSISTENCE  avd-v1 only for agent-owned virtual device volumes
 #   RDF_REQUIRE_EXISTING  fail if the virtual device has lost its Android userdata
+#   RDF_QUICK_BOOT   1 to request automatic snapshot save/resume for this run
+#   RDF_SNAPSHOTS    1 to allow manual checkpoints independent of Quick Boot
+#   RDF_SNAPSHOT     explicitly restore a named manual checkpoint
 #   RDF_EXTRA_ARGS   extra emulator flags, already checked by the farm
 # Everything else (ports, AVD layout, rendering, ADB authentication) is fixed by this script.
 set -Eeuo pipefail
@@ -85,6 +88,12 @@ if [[ -n "${RDF_DENSITY:-}" ]]; then int_in "$RDF_DENSITY" 120 640 || fail "RDF_
 gpu=${RDF_GPU:-off}
 case "$gpu" in off) gpu_mode=swiftshader_indirect ;; nvidia|dri) gpu_mode=host ;; *) fail "RDF_GPU must be off, nvidia or dri" ;; esac
 
+# Validate snapshot switches before initializing an AVD or replacing any keys.
+source /usr/local/lib/rdf-snapshots.sh
+snapshot_readonly=/android-home/.rdf-snapshot-readonly
+read -r -a extra <<<"${RDF_EXTRA_ARGS:-}"
+parse_snapshot_options
+
 # ---- ADB: trust only the farm key ----
 key=$(printf '%s' "${ADBKEY_PUB:-}" | awk '{print $1}')
 [[ -n "$key" && "$key" =~ ^[A-Za-z0-9+/]+={0,2}$ ]] || fail "ADBKEY_PUB with the farm public key is required"
@@ -146,7 +155,7 @@ hw.camera.front=emulated
 hw.gpu.enabled=yes
 hw.gpu.mode=$gpu_mode
 hw.sdCard=$([[ "$sdcard" == 0 ]] && echo no || echo yes)
-fastboot.forceColdBoot=yes
+fastboot.forceColdBoot=${force_cold:-yes}
 EOF
 if [[ "$sdcard" != 0 ]]; then
   rm -f "$sd_output"
@@ -163,7 +172,6 @@ sd_args=()
 if [[ "$sdcard" != 0 ]]; then sd_args=(-sdcard "$SDCARD"); fi
 
 # ---- Extra flags: the farm validated them; split on whitespace, never through a shell ----
-read -r -a extra <<<"${RDF_EXTRA_ARGS:-}"
 for flag in "${extra[@]}"; do
   if [[ "${RDF_PERSISTENCE:-}" == avd-v1 && "$flag" == -wipe-data ]]; then fail "wipe is disabled on persistent AVDs"; fi
   case "$flag" in -gpu|-memory|-cores|-partition-size|-sdcard|-avd|-ports|-port|-grpc|-skip-adb-auth|-ramdisk|-append-userspace-opt|-qemu) fail "flag $flag is set by the farm" ;; esac
@@ -171,16 +179,26 @@ done
 
 # ---- Optional NVIDIA rendering: private Xorg on :99, never a host X socket ----
 xorg_pid=
+emulator_pid=
+requested_stop=0
 pids=()
 cleanup() {
   trap - EXIT
   trap '' TERM INT
-  for pid in "${pids[@]}" $xorg_pid; do kill -TERM "$pid" 2>/dev/null || true; done
+  for pid in "${pids[@]}"; do kill -TERM "$pid" 2>/dev/null || true; done
+  if [[ -n "$emulator_pid" ]]; then
+    if [[ "$quick_boot" == 1 && "$requested_stop" == 1 ]]; then
+      stop_quick_boot "$emulator_pid"
+    else
+      kill -TERM "$emulator_pid" 2>/dev/null || true
+    fi
+  fi
+  if [[ -n "$xorg_pid" ]]; then kill -TERM "$xorg_pid" 2>/dev/null || true; fi
   wait 2>/dev/null || true
   if [[ "${RDF_PERSISTENCE:-}" == avd-v1 ]]; then sync -f /rdf-data; fi
 }
 trap cleanup EXIT
-trap 'exit 143' TERM INT
+trap 'requested_stop=1; exit 143' TERM INT
 
 start_nvidia_xorg() {
   export DISPLAY=:99 XAUTHORITY=/run/rdf/xauth __GLX_VENDOR_LIBRARY_NAME=nvidia
@@ -220,6 +238,16 @@ if [[ "$gpu" == nvidia ]]; then start_nvidia_xorg; fi
 address=$(ip -4 -o addr show dev eth0 2>/dev/null | sed -n 's/.* inet \([0-9.]*\)\/.*/\1/p' | head -n 1)
 [[ -n "$address" ]] || fail "the management interface eth0 has no IPv4 address"
 
+emulator_args=(
+  -avd rdf -no-window -no-boot-anim -no-metrics -no-direct-adb
+  -ports 5556,5557 -grpc 8555 -gpu "$gpu_mode"
+  -memory "$ram" -cores "$cores" -partition-size "$data" "${sd_args[@]}"
+  -append-userspace-opt androidboot.verifiedbootstate=orange
+  -append-userspace-opt "androidboot.qemu.adb.pubkey=$key"
+  "${extra[@]}"
+)
+if [[ "${RDF_PERSISTENCE:-}" == avd-v1 ]]; then prepare_snapshots; fi
+
 # The gate remains a supervised child while Android starts; if the emulator or
 # Xorg exits, wait -n below runs cleanup and cancels the probe immediately. After
 # a valid AUTH challenge it execs socat, so the same PID owns the transport.
@@ -228,16 +256,11 @@ address=$(ip -4 -o addr show dev eth0 2>/dev/null | sed -n 's/.* inet \([0-9.]*\
 socat "TCP-LISTEN:8554,bind=$address,reuseaddr,fork" TCP:127.0.0.1:8555 & pids+=($!)
 
 echo "rdf-emulator: $rel as $device ${width}x${height}@${density}, ${ram} MiB, ${cores} cores, GPU $gpu"
-"$EMULATOR" -avd rdf -no-window -no-boot-anim -no-snapshot -no-metrics -no-direct-adb \
-  -ports 5556,5557 -grpc 8555 -gpu "$gpu_mode" \
-  -memory "$ram" -cores "$cores" -partition-size "$data" "${sd_args[@]}" \
-  -append-userspace-opt androidboot.verifiedbootstate=orange \
-  -append-userspace-opt "androidboot.qemu.adb.pubkey=$key" \
-  "${extra[@]}" &
-pids+=($!)
+"$EMULATOR" "${emulator_args[@]}" "${boot_args[@]}" &
+emulator_pid=$!
 
 set +e
-wait -n "${pids[@]}" ${xorg_pid:+"$xorg_pid"}
+wait -n "$emulator_pid" "${pids[@]}" ${xorg_pid:+"$xorg_pid"}
 status=$?
 set -e
 echo "rdf-emulator: a component exited with status $status; stopping the session" >&2

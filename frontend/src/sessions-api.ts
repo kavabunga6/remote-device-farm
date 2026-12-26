@@ -16,7 +16,11 @@ export interface StartupProgress {
 export type DataAction = 'save' | 'discard';
 export type DiskMode = 'temporary' | 'saved';
 
+export type ResumeOptions = { quickBoot: true; snapshot?: never } | { snapshot: string; quickBoot?: never };
+
 export interface SavedSession {
+  quickBoot?: boolean;
+  snapshots?: boolean;
   recovering?: boolean;
   display?: AndroidDisplay;
   diskMode?: DiskMode;
@@ -27,6 +31,7 @@ export interface SavedSession {
 }
 
 export interface DeviceSession {
+  snapshots?: boolean;
   /** Keep lifecycle state intact for safe stop while the node revalidates the lease. */
   recovering?: boolean;
   diskMode?: DiskMode;
@@ -112,9 +117,15 @@ async function requestSession(path: string, options: RequestInit): Promise<Devic
 
 export const sessionsApi = {
   savedSessions: (signal: AbortSignal) => apiRequest<{ ownerId?: string; devices: SavedSession[] }>('/virtual-devices', { signal }),
-  resumeSession: (id: string, expectedRequestId: string | null) =>
+  resumeSession: (id: string, expectedRequestId: string | null, boot?: ResumeOptions) =>
     apiRequest<SavedSession>('/virtual-devices/' + encodeURIComponent(id) + '/start', {
-      method: 'POST', body: jsonBody({ saveOnStop: true, expectedRequestId }),
+      method: 'POST', body: jsonBody({ saveOnStop: true, expectedRequestId, ...boot }),
+    }),
+  snapshots: (id: string, signal: AbortSignal) =>
+    apiRequest<{ snapshots: string[] }>('/sessions/' + encodeURIComponent(id) + '/snapshots', { signal, timeoutMs: 35_000 }),
+  updateSnapshot: (id: string, action: 'save' | 'delete', name: string) =>
+    apiRequest<{ ok: boolean }>('/sessions/' + encodeURIComponent(id) + '/snapshots', {
+      method: 'POST', body: jsonBody({ action, name }), timeoutMs: 65_000,
     }),
   cancelResume: (id: string, expectedRequestId: string) =>
     apiRequest<SavedSession>('/virtual-devices/' + encodeURIComponent(id) + '/stop', {

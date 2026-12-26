@@ -2,6 +2,10 @@ import type { AndroidDisplay } from '../../shared/android-hardware';
 import { apiRequest, jsonBody } from './api-request';
 
 export interface SessionLaunchOptions {
+  quickBoot?: true;
+  snapshots?: true;
+  /** Applied only to an explicit start from a saved disk. */
+  snapshot?: string;
   display?: AndroidDisplay;
   /** Legacy preset used by existing launch snapshots. */
   model?: string;

@@ -4,6 +4,7 @@ import { hardwareModel, isAndroidDisplay } from './generated/android-hardware.mj
 import { diagnostic } from './diagnostics.mjs';
 import os from 'node:os';
 import { GPU_BACKENDS, validateDockerOptions } from './docker-options.mjs';
+import { snapshotOptions } from './snapshot-options.mjs';
 import { validateDiskProfile } from './virtual-disk.mjs';
 import { validateContainerEnv } from './container-env.mjs';
 import path from 'node:path';
@@ -135,7 +136,7 @@ export function validateProfile(profile, allowedPrefixes = [], trustedPrefixes =
   return { image, cpu, memoryMb, guestMemoryMb, guestCores, diskGb,
     ...(form ? { form } : {}), ...(model ? { model: model.id, density: model.density } : {}),
     ...(profile.customDisplay ? { customDisplay: true, density: profile.density } : {}),
-    ...(virtualDevice ? { virtualDevice } : {}),
+    ...(virtualDevice ? { virtualDevice } : {}), ...snapshotOptions(profile),
     ...(sdCardMb === null ? {} : { sdCardMb }), emulatorParams: checkedParams, containerEnv, dockerOptions, gpuMode,
     gpuBackend: gpuMode === 'nvidia' ? gpuBackend : null, deviceType, resolution, ...(registryAuth ? { registryAuth } : {}) };
 }

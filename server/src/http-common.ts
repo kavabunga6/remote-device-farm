@@ -47,6 +47,7 @@ export function safeUploadName(original: unknown): string {
 export type Session = {
   recovering?: true;
   diskMode?: 'temporary' | 'saved';
+  snapshots?: true;
   id: string; ownerId: string; hostId: string; profileId: string; adbKeyId: string | null; state: string;
   containerId: string | null; orientation: string; audioEnabled: boolean; networkEnabled: boolean;
   createdAt: string; startedAt: string | null; endedAt: string | null;
@@ -77,6 +78,7 @@ export function sessionJson(row: Record<string, unknown>): Session {
   return {
     id: String(row.id), ownerId: String(row.owner_user_id), hostId: String(row.host_id),
     profileId: String(row.profile_id), adbKeyId: row.adb_key_id == null ? null : String(row.adb_key_id), state: String(row.state),
+    ...(row.disk_mode && (row.launch_options as LaunchOptions | undefined)?.snapshots === true ? { snapshots: true as const } : {}),
     ...(row.disk_mode ? { diskMode: diskMode(row.disk_mode) } : {}),
     startupProgress: storedStartupProgress(row.startup_progress),
     containerId: row.container_id == null ? null : String(row.container_id),

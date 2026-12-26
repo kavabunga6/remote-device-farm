@@ -1,3 +1,5 @@
+import { supportsAvdImage } from '../avd-image.js';
+import { assertFreshBoot, incompatibleBoot, wantsSnapshots } from '../android-boot.js';
 import { saveOnStop } from '../session-disk.js';
 import { queueAdbKey, validateQueuedProfile } from '../queue-validation.js';
 import { diagnostic } from '../diagnostics.js';
@@ -129,10 +131,18 @@ export function registerQueueRoutes(app: Express, context: ServerContext, option
     const label = typeof body.label === 'string' && body.label.trim() ? body.label.trim() : null;
     const id = randomUUID();
     const offerSave = saveOnStop(body.saveOnStop);
+    assertFreshBoot(launchOptions, offerSave);
     const fingerprint = createHash('sha256').update(JSON.stringify({ profileId, hostId, label,
       ...(offerSave ? { saveOnStop: true } : {}),
       gpuMode: requestedGpuMode ?? 'default', adbKeyId: requestedAdbKeyId === undefined ? 'default' : requestedAdbKeyId,
       leaseTtlSeconds: leaseTtlSeconds ?? null, ...(Object.keys(launchOptions).length ? { launchOptions } : {}) })).digest('hex');
+    // Probe the immutable digest outside the transaction. Recheck it under the profile
+    // lock after idempotent replay, so an unavailable registry cannot invalidate retries.
+    let snapshotImage: string | undefined;
+    if (wantsSnapshots(launchOptions)) {
+      const row = (await pool.query('SELECT image FROM profiles WHERE id=$1 AND enabled', [profileId])).rows[0];
+      if (row && await supportsAvdImage(config, row.image.split('@')[1], true)) snapshotImage = row.image;
+    }
     const queued = await transaction(pool, async client => {
       await assertUserActive(client, user.id);
       await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['queue:' + user.id]);
@@ -143,7 +153,9 @@ export function registerQueueRoutes(app: Express, context: ServerContext, option
           return { id: String(prior.rows[0].id), created: false };
         }
       }
-      const { resolvedOptions, launch } = await validateQueuedProfile(client, user, profileId, hostId, launchOptions, requestedGpuMode);
+      const { resolvedOptions, launch, profile } = await validateQueuedProfile(client, user, profileId, hostId, launchOptions, requestedGpuMode);
+      if (wantsSnapshots(resolvedOptions) && (profile.image !== snapshotImage || profileId.startsWith('device-') ||
+          (profile.device_type && profile.device_type !== 'mobile') || Object.keys(profile.container_env ?? {}).length)) incompatibleBoot();
       const adbKeyId = await queueAdbKey(client, user, requestedAdbKeyId);
       await client.query(
         `INSERT INTO queue_entries(id,user_id,profile_id,host_id,label,expires_at,gpu_mode,adb_key_id,request_key,request_fingerprint,lease_ttl_seconds,launch_options,disk_gb,sdcard_gb,save_on_stop)

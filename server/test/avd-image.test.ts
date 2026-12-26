@@ -58,6 +58,16 @@ test('only both exact labels on a verified Docker or OCI image enable persistenc
   }
 });
 
+test('positive persistence cache entries cannot opt a legacy image into snapshots', async t => {
+  const mock = mockRegistry(t);
+  const old = fixture();
+  const registry = config('http://registry:5051');
+  assert.equal(await supportsAvdImage(registry, old.digest), true);
+  assert.equal(await supportsAvdImage(registry, old.digest, true), false);
+  assert.equal(await supportsAvdImage(registry, old.digest), true);
+  assert.equal(mock.calls.length, 4);
+});
+
 test('rejects invalid identifiers, URLs and config descriptors before requesting a blob', async t => {
   const mock = mockRegistry(t);
   const url = 'https://descriptor.invalid';

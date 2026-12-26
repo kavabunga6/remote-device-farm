@@ -1992,6 +1992,12 @@ paths:
               properties:
                 saveOnStop:
                   $ref: "#/components/schemas/SaveOnStop"
+                quickBoot:
+                  type: boolean
+                  default: false
+                  description: Try the latest compatible Quick Boot cache. Omit for a cold boot on the same saved disk.
+                snapshot:
+                  $ref: "#/components/schemas/AndroidSnapshotName"
                 expectedRequestId:
                   type: string
                   format: uuid
@@ -4542,6 +4548,70 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
       x-permission: sessions.manageAll
+  /api/sessions/{id}/snapshots:
+    parameters:
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      operationId: listAndroidSnapshots
+      tags: [ Sessions ]
+      summary: List named snapshots on the owner's running Android disk
+      description: Requires snapshots enabled for the session, sessions.create and sessions.view.
+      x-permission: sessions.control
+      responses:
+        "200":
+          description: Manual snapshots only. The Quick Boot cache is private to the emulator.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ snapshots ]
+                properties:
+                  snapshots:
+                    type: array
+                    maxItems: 5
+                    uniqueItems: true
+                    items:
+                      $ref: "#/components/schemas/AndroidSnapshotName"
+        default:
+          description: Session unavailable or access denied.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    post:
+      operationId: changeAndroidSnapshot
+      tags: [ Sessions ]
+      summary: Save a new snapshot or delete an existing one
+      description: Owner only. Requires snapshots, sessions.create and sessions.view. After an uncertain response, list snapshots before retrying.
+      x-permission: sessions.control
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ action, name ]
+              properties:
+                action: { type: string, enum: [ save, delete ] }
+                name:
+                  $ref: "#/components/schemas/AndroidSnapshotName"
+      responses:
+        "200":
+          description: Change confirmed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ ok ]
+                properties:
+                  ok: { type: boolean, enum: [ true ] }
+        default:
+          description: Snapshot unavailable, operation unconfirmed or access denied.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /api/sessions/{id}/rotate:
     post:
       operationId: postSessionsByIdRotate
@@ -5485,6 +5555,8 @@ components:
         diskMode:
           $ref: "#/components/schemas/SessionDiskMode"
         persistent: { type: boolean }
+        quickBoot: { type: boolean, description: Supports opt-in Quick Boot. A usable snapshot is not guaranteed. }
+        snapshots: { type: boolean, description: Named snapshots enabled. }
         model: { type: string, nullable: true, enum: [ phone-hd, phone-fhd, phone-qhd ] }
         display:
           $ref: "#/components/schemas/AndroidDisplay"
@@ -5813,6 +5885,10 @@ components:
         allowLaunchOverrides:
           type: boolean
           default: false
+    AndroidSnapshotName:
+      type: string
+      pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$'
+      description: Restore only by explicit name on a saved session. Mutually exclusive with Quick Boot.
     LaunchOptions:
       type: object
       additionalProperties: false
@@ -5820,6 +5896,14 @@ components:
       description: Per-session overrides. Requires profile or global launch permission; effective values remain
         bounded by profile and node policy.
       properties:
+        quickBoot:
+          type: boolean
+          default: false
+          description: Opt into a Quick Boot cache on exit. First boot is always cold. Requires saveOnStop and a compatible Android image and agent.
+        snapshots:
+          type: boolean
+          default: false
+          description: Enable manual snapshots on this private AVD. Requires saveOnStop, sessions.view and sessions.control.
         model:
           type: string
           enum: [ phone-hd, phone-fhd, phone-qhd ]
@@ -6723,6 +6807,10 @@ components:
     postSessionsByidRotateResponseSessionLaunchOptions:
       type: object
       properties:
+        quickBoot: { type: boolean }
+        snapshots: { type: boolean }
+        snapshot:
+          $ref: "#/components/schemas/AndroidSnapshotName"
         display:
           $ref: "#/components/schemas/AndroidDisplay"
         model:
@@ -7459,6 +7547,7 @@ components:
     getSessionsResponseSessionsItem:
       type: object
       properties:
+        snapshots: { type: boolean, description: Manual snapshot management enabled on this Android disk. }
         recovering:
           type: boolean
           description: The lease is reserved while the node revalidates the device. Control and ADB are unavailable until this flag clears.

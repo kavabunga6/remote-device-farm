@@ -22,7 +22,7 @@ import { runQueuePass } from '../src/queue-dispatcher.js';
 const OWNER = '11111111-1111-4111-8111-111111111111';
 const OTHER = '22222222-2222-4222-8222-222222222222';
 const sha = (data: string) => 'sha256:' + createHash('sha256').update(data).digest('hex');
-const configBlob = JSON.stringify({ config: { Labels: { 'remote-device-farm.persistence': 'avd-v1', 'remote-device-farm.contract': 'emulator-v1' } } });
+const configBlob = JSON.stringify({ config: { Labels: { 'remote-device-farm.persistence': 'avd-v1', 'remote-device-farm.snapshots': 'avd-snapshots-v1', 'remote-device-farm.contract': 'emulator-v1' } } });
 const manifest = JSON.stringify({ schemaVersion: 2, layers: [], config: {
   digest: sha(configBlob), size: Buffer.byteLength(configBlob), mediaType: 'application/vnd.oci.image.config.v1+json',
 } });
@@ -496,6 +496,95 @@ test('seeded save, cancel, discard, timeout and lost acknowledgement sequences p
       assert.equal(stopped.hostId, keep ? 'node' : null);
       assert.equal((await request('', 'POST', body, 200, 'create')).id, device.id);
       assert.equal((await db.query('SELECT session_id FROM host_slots')).rows[0]?.session_id, null);
+    }
+  } finally { await f.close(); }
+});
+
+test('opt-in snapshots travel through the queue and keep the original GPU but never auto-restore', async () => {
+  const f = await fixture();
+  const { db, request, context, launches } = f;
+  const opts = { quickBoot: true, snapshots: true };
+  const input = { ...interactive, launchOptions: opts, gpuMode: 'nvidia' };
+  try {
+    await request('!sessions', 'POST', { ...input, saveOnStop: false }, 400);
+    await request('!queue', 'POST', { ...input, saveOnStop: false }, 400);
+    await request('!sessions', 'POST', input, 403);
+    await db.query('UPDATE launch_settings SET allow_launch_overrides=true');
+    await request('!sessions', 'POST', input, 409);
+    await db.query(`UPDATE hosts SET metrics='{"androidSnapshots":true,"nvidiaGpuAvailable":true,"gpuCapabilities":["cuda"]}'`);
+    for (const path of ['!sessions', '!queue']) {
+      await request(path, 'POST', { ...input, launchOptions: { snapshots: true, snapshot: 'old' } }, 400);
+    }
+    await db.query("UPDATE profiles SET image='farm.test/rdf-emulator:legacy' WHERE id='android'");
+    await request('!queue', 'POST', { ...input, hostId: null }, 409);
+    assert.deepEqual((await request('!queue')).entries, []);
+    await db.query("UPDATE profiles SET image=$1 WHERE id='android'", [image]);
+    const queue = await request('!queue', 'POST', input, 201, 'first');
+    await request('!queue', 'POST', { ...input, launchOptions: { snapshots: true } }, 409, 'first');
+    await f.dispatch();
+    assert.equal(launches[0]?.quickBoot, true);
+    assert.equal(launches[0]?.snapshots, true);
+    assert.equal(launches[0]?.virtualDevice.requireExisting, false);
+    const id = queue.id;
+    const snapshots = '!sessions/' + id + '/snapshots';
+    await request(snapshots, 'GET', undefined, 409);
+    await db.query("UPDATE sessions SET state='running' WHERE id=$1", [id]);
+    const original = context.hub.command;
+    const calls: unknown[] = [];
+    let result: Record<string, unknown> = { snapshots: [] };
+    context.hub.command = async (host, lease, action, params) => {
+      assert.equal(host, 'node');
+      assert.equal(lease, id);
+      assert.equal(action, 'android-snapshots');
+      calls.push(params);
+      return result;
+    };
+    f.as(OTHER);
+    await request(snapshots, 'GET', undefined, 404);
+    await request(snapshots, 'POST', { action: 'delete', name: 'good' }, 404);
+    f.as(OWNER);
+    for (const body of [[], {}, { action: 'save', name: '../x' }, { action: 'load', name: 'good' },
+      { action: 'delete', name: 'good', force: true }]) await request(snapshots, 'POST', body, 400);
+    assert.equal(calls.length, 0);
+    assert.deepEqual(await request(snapshots), { snapshots: [] });
+    result = { ok: true };
+    await request(snapshots, 'POST', { action: 'save', name: 'ready' });
+    result = { snapshots: ['ready'] };
+    assert.deepEqual(await request(snapshots), result);
+    result = { snapshots: ['../bad'] };
+    await request(snapshots, 'GET', undefined, 502);
+    result = { ok: false };
+    await request(snapshots, 'POST', { action: 'delete', name: 'ready' }, 502);
+    assert.equal(calls.length, 5);
+    context.hub.command = original;
+    await request('!sessions/' + id, 'DELETE', decide(id, 'save'), 202);
+    await context.hub.releaseSession(id);
+    const [saved] = (await request()).devices;
+    assert.equal(saved.snapshots, true);
+    assert.equal(saved.quickBoot, true);
+    const path = '/' + saved.id + '/start';
+    for (const body of [{ quickBoot: 'yes' }, { quickBoot: true, snapshot: 'ready' }, { snapshot: null },
+      { snapshot: 'x/y' }, { snapshots: true }]) await request(path, 'POST', body, 400);
+    let last = id;
+    for (const [i, boot] of [{ quickBoot: true }, {}, { snapshot: 'ready' }, {}].entries()) {
+      const body = { ...boot, expectedRequestId: last };
+      const key = 'cycle-' + i;
+      const next = await request(path, 'POST', body, 202, key);
+      assert.equal((await request(path, 'POST', body, 202, key)).requestId, next.requestId);
+      await request(path, 'POST', { quickBoot: !boot.quickBoot }, 409, key);
+      await f.dispatch();
+      const p = launches.at(-1)!;
+      assert.equal(launches.length, i + 2);
+      assert.equal(p.gpuMode, 'nvidia');
+      assert.equal(p.quickBoot, boot.quickBoot);
+      assert.equal(p.snapshot, boot.snapshot);
+      assert.equal(p.snapshots, true);
+      assert.equal(p.virtualDevice.id, launches[0].virtualDevice.id);
+      assert.equal(p.virtualDevice.requireExisting, true);
+      last = next.requestId;
+      await db.query("UPDATE sessions SET state='running' WHERE id=$1", [last]);
+      await request('!sessions/' + last, 'DELETE', decide(last, 'save'), 202);
+      await context.hub.releaseSession(last);
     }
   } finally { await f.close(); }
 });

@@ -90,6 +90,8 @@ export function hostLaunchIssues(profile: Profile | undefined, host: Host, mode:
         t('ui.cd2862dea854')));
     }
   }
+  if ((options.quickBoot || options.snapshots) && !host.androidSnapshots) issues.push(nodeIssue(host, 'snapshots_unavailable',
+    t('boot.unavailable'), t('boot.upgrade')));
   if (options.display && host.androidCustomDisplay !== true) issues.push(nodeIssue(host, 'display_unavailable',
     t('display.unsupported'), t('display.upgrade')));
   if (options.model && host.androidHardwareModels !== true) issues.push(nodeIssue(host, 'hardware_unavailable',

@@ -6,6 +6,13 @@ import { useNotifications } from './notifications';
 import { can } from './permissions';
 import { accessOf } from './share-api';
 
+/** A recreated session inherits resource settings, never a choice to restore or keep RAM. */
+function coldLaunchOptions(options: DeviceSession['launchOptions']) {
+  if (!options) return;
+  const { quickBoot, snapshots, snapshot, ...resources } = options;
+  return resources;
+}
+
 export function useSessionDeviceActions({ sessionId, initialSession, user, onNotFound, onObserved, onUpdated }: {
   sessionId: string;
   initialSession?: DeviceSession;
@@ -84,7 +91,7 @@ export function useSessionDeviceActions({ sessionId, initialSession, user, onNot
       const gpuMode = session.gpuMode ?? (saved.profileId === session.profileId ? saved.gpuMode : undefined);
       let created: DeviceSession | null = null;
       for (let attempt = 0; operation.active && attempt < 20 && !created; attempt++) {
-        try { created = await api.createSession(session.hostId, session.profileId, session.adbKeyId ?? null, gpuMode, {}, session.launchOptions); }
+        try { created = await api.createSession(session.hostId, session.profileId, session.adbKeyId ?? null, gpuMode, {}, coldLaunchOptions(session.launchOptions)); }
         catch (cause) {
           if (!operation.active) return;
           // The freed slot is handed back asynchronously; wait for it instead of failing.

@@ -71,7 +71,7 @@ test('collector reports Docker host capacity and caches hardware probes', async 
     },
     statfs: async () => ({ bavail: 1000, bsize: 1024 * 1024 }),
   };
-  const docker = { hostInfo: async () => ({ cpuThreads: 32, memoryTotalBytes: 64 * 1024 * 1024 * 1024, nvidiaRuntime: true, kvm: true }) };
+  const docker = { hostInfo: async () => ({ cpuThreads: 32, memoryTotalBytes: 64 * 1024 * 1024 * 1024, nvidiaRuntime: true, kvm: true, androidSnapshots: true }) };
   const collector = new HostMetricsCollector(docker, { fs, env: {}, clock: () => 12345, runGpu: async () => ({ stdout: '0, 25, 1024, 16384' }) });
   const first = await collector.collect();
   const second = await collector.collect();
@@ -87,6 +87,7 @@ test('collector reports Docker host capacity and caches hardware probes', async 
   assert.equal(first.kvm, true);
   assert.equal(first.androidHardwareModels, true);
   assert.equal(first.androidCustomDisplay, true);
+  assert.equal(first.androidSnapshots, true);
   assert.equal(first.gpuTelemetry[0].utilizationPercent, 25);
   assert.equal(first.gpuTelemetry[0].memoryUsedMb, 1024);
   assert.match(first.agentVersion, /^\d+\.\d+\.\d+/);

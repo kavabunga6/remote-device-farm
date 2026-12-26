@@ -1,3 +1,4 @@
+import { assertBootCompatible, incompatibleBoot, parseAndroidBoot, wantsSnapshots, type AndroidBoot } from './android-boot.js';
 import { hardwareModel, isAndroidDisplay, type AndroidDisplay, type HardwareModelId } from './generated/android-hardware.js';
 import { profileDisplayDefaults, profileHardwareModels } from './profile-hardware.js';
 import { hasPermission } from './permissions.js';
@@ -5,7 +6,7 @@ import { uiMessage } from './messages.js';
 import { ApiError } from './http-common.js';
 import { resolveStorage, type StorageRequest } from './storage.js';
 
-export type LaunchOptions = {
+export type LaunchOptions = AndroidBoot & {
   model?: HardwareModelId;
   display?: AndroidDisplay;
   cpu?: number; memoryMb?: number; guestCores?: number | null; guestMemoryMb?: number | null;
@@ -49,8 +50,8 @@ export function parseLaunchOptions(value: unknown): LaunchOptions {
   if (value === undefined) return {};
   if (!value || typeof value !== 'object' || Array.isArray(value)) invalid('launchOptions must be an object');
   const input = value as Record<string, unknown>;
-  if (Object.keys(input).some(key => !['cpu', 'memoryMb', 'guestCores', 'guestMemoryMb', 'diskGb', 'sdCardMb', 'emulatorParams', 'privileged', 'model', 'display'].includes(key))) invalid('Unknown launch option; Docker host arguments are not supported');
-  const result: LaunchOptions = {};
+  if (Object.keys(input).some(key => !['cpu', 'memoryMb', 'guestCores', 'guestMemoryMb', 'diskGb', 'sdCardMb', 'emulatorParams', 'privileged', 'model', 'display', 'quickBoot', 'snapshots', 'snapshot'].includes(key))) invalid('Unknown launch option; Docker host arguments are not supported');
+  const result: LaunchOptions = parseAndroidBoot(input);
   if (input.display !== undefined) {
     if (input.model !== undefined || !isAndroidDisplay(input.display)) invalid(uiMessage('display.invalid', {}, 'en'));
     // Canonical key order keeps a reordered JSON request idempotent.
@@ -83,14 +84,19 @@ export function parseLaunchOptions(value: unknown): LaunchOptions {
     if (typeof input.privileged !== 'boolean') invalid('privileged must be a boolean');
     result.privileged = input.privileged;
   }
+  assertBootCompatible(result);
   return result;
 }
 export function assertLaunchOptionsAccess(options: LaunchOptions, user: { role: string }): void {
+  if (options.snapshots && (!hasPermission(user, 'sessions.control') || !hasPermission(user, 'sessions.view'))) {
+    throw new ApiError(403, 'permission_denied', uiMessage('roles.permissionDenied'));
+  }
   if (options.privileged === true && !hasPermission(user, 'sessions.configure')) {
     throw new ApiError(403, 'privileged_launch_forbidden', uiMessage('ui.396b811c890c', {}, 'en'));
   }
 }
 export function assertHostLaunchOptions(options: LaunchOptions, metrics: Record<string, unknown>): void {
+  if (wantsSnapshots(options) && metrics.androidSnapshots !== true) incompatibleBoot();
   if (options.display && metrics.androidCustomDisplay !== true) {
     throw new ApiError(409, 'display_unavailable', uiMessage('display.unsupported', {}, 'en'));
   }
@@ -166,5 +172,7 @@ export function resolveLaunchOptions(profile: Record<string, unknown>, requested
     throw new ApiError(409, 'resources_out_of_range', uiMessage('ui.f16e742c8d4e', {}, 'en'));
   }
   const storage = resolveStorage(normalized, { diskGb: options.diskGb, sdcardGb: options.sdCardMb === undefined ? undefined : options.sdCardMb / 1024 });
-  return { ...options, cpu, memoryMb, guestCores, guestMemoryMb, diskGb: storage.diskGb, sdCardMb: (storage.sdcardGb ?? 0) * 1024, emulatorParams: options.emulatorParams ?? parseEmulatorParams(normalized.emulator_params || '') };
+  const resolved = { ...options, cpu, memoryMb, guestCores, guestMemoryMb, diskGb: storage.diskGb, sdCardMb: (storage.sdcardGb ?? 0) * 1024, emulatorParams: options.emulatorParams ?? parseEmulatorParams(normalized.emulator_params || '') };
+  assertBootCompatible(resolved);
+  return resolved;
 }

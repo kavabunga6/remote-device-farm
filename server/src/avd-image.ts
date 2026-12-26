@@ -46,7 +46,7 @@ async function readDocument(base: URL, digest: string, signal: AbortSignal, size
   }
 }
 
-async function checkImage(url: string, digest: string): Promise<boolean> {
+async function checkImage(url: string, digest: string, snapshots: boolean): Promise<boolean> {
   const base = new URL(url);
   if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password ||
       base.pathname !== '/' || base.search || base.hash) return false;
@@ -60,19 +60,20 @@ async function checkImage(url: string, digest: string): Promise<boolean> {
       !Number.isSafeInteger(config.size) || config.size <= 0 || config.size > MAX_BYTES) return false;
   const blob = await readDocument(base, config.digest, signal, config.size);
   const labels = blob?.data?.config?.Labels;
-  return labels?.['remote-device-farm.contract'] === 'emulator-v1' && labels['remote-device-farm.persistence'] === 'avd-v1';
+  return labels?.['remote-device-farm.contract'] === 'emulator-v1' && labels['remote-device-farm.persistence'] === 'avd-v1' &&
+    (!snapshots || labels['remote-device-farm.snapshots'] === 'avd-snapshots-v1');
 }
 
 /** Caller has resolved this digest in the built-in repository. Never accept a registry URL from a profile. */
-export async function supportsAvdImage(config: Config, digest: string): Promise<boolean> {
+export async function supportsAvdImage(config: Config, digest: string, snapshots = false): Promise<boolean> {
   if (typeof digest !== 'string' || !DIGEST.test(digest)) return false;
   const url = config.internalRegistryUrl ?? 'http://registry:5000';
-  const key = url + '@' + digest;
+  const key = url + '@' + digest + (snapshots ? '/snapshots' : '');
   const existing = checks.get(key);
   if (existing) return existing;
   // A digest is immutable. Keep only successful results and in-flight requests.
   if (checks.size >= MAX_CHECKS) checks.delete(checks.keys().next().value!);
-  const check = checkImage(url, digest).catch(() => false);
+  const check = checkImage(url, digest, snapshots).catch(() => false);
   checks.set(key, check);
   const supported = await check;
   if (!supported && checks.get(key) === check) checks.delete(key);

@@ -87,11 +87,22 @@ fi
         self.assertEqual(self.sd.read_bytes(), b"card-128M")
         self.assertNotEqual(self.initialize(RDF_REQUIRE_EXISTING="1").returncode, 0)
 
+    def test_quick_boot_requires_guest_ram_space_in_addition_to_the_disk(self):
+        required = (1024 + 2048 + 128 + 2048) * 1024
+        low = self.initialize(quick_boot="1", FREE_KB=str(required - 1))
+        self.assertNotEqual(low.returncode, 0)
+        self.assertFalse(self.device.exists())
+        ready = self.initialize(quick_boot="1", force_cold="no", FREE_KB=str(required))
+        self.assertEqual(ready.returncode, 0, ready.stderr)
+        self.assertIn("fastboot.forceColdBoot=no", self.ini.read_text(encoding="utf-8"))
+
     def test_temporary_boot_still_recreates_data_without_touching_a_named_avd(self):
         for _ in range(2):
             result = self.initialize(RDF_PERSISTENCE="", sdcard="0")
             self.assertEqual(result.returncode, 0, result.stderr)
             temporary = self.root / "tmp/avd/rdf.avd/userdata-qemu.img"
+            ini = temporary.with_name("config.ini").read_text(encoding="utf-8")
+            self.assertIn("fastboot.forceColdBoot=yes", ini)
             self.assertFalse(temporary.exists())
             temporary.write_bytes(b"temporary")
             self.assertFalse(self.device.exists())

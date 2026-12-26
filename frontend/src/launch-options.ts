@@ -11,7 +11,7 @@ export const LAUNCH_RESOURCE_LIMITS = {
 export type LaunchResourceField = keyof typeof LAUNCH_RESOURCE_LIMITS;
 const RESOURCE_FIELDS = Object.keys(LAUNCH_RESOURCE_LIMITS) as LaunchResourceField[];
 export type DisplayField = keyof AndroidDisplay;
-export type LaunchDraft = Partial<Record<DisplayField, string>> & { model?: string; diskGb?: string; sdCardMb?: string; emulatorParams?: string; privileged?: boolean;
+export type LaunchDraft = Partial<Record<DisplayField, string>> & { quickBoot?: boolean; snapshots?: boolean; model?: string; diskGb?: string; sdCardMb?: string; emulatorParams?: string; privileged?: boolean;
   cpu?: string; memoryMb?: string; guestCores?: string | null; guestMemoryMb?: string | null };
 function resourceValueError(field: LaunchResourceField, value: unknown): string {
   const { min, max, label } = LAUNCH_RESOURCE_LIMITS[field];
@@ -71,6 +71,11 @@ export function launchResourceError(profile: Profile | undefined, options: Sessi
   return launchResourceIssue(profile, options, canConfigureContainer)?.error ?? '';
 }
 
+export function snapshotConflict(profile: Profile | undefined, draft: LaunchDraft): boolean {
+  const params = draft.emulatorParams ?? profile?.emulatorParams ?? '';
+  return Boolean(draft.privileged) || /(?:^|\s)-(?:no-snapshot(?:-load|-save)?|wipe-data|change-language|change-country)(?:\s|$)/.test(params);
+}
+
 const normalizeEmulatorParams = (value: string) => value.trim().replace(/\s+/g, ' ');
 
 export const DISPLAY_FIELDS = ['width', 'height', 'dpi'] as const;
@@ -88,12 +93,14 @@ export function hasLaunchDraftChanges(profile: Profile | undefined, draft: Launc
     const baseline = profile[field] ?? null;
     return raw === null || raw === '' ? baseline !== null : Number(raw) !== baseline;
   });
-  return resourcesChanged || displayChanged(profile.displayDefaults, draft) || draft.model !== undefined || draft.privileged === true || (draft.emulatorParams !== undefined &&
+  return draft.quickBoot === true || draft.snapshots === true || resourcesChanged || displayChanged(profile.displayDefaults, draft) || draft.model !== undefined || draft.privileged === true || (draft.emulatorParams !== undefined &&
     normalizeEmulatorParams(draft.emulatorParams) !== normalizeEmulatorParams(profile.emulatorParams ?? ''));
 }
 
 export function parseLaunchDraft(draft: LaunchDraft, defaults?: AndroidDisplay): { options: SessionLaunchOptions; error: string; field?: keyof LaunchDraft } {
   const options: SessionLaunchOptions = {};
+  if (draft.quickBoot) options.quickBoot = true;
+  if (draft.snapshots) options.snapshots = true;
   if (displayChanged(defaults, draft)) {
     if (!defaults || draft.model) return { options, field: 'width', error: t('display.incompatible') };
     const display = { ...defaults };

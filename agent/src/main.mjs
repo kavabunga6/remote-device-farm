@@ -279,6 +279,13 @@ async function handleCommand(message) {
   } catch (error) {
     const transfer = apkTransferError(message.action, error);
     if (transfer) return send({ type: 'result', id, ok: false, ...transfer });
+    if (message.action === 'android-snapshots') {
+      // Only public operation results cross this boundary, never console text
+      // or Docker diagnostics, which may contain local paths and identifiers.
+      const code = /^snapshot_(?:invalid|unavailable|exists|limit|missing|space|busy|unconfirmed)$/.test(error.message)
+        ? error.message : 'snapshot_unconfirmed';
+      return send({ type: 'result', id, ok: false, code, error: code });
+    }
     const code = error.code;
     const exposeCode = typeof code === 'string' && (code.startsWith('input_') || code === 'device_capability_unavailable' || code === 'performance_busy');
     const detail = error.message || diagnostic('main.commandFailed');

@@ -3,6 +3,7 @@ import { getLanguage, getLocale, localizeText, t } from './i18n';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, type DeviceInfo } from './api';
 import { Icon } from './icons';
+import { SessionSnapshots } from './tools/SessionSnapshots';
 import { DeviceInformation, type InfoRow as Row } from './DeviceInformation';
 
 function kb(value: number | null | undefined): string {
@@ -78,7 +79,7 @@ function Meter({ label, used, total }: { label: string; used: number | null; tot
   return <div className="info-meter"><div><span>{label}</span><strong><TranslatedText message="copy.DeviceInfoPanel.7667c197" values={{ p0: kb(used), p1: kb(total) }} /></strong></div><div className="info-meter-track" role="img" aria-label={t('ui.7f56d22bb8dc', { p0: label, p1: percent })}><span className={percent > 90 ? 'high' : ''} style={{ width: percent + '%' }} /></div></div>;
 }
 
-export function DeviceInfoPanel({ sessionId, active, running, panelId }: { sessionId: string; active: boolean; running: boolean; panelId?: string }) {
+export function DeviceInfoPanel({ sessionId, active, running, panelId, snapshots }: { snapshots?: boolean; sessionId: string; active: boolean; running: boolean; panelId?: string }) {
   const [info, setInfo] = useState<DeviceInfo | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -101,6 +102,7 @@ export function DeviceInfoPanel({ sessionId, active, running, panelId }: { sessi
         <Meter label={t('ui.c30781d428d6')} used={info.memory.totalKb != null && info.memory.availableKb != null ? info.memory.totalKb - info.memory.availableKb : null} total={info.memory.totalKb} />
         <Meter label={t('ui.62eb23dd3126')} used={info.storage?.usedKb ?? null} total={info.storage?.totalKb ?? null} />
       </div>}>
+    {running && snapshots && <SessionSnapshots key={sessionId} sessionId={sessionId} active={active} />}
     {!running && <div className="log-empty">{t('ui.57bb55735ad7')}</div>}
     {running && loading && !info && <div className="log-empty">{t('ui.ed04834b2fe1')}</div>}
     {error && <div className="log-error" role="alert"><Icon name="alert" size={15} />{localizeText(error)}</div>}

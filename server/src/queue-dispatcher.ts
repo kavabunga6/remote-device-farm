@@ -68,7 +68,7 @@ export async function assignWaiting(
         const code = error instanceof ApiError ? error.code : '';
         if (code === 'no_free_slots') starved.add(hostId);
         else if (code === 'session_limit') { overLimit.add(entry.userId); break; }
-        else if (code === 'virtual_device_conflict' || code === 'storage_out_of_range' || code === 'resources_out_of_range' || code === 'invalid_launch_options' || code === 'profile_not_found' || code === 'profile_image_not_ready' || code === 'adb_key_not_found' || code === 'unsupported_profile_image' || (error instanceof ApiError && error.status === 403)) { decision = { kind: 'cancel', code: code || 'queue_not_allowed' }; break; }
+        else if ((code === 'snapshot_unavailable' && entry.hostId) || code === 'virtual_device_conflict' || code === 'storage_out_of_range' || code === 'resources_out_of_range' || code === 'invalid_launch_options' || code === 'profile_not_found' || code === 'profile_image_not_ready' || code === 'adb_key_not_found' || code === 'unsupported_profile_image' || (error instanceof ApiError && error.status === 403)) { decision = { kind: 'cancel', code: code || 'queue_not_allowed' }; break; }
         // agent_offline, host_unavailable, profile_too_large, gpu_unavailable: try the next host.
       }
     }

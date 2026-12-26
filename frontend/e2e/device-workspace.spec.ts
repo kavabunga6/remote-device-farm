@@ -46,7 +46,9 @@ for (const [theme, scale] of [['light', 1], ['dark', 1.25]] as const) {
     const sidebar = await page.locator('.sidebar').boundingBox();
     expect(sidebar?.width).toBeGreaterThan(0);
     const left = sidebar!.width + 24;
-    const viewerWidth = Math.round((viewport.width - left - 24) * .42);
+    // 720×1280 video fitted to the measured stage, plus padding, rail and borders.
+    const fittedWidth = Math.ceil((split.stage[3] - 28) * 720 / 1280 + 28 + split.controls[2] + 2);
+    const viewerWidth = Math.max(Math.round((viewport.width - left - 24) * .42), fittedWidth);
     const toolsLeft = left + viewerWidth + 22;
     expect(split.device).toEqual([left, 68, viewerWidth, 812]);
     expect(split.tools).toEqual([toolsLeft, 68, viewport.width - 24 - toolsLeft, 812]);
@@ -101,3 +103,43 @@ test('opening ADB from the console restores its minimized device and stays on th
   await expect(device.locator('.adb-popover')).toBeInViewport({ ratio: 1 });
   await expect(page.locator('.session-layout')).toHaveAttribute('data-workspace-mode', 'desk');
 });
+
+for (const [theme, scale] of [['light', 1], ['dark', 1.25]] as const) {
+  test('portrait auto fit uses the height of a tall window and respects a manual split in ' + theme, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1310 });
+    await openDevice(page, theme, scale, false);
+    const sizes = () => page.evaluate(() => {
+      const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+      const stage = box('.viewer-stage'), screen = box('.device-screen');
+      const style = getComputedStyle(document.querySelector('.viewer-stage')!);
+      return {
+        gap: stage.height - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - screen.height,
+        width: box('.terminal-panel').width,
+        height: screen.height,
+      };
+    });
+    const handle = page.locator('.console-width-handle');
+    await expect.poll(async () => (await sizes()).gap).toBeLessThan(200);
+    const auto = await sizes();
+    const workWidth = await page.locator('.workspace-grid').evaluate(el => el.clientWidth);
+    expect(auto.width).toBeGreaterThanOrEqual(workWidth * .4 - 23);
+    expect(auto.height).toBeGreaterThan(940);
+    const layout = await measure(page);
+    expect(layout.device[3]).toBe(layout.tools[3]);
+    expect(layout.overflow).toBeLessThanOrEqual(1);
+    await page.screenshot({path: '../.tmp-quality/boot-checks/portrait-' + theme + '.png'});
+    await handle.press('End');
+    await expect.poll(async () => (await sizes()).height).toBeLessThan(auto.height - 100);
+    await page.reload();
+    await expect(page.locator('.device-status .device-resolution')).toHaveText('720 × 1280');
+    await expect(page.locator('.workspace-grid')).toHaveAttribute('data-console-resized');
+    await expect.poll(async () => (await sizes()).height).toBeLessThan(auto.height - 100);
+    await handle.dblclick();
+    await expect(page.locator('.workspace-grid')).not.toHaveAttribute('data-console-resized');
+    await expect.poll(async () => (await sizes()).height).toBeCloseTo(auto.height, 0);
+    expect(await page.evaluate(() => localStorage.getItem('rdf-console-width'))).toBeNull();
+    await page.setViewportSize({ width: 1100, height: 1100 });
+    await expect.poll(async () => (await sizes()).width).toBeGreaterThanOrEqual(320);
+    expect((await measure(page)).overflow).toBeLessThanOrEqual(1);
+  });
+}

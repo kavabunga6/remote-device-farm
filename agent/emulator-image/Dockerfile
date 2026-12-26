@@ -73,7 +73,7 @@ RUN --mount=type=bind,from=apt-proxy-files,source=/usr/local/lib/rdf-sdk,target=
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 COPY rdf-emulator.sh /usr/local/bin/rdf-emulator
-COPY rdf-persistent-avd.sh /usr/local/lib/rdf-persistent-avd.sh
+COPY rdf-persistent-avd.sh rdf-snapshots.sh /usr/local/lib/
 COPY adb-auth-gate.sh /usr/local/bin/rdf-adb-auth-gate
 COPY xorg.conf /etc/X11/xorg-rdf.conf
 RUN chmod 0755 /usr/local/bin/rdf-emulator /usr/local/bin/rdf-adb-auth-gate
@@ -88,6 +88,7 @@ ENV ANDROID_SDK_ROOT=/opt/android \
 
 LABEL remote-device-farm.contract="emulator-v1" \
       remote-device-farm.persistence="avd-v1" \
+      remote-device-farm.snapshots="avd-snapshots-v1" \
       remote-device-farm.system-image="${SYSTEM_IMAGE}" \
       org.opencontainers.image.title="Remote Device Farm Android emulator"
 WORKDIR /android-home

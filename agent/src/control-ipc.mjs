@@ -5,6 +5,7 @@ import { validateNetworkInspectorParams } from './network-inspector.mjs';
 import { agentMessage } from './messages.mjs';
 import { chmod, mkdir, rm } from 'node:fs/promises';
 import { validateNodePolicy } from './node-policy.mjs';
+import { snapshotOptions, validateSnapshotCommand } from './snapshot-options.mjs';
 import { validateDiskDeletion, validateVirtualDevice } from './virtual-disk.mjs';
 import { validateCustomDisplay, validateRegistryAuth } from './config.mjs';
 import { validateEmuConsoleArgs } from './emu-console.mjs';
@@ -34,7 +35,7 @@ function validateBuildRequest(request) {
 
 export function validateControlRequest(request) {
   if (!request || typeof request !== 'object' || Array.isArray(request) ||
-      typeof request.op !== 'string' || !['virtualDeviceStatus', 'virtualDeviceDelete', 'hostInfo', 'recover', 'verifyRecovery', 'inventory', 'start', 'stop', 'diagnostics', 'containerPerformance', 'setEgress', 'emuConsole', 'networkInspector', 'cameraImage', 'setPolicy', 'apksimBuildStatus', 'apksimBuild', 'emulatorCatalog', 'emulatorCatalogStatus', 'emulatorBuild', 'emulatorCancel', 'emulatorJobs', 'prewarmImage', 'imageCache', 'imageCacheRemove'].includes(request.op)) {
+      typeof request.op !== 'string' || !['virtualDeviceStatus', 'virtualDeviceDelete', 'hostInfo', 'recover', 'verifyRecovery', 'inventory', 'start', 'stop', 'diagnostics', 'containerPerformance', 'setEgress', 'androidSnapshots', 'emuConsole', 'networkInspector', 'cameraImage', 'setPolicy', 'apksimBuildStatus', 'apksimBuild', 'emulatorCatalog', 'emulatorCatalogStatus', 'emulatorBuild', 'emulatorCancel', 'emulatorJobs', 'prewarmImage', 'imageCache', 'imageCacheRemove'].includes(request.op)) {
     throw new Error(diagnostic('control-ipc.6b12683987'));
   }
   const fields = {
@@ -44,6 +45,7 @@ export function validateControlRequest(request) {
     start: ['op', 'sessionId', 'profile', 'adbPublicKey'],
     stop: ['op', 'sessionId', 'captureDiagnostics'], diagnostics: ['op', 'sessionId'], setEgress: ['op', 'sessionId', 'enabled'],
     containerPerformance: ['op', 'sessionId'],
+    androidSnapshots: ['op', 'sessionId', 'containerId', 'virtualDevice', 'params'],
     emuConsole: ['op', 'sessionId', 'args'],
     cameraImage: ['op', 'sessionId', 'params'], networkInspector: ['op', 'sessionId', 'params'],
     setPolicy: ['op', 'policy'],
@@ -55,7 +57,7 @@ export function validateControlRequest(request) {
       fields.some((key) => key !== 'acknowledged' && key !== 'proxy' && key !== 'captureDiagnostics' && !(request.op === 'inventory' && key === 'sessionId') && !(request.op === 'emulatorJobs' && key === 'jobId') && !Object.hasOwn(request, key))) {
     throw new Error(diagnostic('control-ipc.6c51bf0621'));
   }
-  if (request.op === 'verifyRecovery' && (typeof request.containerId !== 'string' || !/^[a-f0-9]{64}$/.test(request.containerId))) {
+  if (['verifyRecovery', 'androidSnapshots'].includes(request.op) && (typeof request.containerId !== 'string' || !/^[a-f0-9]{64}$/.test(request.containerId))) {
     throw new Error(diagnostic('control-ipc.6c51bf0621'));
   }
   if (request.op === 'stop' && Object.hasOwn(request, 'captureDiagnostics') && typeof request.captureDiagnostics !== 'boolean') throw new Error(diagnostic('control-ipc.6c51bf0621'));
@@ -71,6 +73,10 @@ export function validateControlRequest(request) {
   if (request.op === 'networkInspector') validateNetworkInspectorParams(request.params);
   if (request.op === 'setEgress' && typeof request.enabled !== 'boolean') throw new Error(diagnostic('control-ipc.3cc5b36350'));
   if (request.op === 'cameraImage' && (!request.params || !['status', 'set', 'reset', 'show'].includes(request.params.op) || Object.keys(request.params).some(k => !['op', 'imageBase64'].includes(k)) || (request.params.op === 'set' && (typeof request.params.imageBase64 !== 'string' || request.params.imageBase64.length > 350000)))) throw new Error(agentMessage('agent.camera.invalidRequest'));
+  if (request.op === 'androidSnapshots') {
+    validateVirtualDevice(request.virtualDevice);
+    validateSnapshotCommand(request.params);
+  }
   if (request.op === 'emuConsole') validateEmuConsoleArgs(request.args);
   if (request.op === 'setPolicy') validateNodePolicy(request.policy);
   if (request.op === 'emulatorCatalog' && typeof request.refresh !== 'boolean') throw new Error(diagnostic('control-ipc.45aaa2126b'));
@@ -86,9 +92,10 @@ export function validateControlRequest(request) {
   if (request.op === 'emulatorJobs' && request.acknowledged !== undefined && (!Array.isArray(request.acknowledged) || request.acknowledged.length > 50 || request.acknowledged.some(id => typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,64}$/.test(id)))) throw new Error(diagnostic('control-ipc.bd727c5d26'));
   if (request.op === 'start' &&
       (!request.profile || typeof request.profile !== 'object' || Array.isArray(request.profile) ||
-       Object.keys(request.profile).some((key) => !['virtualDevice', 'image', 'cpu', 'memoryMb', 'guestMemoryMb', 'guestCores', 'diskGb', 'sdcardGb', 'sdCardMb', 'emulatorParams', 'containerEnv', 'dockerOptions', 'gpuMode', 'gpuBackend', 'deviceType', 'form', 'model', 'customDisplay', 'resolution', 'density', 'registryAuth'].includes(key)))) {
+       Object.keys(request.profile).some((key) => !['virtualDevice', 'quickBoot', 'snapshots', 'snapshot', 'image', 'cpu', 'memoryMb', 'guestMemoryMb', 'guestCores', 'diskGb', 'sdcardGb', 'sdCardMb', 'emulatorParams', 'containerEnv', 'dockerOptions', 'gpuMode', 'gpuBackend', 'deviceType', 'form', 'model', 'customDisplay', 'resolution', 'density', 'registryAuth'].includes(key)))) {
     throw new Error(diagnostic('control-ipc.dc8c1d2ec2'));
   }
+  if (request.op === 'start') snapshotOptions(request.profile);
   if (request.op === 'start' && request.profile.customDisplay !== undefined) validateCustomDisplay(request.profile);
   if (request.op === 'start' && request.profile.virtualDevice !== undefined) validateVirtualDevice(request.profile.virtualDevice);
   if (request.op === 'start' &&
@@ -182,6 +189,9 @@ export class ControlClient {
   setEgress(sessionId, enabled) { return this.request('setEgress', { sessionId, enabled }, 60_000); }
   networkInspector(sessionId, params) { return this.request('networkInspector', { sessionId, params }, 60_000); }
   cameraImage(sessionId, params) { return this.request('cameraImage', { sessionId, params }, 60_000); }
+  androidSnapshots(sessionId, containerId, virtualDevice, params) {
+    return this.request('androidSnapshots', { sessionId, containerId, virtualDevice, params }, 55_000);
+  }
   emuConsole(sessionId, args) { return this.request('emuConsole', { sessionId, args }, 30_000); }
   setPolicy(policy) { return this.request('setPolicy', { policy }); }
   // The first catalog call builds the sdkmanager tools image, which takes a few minutes.

@@ -53,6 +53,12 @@
 .session-card h3 > .card-primary-action > svg { flex: 0 0 auto; color: var(--accent); }
 .page-overview .session-adb-address { display: block; position: relative; width: fit-content; max-width: 100%; font-size: .875rem; user-select: all; overflow-wrap: anywhere; }
 .page-overview .saved-session h3, .saved-session-notice { overflow-wrap: anywhere; }
-.saved-session-notice { grid-row: 1; color: var(--danger); font-size: .875rem; }
+.saved-boot { grid-row: 1; display: grid; align-content: end; gap: .75rem; min-width: 0; }
+.saved-boot label { display: grid; gap: .375rem; min-width: 0; font-size: .875rem; font-weight: 600; }
+.saved-boot :is(select, input) { min-width: 0; width: 100%; min-height: max(40px, 2.5rem); padding: .5rem .75rem; border: 1px solid var(--ui-border); border-radius: 8px; background-color: var(--ui-inset); color: var(--ui-text); font: inherit; font-weight: 400; text-overflow: ellipsis; }
+.saved-boot input[aria-invalid=true] { border-color: var(--danger); }
+.saved-boot input[aria-invalid=true] + small { color: var(--danger); }
+.saved-boot small { font-size: .8125rem; font-weight: 400; color: var(--ui-muted); overflow-wrap: anywhere; }
+.saved-session-notice { color: var(--danger); font-size: .875rem; }
 .page-overview .saved-session .session-card-actions { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; }
 .page-overview .saved-session .session-card-actions .button { display: inline-flex; align-items: center; justify-content: center; flex: 1 1 7rem; min-height: 40px; margin: 0; white-space: normal; }

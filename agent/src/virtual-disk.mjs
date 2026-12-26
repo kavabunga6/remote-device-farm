@@ -1,3 +1,5 @@
+import { snapshotEnv, SNAPSHOT_LABEL, SNAPSHOT_VERSION } from './snapshot-options.mjs';
+
 // An AVD belongs to a virtual device, never to the session that happens to mount it.
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const DIGEST = /^sha256:[a-f0-9]{64}$/;
@@ -84,6 +86,7 @@ export async function prepareDisk(docker, agentId, profile, image, body) {
       image.Config.Labels[PREFIX + 'persistence'] !== DISK_VERSION ||
       !profile.image.endsWith('@' + device.imageDigest) || !image.RepoDigests?.includes(profile.image) ||
       !DIGEST.test(image.Id)) throw new Error('virtual_device_image_incompatible');
+  const flags = snapshotEnv(profile, image);
   const disk = diskInfo(device, agentId);
   const existing = await volumePresent(docker, disk);
   if (!existing) {
@@ -95,7 +98,7 @@ export async function prepareDisk(docker, agentId, profile, image, body) {
   await assertHolders(docker, disk);
   body.Image = image.Id;
   Object.assign(body.Labels, disk.labels);
-  body.Env.push('RDF_PERSISTENCE=' + DISK_VERSION, 'RDF_REQUIRE_EXISTING=' + (device.requireExisting ? '1' : '0'));
+  body.Env.push(...flags, 'RDF_PERSISTENCE=' + DISK_VERSION, 'RDF_REQUIRE_EXISTING=' + (device.requireExisting ? '1' : '0'));
   (body.HostConfig.Mounts ??= []).push({ Type: 'volume', Source: disk.name, Target: MOUNT, VolumeOptions: { NoCopy: true } });
   // Docker reserves this name atomically, even across control-process restarts.
   return { containerName: 'rdf-writer-' + device.id, existing };
@@ -127,6 +130,8 @@ export async function verifyDisk(docker, detail, agentId, expected, trustedPrefi
       !trustedPrefixes.some(repo => repo && image.RepoDigests?.includes(repo + '@' + device.imageDigest))) {
     throw new Error('virtual_device_image_incompatible');
   }
+  if (detail.Config.Env?.some(item => /^RDF_(QUICK_BOOT|SNAPSHOTS?)=/.test(item)) &&
+      image.Config.Labels[SNAPSHOT_LABEL] !== SNAPSHOT_VERSION) throw new Error('snapshot_unavailable');
   await assertHolders(docker, disk, detail.Id);
   return { id: device.id, ownerId: device.ownerId, imageDigest: device.imageDigest };
 }

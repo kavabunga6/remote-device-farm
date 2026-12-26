@@ -1,3 +1,5 @@
+import { assertFreshBoot, incompatibleBoot, parseAndroidBoot, wantsSnapshots } from './android-boot.js';
+import { supportsAvdImage } from './avd-image.js';
 import { StartUnconfirmed } from './agent-requests.js';
 import { probeSessionDisk, reserveSessionDisk } from './session-disk.js';
 import { lockDeviceLaunch } from './virtual-device-launch.js';
@@ -56,6 +58,8 @@ export async function createSession(
   const leaseTtlSeconds = parseLeaseTtlSeconds(input.leaseTtlSeconds);
   const requestedGpuMode = parseRequestedGpuMode(input.gpuMode);
   const requestedLaunchOptions = mergeLaunchStorage(input.launchOptions, input.storage);
+  if (!input.virtualDeviceId) assertFreshBoot(requestedLaunchOptions, input.saveOnStop === true);
+  const snapshots = wantsSnapshots(requestedLaunchOptions);
   const id = input.sessionId ?? randomUUID();
   if (input.sessionId) {
     const existing = await pool.query('SELECT owner_user_id,profile_id,gpu_mode,launch_options FROM sessions WHERE id=$1', [id]);
@@ -74,11 +78,13 @@ export async function createSession(
     const { rows } = await pool.query(
       'SELECT pinned_image FROM virtual_devices WHERE id=$1 AND request_id=$2', [input.virtualDeviceId, id]);
     if (rows[0]?.pinned_image) offerSave = false;
+    if (snapshots && (!rows[0]?.pinned_image ||
+        !await supportsAvdImage(config, rows[0].pinned_image.split('@')[1], true))) incompatibleBoot();
     if (rows[0]?.pinned_image && await hub.requireDiskAgent(hostId) !== rows[0].pinned_image.split('@')[0]) {
       throw new ApiError(409, 'virtual_device_conflict', uiMessage('vd.incompatible'));
     }
   }
-  const candidate = offerSave ? await probeSessionDisk(context, profileId, hostId) : undefined;
+  const candidate = offerSave ? await probeSessionDisk(context, profileId, hostId, snapshots) : undefined;
   const profile = await transaction(pool, async client => {
     await assertUserActive(client, user.id);
     const role = await roleForUser(client, user.id);
@@ -154,9 +160,10 @@ export async function createSession(
       : input.adbKeyId;
     const selectedKey = await selectedAdbKey(client, user.id, adbKeyId);
     const disk = existingDisk ?? (candidate ? await reserveSessionDisk(client, candidate, {
-      sessionId: id, ownerId: user.id, hostId, profile: profileResult.rows[0], options: launchOptions,
+      sessionId: id, ownerId: user.id, hostId, profile: profileResult.rows[0], options: launchOptions, gpuMode: launch.gpuMode,
       deviceId: input.virtualDeviceId, label: input.label,
     }) : undefined);
+    if (snapshots && (!disk || (input.virtualDeviceId && !existingDisk?.virtualDevice.requireExisting))) incompatibleBoot();
     if (disk) launch.image = disk.image;
     await client.query(
       `INSERT INTO sessions(id,owner_user_id,host_id,profile_id,adb_key_id,label,gpu_mode,launch_image,launch_memory_mb,launch_options,launch_disk_gb,launch_sdcard_gb,startup_deadline_at,startup_progress,state) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$12,$13,$14,now()+make_interval(secs => $10::integer),$11,'starting')`,
@@ -181,6 +188,7 @@ export async function createSession(
     launchSession(context, id, hostId, {
       profile: {
         id: profile.id, name: profile.name, image: profile.image,
+        ...parseAndroidBoot(profile.launchOptions),
         ...(profile.virtualDevice ? { virtualDevice: profile.virtualDevice } : {}),
         androidVersion: profile.android_version, deviceType: profile.device_type ?? null, ...launchDisplay(profile, profile.launchOptions.model, profile.launchOptions.display), cpu: profile.launchOptions.cpu,
         memoryMb: profile.launchOptions.memoryMb, guestMemoryMb: profile.launchOptions.guestMemoryMb, guestCores: profile.launchOptions.guestCores, diskGb: profile.launchOptions.diskGb, sdCardMb: profile.launchOptions.sdCardMb,

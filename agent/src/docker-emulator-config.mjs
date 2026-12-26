@@ -136,6 +136,10 @@ export async function emulatorConfig(docker, { sessionId, agentId, profile, adbP
   const options = profile.dockerOptions ?? {};
   const image = await docker.request('GET', `/images/${encodeURIComponent(profile.image)}/json`, undefined, { signal });
   const contract = usesContract(image, profile);
+  // Docker inherits image defaults. A contract image must not supply boot choices itself.
+  if (contract && image.Config.Env?.some(item => /^RDF_(QUICK_BOOT|SNAPSHOTS?)=/.test(item))) {
+    throw new Error('snapshot_invalid');
+  }
   const sdCardMb = profile.sdCardMb ?? (profile.sdcardGb == null ? null : profile.sdcardGb * 1024);
   const body = {
     Image: profile.image,

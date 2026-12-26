@@ -1,3 +1,4 @@
+import { savedBoot } from './android-boot.js';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { PoolClient } from 'pg';
@@ -9,6 +10,7 @@ import { uiMessage } from './messages.js';
 import { queueAdbKey, validateQueuedProfile } from './queue-validation.js';
 import type { ServerContext } from './server-context.js';
 import { assertUserActive } from './user-removal.js';
+import { assertPermission } from './permissions.js';
 import { deviceConflict, diskIdentity, pinDeviceImage } from './virtual-device-launch.js';
 
 export const missingDevice = () => new ApiError(404, 'not_found', uiMessage('ui.0969eab86273', {}, 'en'));
@@ -75,7 +77,7 @@ async function lockRun(client: PoolClient, user: User, id: string) {
   return { device, session, pending };
 }
 
-export async function startDevice(context: Context, user: User, id: string, key?: string, saveOnStop = false, expectedRequestId?: unknown) {
+export async function startDevice(context: Context, user: User, id: string, key?: string, saveOnStop = false, expectedRequestId?: unknown, boot: Record<string, unknown> = {}) {
   return transaction(context.pool, async client => {
     await assertUserActive(client, user.id);
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['queue:' + user.id]);
@@ -83,11 +85,14 @@ export async function startDevice(context: Context, user: User, id: string, key?
     if (!run) throw missingDevice();
     const { device, session, pending } = run;
     if (device.deleting || session?.state === 'stopping') throw busy();
+    const { options, gpuMode, choice } = savedBoot(device.launch_options, boot, Boolean(device.pinned_image));
+    if (choice.snapshot) assertPermission(user, 'sessions.control');
     if (key) {
       const prior = (await client.query(
-        'SELECT id,save_on_stop FROM queue_entries WHERE virtual_device_id=$1 AND device_start_key=$2', [id, key])).rows[0];
+        'SELECT id,save_on_stop,launch_options FROM queue_entries WHERE virtual_device_id=$1 AND device_start_key=$2', [id, key])).rows[0];
       if (prior) {
-        if (prior.id !== device.request_id || prior.save_on_stop !== saveOnStop) throw new ApiError(409, 'idempotency_conflict', uiMessage('ui.56a9d3126681', {}, 'en'));
+        if (prior.id !== device.request_id || prior.save_on_stop !== saveOnStop ||
+            prior.launch_options.quickBoot !== choice.quickBoot || prior.launch_options.snapshot !== choice.snapshot) throw new ApiError(409, 'idempotency_conflict', uiMessage('ui.56a9d3126681', {}, 'en'));
         return prior.id as string;
       }
     }
@@ -98,11 +103,10 @@ export async function startDevice(context: Context, user: User, id: string, key?
     }
     if (session || pending) {
       // A second distinct operation must not receive a false acknowledgement.
-      if (key) throw busy();
+      if (key || choice.quickBoot || choice.snapshot) throw busy();
       return device.request_id as string;
     }
-    const options = parseLaunchOptions(device.launch_options);
-    const { profile, resolvedOptions, launch } = await validateQueuedProfile(client, user, device.profile_id, device.host_id, options);
+    const { profile, resolvedOptions, launch } = await validateQueuedProfile(client, user, device.profile_id, device.host_id, parseLaunchOptions(options), gpuMode);
     if (profile.removed_at || (profile.device_type && profile.device_type !== 'mobile')) throw deviceConflict();
     const adbKey = await queueAdbKey(client, user);
     const requestId = randomUUID();

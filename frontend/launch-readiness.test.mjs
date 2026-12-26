@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 const bundle = await build({ entryPoints: [fileURLToPath(new URL('./src/launch-readiness.ts', import.meta.url))], bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent' });
 const { profileSettingsHref, profileLaunchIssues, hostLaunchIssues, hostGpuBackend, launchReadiness } = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
 const launchBundle = await build({ entryPoints: [fileURLToPath(new URL('./src/launch-options.ts', import.meta.url))], bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent' });
-const { parseLaunchDraft, effectiveLaunchProfile, launchResourceError, hasLaunchDraftChanges } = await import('data:text/javascript;base64,' + Buffer.from(launchBundle.outputFiles[0].contents).toString('base64'));
+const { parseLaunchDraft, snapshotConflict, effectiveLaunchProfile, launchResourceError, hasLaunchDraftChanges } = await import('data:text/javascript;base64,' + Buffer.from(launchBundle.outputFiles[0].contents).toString('base64'));
 const profile = (patch = {}) => ({ id: 'android-29', name: 'Android 10', enabled: true, image: 'emulator:test', cpu: 4, memoryMb: 4096, abi: 'x86_64', ...patch });
 const host = (id = 'node', patch = {}) => ({ id, name: id, status: 'online', disabled: false, maxSessions: 1, activeSessions: 0, slotCpu: 4, slotMemoryMb: 4096, nvidiaGpuAvailable: true, architecture: 'x64', policyPending: false, ...patch });
 const codes = issues => issues.map(issue => issue.code);
@@ -226,4 +226,40 @@ test('reset compares resource and argument values with the selected profile', ()
   }
   assert.equal(hasLaunchDraftChanges(profile(), { guestCores: null, guestMemoryMb: '' }), false);
   assert.equal(hasLaunchDraftChanges(undefined, { cpu: '1' }), false);
+});
+
+test('cold launch is the default across generated edits, incompatible nodes are never chosen', () => {
+  const p = profile();
+  const legacy = host('old');
+  const current = host('ready', { androidSnapshots: true });
+  const queued = { ...current, activeSessions: 1 };
+  const names = ['quickBoot', 'snapshots'];
+  // Enumerate all sequences of five independent toggles and resets.
+  for (let seed = 0; seed < 3 ** 5; seed++) {
+    let draft = {}, bits = 0;
+    for (let step = -1; step < 5; step++) {
+      const op = step < 0 ? 2 : Math.floor(seed / 3 ** step) % 3;
+      if (op === 2) { draft = {}; bits = 0; }
+      else { draft[names[op]] = !draft[names[op]]; bits ^= 1 << op; }
+      const { options } = parseLaunchDraft(draft);
+      assert.equal(hasLaunchDraftChanges(p, draft), bits !== 0);
+      assert.equal(options.quickBoot, bits & 1 ? true : undefined);
+      assert.equal(options.snapshots, bits & 2 ? true : undefined);
+      const ready = nodes => launchReadiness(p, nodes, 'software', '', false, options);
+      assert.equal(ready([legacy, current]).host.id, bits ? 'ready' : 'old');
+      assert.equal(ready([legacy, queued]).state, bits ? 'busy' : 'ready');
+      assert.equal(ready([legacy]).state, bits ? 'blocked' : 'ready');
+    }
+  }
+});
+
+test('snapshot restrictions use effective options without rejecting unrelated flags', () => {
+  for (const flag of ['-no-snapshot', '-no-snapshot-save', '-no-snapshot-load', '-change-country FR', '-change-language fr', '-wipe-data']) {
+    const emulatorParams = '-no-audio  ' + flag + ' -no-boot-anim';
+    assert.equal(snapshotConflict(profile({ emulatorParams }), {}), true);
+    assert.equal(snapshotConflict(profile({ emulatorParams }), { emulatorParams: '' }), false);
+    assert.equal(snapshotConflict(profile(), { emulatorParams }), true);
+  }
+  assert.equal(snapshotConflict(profile(), { privileged: true }), true);
+  assert.equal(snapshotConflict(profile(), { emulatorParams: '-no-boot-anim' }), false);
 });

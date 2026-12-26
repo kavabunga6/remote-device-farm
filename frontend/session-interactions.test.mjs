@@ -402,13 +402,13 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-async function recreationHarness() {
+async function recreationHarness(boot = {}) {
   class ApiError extends Error {
     constructor(status, message) { super(message); this.status = status; this.sessionEndReason = 'released'; }
   }
   const account = { id: 'owner', permissions: ['sessions.create', 'sessions.stop'] };
   const device = { ...session, ownerId: account.id, hostId: 'host-one', profileId: 'profile-one', adbKeyId: 'key-one',
-    launchOptions: { cpu: 3, memoryMb: 5120 }, deviceKind: 'emulator' };
+    launchOptions: { cpu: 3, memoryMb: 5120, ...boot }, deviceKind: 'emulator' };
   const release = deferred();
   const releases = [], creates = [], reads = [], missing = [], errors = [], observations = [];
   const timers = new Map();
@@ -555,5 +555,19 @@ test('navigation, unmount, account changes and revocation cancel recreation with
       assert.equal(h.timers.size, 0);
       if (reason !== 'unmount') h.hook.unmount();
     }
+  }
+});
+
+test('recreation always drops snapshot choices while retaining the original resources', async () => {
+  for (const boot of [{ quickBoot: true }, { snapshots: true }, { snapshots: true, snapshot: 'login' }, { snapshots: true, quickBoot: true }]) {
+    const h = await recreationHarness(boot);
+    const pending = h.actions.recreateSession();
+    h.release.resolve();
+    await flush();
+    assert.deepEqual(h.creates[0].args[5], { cpu: 3, memoryMb: 5120 });
+    assert.deepEqual(h.device.launchOptions, { cpu: 3, memoryMb: 5120, ...boot });
+    h.creates[0].resolve({ id: 'new-session' });
+    await pending;
+    h.hook.unmount();
   }
 });

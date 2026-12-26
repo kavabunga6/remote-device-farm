@@ -48,6 +48,10 @@ export class EmulatorProvider extends DeviceProvider {
         s.networkEnabled = result.enabled;
         return result;
       },
+      'android-snapshots': (session, params, { sessionId }) => {
+        if (!session.virtualDevice || !session.containerId) throw new Error('snapshot_unavailable');
+        return this.control.androidSnapshots(sessionId, session.containerId, session.virtualDevice, params);
+      },
       'network-inspector': (s, p, { sessionId }) => this.inspector.command(sessionId, s.serial, p),
       'performance-container': (_s, _p, { sessionId }) => this.control.containerPerformance(sessionId),
       'performance-processes': (s) => this.capturePerformance(s, sampleAndroidProcesses),

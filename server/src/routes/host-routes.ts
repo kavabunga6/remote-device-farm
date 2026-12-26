@@ -13,6 +13,7 @@ function pickUserMetrics(metrics: Record<string, unknown>) {
     ...(Array.isArray(metrics.gpuCapabilities) ? { gpuCapabilities: metrics.gpuCapabilities.filter(value => value === 'cuda' || value === 'gpu') } : {}),
     nvidiaGpuAvailable: metrics.nvidiaGpuAvailable === true,
     driGpuAvailable: metrics.driGpuAvailable === true,
+    ...(metrics.androidSnapshots === true ? { androidSnapshots: true } : {}),
     androidCustomDisplay: metrics.androidCustomDisplay === true,
     androidHardwareModels: metrics.androidHardwareModels === true,
   };

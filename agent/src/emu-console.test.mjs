@@ -35,10 +35,10 @@ test('injection and malformed commands are rejected', () => {
   assert.throws(() => validateControlRequest({ op: 'emuConsole', sessionId: SESSION, args: ['network', 'status'], cmd: 'x' }));
 });
 
-test('removed snapshot commands are rejected by both console and control APIs', async () => {
-  const docker = { request: async () => assert.fail('Do not execute removed commands') };
-  for (const action of ['list', 'save', 'load', 'delete']) {
-    const args = ['avd', 'snapshot', action, ...(action === 'list' ? [] : ['clean'])];
+test('raw snapshot commands remain forbidden on generic console and control APIs', async () => {
+  const docker = { request: async () => assert.fail('Do not execute raw snapshot commands') };
+  for (const action of ['list', 'save', 'load', 'delete']) for (const name of ['clean', 'rdf_clean']) {
+    const args = ['avd', 'snapshot', action, ...(action === 'list' ? [] : [name])];
     assert.throws(() => validateEmuConsoleArgs(args), /Invalid emulator console command/);
     assert.throws(() => validateControlRequest({ op: 'emuConsole', sessionId: SESSION, args }), /Invalid emulator console command/);
     await assert.rejects(runEmuConsole(docker, 'c', args), /Invalid emulator console command/);

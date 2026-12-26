@@ -15534,5 +15534,81 @@
   "session.savedAfterStop": {
     "ru": "Сессия сохранена. Запустите её снова в разделе «Мои сессии».",
     "en": "Your session was saved. You can start it again under My sessions."
+  },
+  "boot.title": {
+    "ru": "Загрузка и снимки",
+    "en": "Boot and snapshots"
+  },
+  "boot.quick": {
+    "ru": "Quick Boot",
+    "en": "Quick Boot"
+  },
+  "boot.quickHint": {
+    "ru": "Первый запуск с нуля. Сохраните сессию при остановке, чтобы ускорить следующий запуск.",
+    "en": "The first boot is cold. Save the session when you stop it to speed up the next launch."
+  },
+  "boot.snapshots": {
+    "ru": "Снимки эмулятора",
+    "en": "Emulator snapshots"
+  },
+  "boot.snapshotsHint": {
+    "ru": "Создавайте снимки на вкладке «Сведения» и запускайте сохранённую сессию с нужного снимка.",
+    "en": "Create snapshots in Information and start your saved session from a snapshot of your choice."
+  },
+  "boot.conflict": {
+    "ru": "Отключите привилегированный режим и уберите из параметров флаги снимков, сброса данных и смены языка или страны.",
+    "en": "Disable privileged mode and remove snapshot, data wipe, language and country flags from the emulator arguments."
+  },
+  "boot.unavailable": {
+    "ru": "Узел не поддерживает снимки.",
+    "en": "This node does not support snapshots."
+  },
+  "boot.upgrade": {
+    "ru": "Выберите узел с поддержкой снимков или отключите обе опции.",
+    "en": "Select a node that supports snapshots or turn off both options."
+  },
+  "boot.mode": {
+    "ru": "Способ запуска",
+    "en": "Boot mode"
+  },
+  "boot.cold": {
+    "ru": "Холодный запуск",
+    "en": "Cold boot"
+  },
+  "boot.restore": {
+    "ru": "Из снимка",
+    "en": "From a snapshot"
+  },
+  "boot.name": {
+    "ru": "Имя снимка",
+    "en": "Snapshot name"
+  },
+  "boot.nameHint": {
+    "ru": "До 32 символов A–Z, a–z, 0–9, «-» и «_». Начните с буквы или цифры.",
+    "en": "Use up to 32 characters from A–Z, a–z, 0–9, “-” and “_”. Start with a letter or digit."
+  },
+  "boot.restoreConfirm": {
+    "ru": "Восстановить снимок «{name}»? Изменения после создания снимка будут потеряны.",
+    "en": "Restore snapshot “{name}”? Changes made since this snapshot will be lost."
+  },
+  "boot.deleteConfirm": {
+    "ru": "Удалить снимок «{name}»? Это действие нельзя отменить.",
+    "en": "Delete snapshot “{name}”? This cannot be undone."
+  },
+  "boot.keep": {
+    "ru": "Можно создать до 5 снимков. При остановке сохраните сессию, чтобы запускать её со снимка.",
+    "en": "Create up to 5 snapshots. Save the session when you stop it to start from a snapshot later."
+  },
+  "boot.duplicate": {
+    "ru": "Снимок с таким именем уже есть.",
+    "en": "This snapshot name is already in use."
+  },
+  "avd.bootInvalid": {
+    "ru": "Проверьте режим запуска, сохранение сессии и имя снимка.",
+    "en": "Check the boot mode, session persistence and snapshot name."
+  },
+  "avd.snapshotFailed": {
+    "ru": "Не удалось подтвердить операцию со снимком. Обновите список и проверьте состояние сессии.",
+    "en": "Could not confirm the snapshot operation. Refresh the list and check the session status."
   }
 }

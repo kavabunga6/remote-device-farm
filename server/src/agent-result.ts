@@ -10,6 +10,12 @@ function commandError(action: string, { code, error }: Record<string, unknown>):
   if (typeof code === 'string' && code.startsWith('input_')) {
     return new StreamInputError(code, String(error || diagnostic('agent.link.input_rejected')));
   }
+  if (action === 'android-snapshots' && typeof code === 'string' &&
+      /^snapshot_(invalid|exists|limit|missing|space|busy|unavailable|unconfirmed)$/.test(code)) {
+    if (code === 'snapshot_space') return new ApiError(507, code, uiMessage('api.upload_storage_full'));
+    if (code === 'snapshot_exists') return new ApiError(409, code, uiMessage('boot.duplicate'));
+    return new ApiError(code === 'snapshot_unconfirmed' ? 502 : 409, code, uiMessage('avd.snapshotFailed'));
+  }
   if (code === 'performance_busy') return new ApiError(409, code, uiMessage('performance.busy'));
   if (code === 'upload_storage_full' && ['file', 'app-begin', 'app-chunk', 'app-finish'].includes(action)) {
     return new ApiError(507, code, uiMessage('api.upload_storage_full', {}, 'en'));

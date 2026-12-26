@@ -44,6 +44,13 @@ export function useSessionPaneResize({ measurements, landscape, mode, toolTab, i
       : terminalOutputRef?.current?.offsetHeight ?? preferred;
     const rtl = (element: HTMLElement) => horizontalDrag && getComputedStyle(element).direction === 'rtl';
     return {
+      // Reset only the dragged axis and orientation, even on a non-console tab.
+      onDoubleClick() {
+        finish();
+        if (horizontalDrag) setWidth(null);
+        else setHeight(null);
+        try { window.localStorage.removeItem(key); } catch { /* Reset the in-memory layout. */ }
+      },
       'aria-valuemin': min,
       'aria-valuemax': max,
       'aria-valuenow': pane[dimension] || Math.min(preferred, max),

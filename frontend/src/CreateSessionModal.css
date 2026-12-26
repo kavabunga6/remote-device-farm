@@ -62,6 +62,9 @@
 .create-gpu-launch-setting[data-enabled=true]{border-color:var(--accent);background:var(--accent-soft)}
 .modal.create-session-modal .create-gpu-switch{display:flex;align-items:center;justify-content:flex-start;gap:14px;cursor:pointer}
 .create-gpu-switch>span{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}
+.modal.create-session-modal .create-boot-section .create-gpu-switch{display:grid;grid-template-columns:auto minmax(0,1fr);row-gap:2px}
+.create-boot-section .create-gpu-switch>span{grid-row:1/span 2;grid-column:2;grid-template-rows:subgrid}
+.create-boot-section .create-gpu-switch input{grid-area:1/1}
 
 .create-gpu-switch small{font-size:1rem;font-weight:400;line-height:1.5;color:var(--ui-muted)}
 .modal.create-session-modal .create-gpu-switch input{appearance:none;position:relative;flex:none;width:36px;height:22px;min-height:22px;padding:0;margin:0;border:1px solid var(--ui-muted);border-radius:999px;background:var(--ui-surface);cursor:pointer;transition:background .15s,border-color .15s}

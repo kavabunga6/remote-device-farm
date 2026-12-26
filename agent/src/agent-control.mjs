@@ -1,3 +1,4 @@
+import { androidSnapshots } from './android-snapshots.mjs';
 import { diagnostic } from './diagnostics.mjs';
 import { PacketCapture } from './packet-capture.mjs';
 import { NetworkProxyContainer } from './network-proxy-container.mjs';
@@ -121,6 +122,9 @@ export class AgentControl {
       case 'setEgress': return this.withSessionLock(request.sessionId, () => this.setEgress(request.sessionId, request.enabled));
       case 'networkInspector': return this.withSessionLock(request.sessionId, () => this.networkInspector(request.sessionId, request.params));
       case 'cameraImage': return this.withSessionLock(request.sessionId, () => this.cameraImage(request.sessionId, request.params));
+      case 'androidSnapshots':
+        if (this.sessionLocks.has(request.sessionId)) throw new Error('snapshot_busy');
+        return this.withSessionLock(request.sessionId, () => androidSnapshots(this, request, signal));
       case 'emuConsole': return this.emuConsole(request.sessionId, request.args);
       case 'setPolicy': return this.serialPolicy(request.policy);
       case 'apksimBuildStatus': return this.apksim.status();

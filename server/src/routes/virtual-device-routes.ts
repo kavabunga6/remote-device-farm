@@ -52,6 +52,8 @@ async function devices(context: ServerContext, user: User, id?: string) {
   return rows.map(row => ({
     id: row.id, name: row.name, profileId: row.profile_id, profileName: row.profile_name, androidVersion: row.android_version,
     hostId: row.active_host ?? row.host_id, persistent: Boolean(row.pinned_image) && row.disk_mode !== 'temporary',
+    ...(row.launch_options.quickBoot === true ? { quickBoot: true } : {}),
+    ...(row.launch_options.snapshots === true ? { snapshots: true } : {}),
     diskMode: diskMode(row.disk_mode), model: row.launch_options.model ?? null, display: row.launch_options.display,
     state: row.state, sessionId: row.session_id, requestId: row.request_id, queueState: row.queue_state, errorCode: row.error_code,
     ...(row.session_id && ['starting', 'running'].includes(row.state) &&
@@ -80,8 +82,9 @@ export function registerVirtualDeviceRoutes(app: Express, context: ServerContext
     const { user } = current(res);
     assertPermission(user, 'sessions.view');
     const id = deviceId(req);
+    const body = deviceCommand(req, ['saveOnStop', 'expectedRequestId', 'quickBoot', 'snapshot']);
     const requestId = await startDevice(context, user, id, requestKey(req),
-      saveOnStop(req.body?.saveOnStop), req.body?.expectedRequestId);
+      saveOnStop(body.saveOnStop), body.expectedRequestId, body);
     queue?.trigger();
     const [device] = await devices(context, user, id);
     if (device?.requestId !== requestId) throw new ApiError(409, 'device_busy', uiMessage('error.conflict'));

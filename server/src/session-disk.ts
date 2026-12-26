@@ -1,3 +1,5 @@
+import { diskOptions } from './android-boot.js';
+import type { GpuMode } from './gpu-modes.js';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { transaction } from './db.js';
@@ -45,7 +47,7 @@ export function saveOnStop(value: unknown): boolean {
 
 // Probe immutable image metadata before reserving a slot or taking locks. A
 // legacy image must remain launchable, without advertising a Save action.
-export async function probeSessionDisk({ pool, hub, config }: Context, profileId: string, hostId: string) {
+export async function probeSessionDisk({ pool, hub, config }: Context, profileId: string, hostId: string, snapshots = false) {
   const { rows } = await pool.query('SELECT image,device_type FROM profiles WHERE id=$1 AND enabled', [profileId]);
   const profile = rows[0];
   if (!profile || profileId.startsWith('device-') || (profile.device_type && profile.device_type !== 'mobile')) return;
@@ -53,12 +55,12 @@ export async function probeSessionDisk({ pool, hub, config }: Context, profileId
   if (!base || !digest) return;
   const repository = await hub.requireDiskAgent(hostId).catch(() => undefined);
   if (!repository || (base !== repository && !base.startsWith(repository + ':'))) return;
-  if (await supportsAvdImage(config, digest)) return repository + '@' + digest;
+  if (await supportsAvdImage(config, digest, snapshots)) return repository + '@' + digest;
 }
 
 type Candidate = {
   sessionId: string; ownerId: string; hostId: string; profile: Record<string, unknown>;
-  options: ResolvedLaunchOptions; deviceId?: string; label?: string | null;
+  options: ResolvedLaunchOptions; gpuMode: GpuMode; deviceId?: string; label?: string | null;
 };
 
 export async function reserveSessionDisk(client: PoolClient, candidate: string, run: Candidate) {
@@ -85,7 +87,7 @@ export async function reserveSessionDisk(client: PoolClient, candidate: string, 
     await client.query(
       `INSERT INTO virtual_devices(id,disk_id,owner_user_id,name,profile_id,host_id,launch_options,pinned_image,request_id)
        VALUES($1,$1,$2,$3,$4,$5,$6,$7,$8)`,
-      [id, ownerId, name, profile.id, hostId, options, image, sessionId]);
+      [id, ownerId, name, profile.id, hostId, diskOptions(options, run.gpuMode), image, sessionId]);
   }
   return { image, virtualDevice: { ...diskIdentity(id, ownerId, image), requireExisting: false } };
 }

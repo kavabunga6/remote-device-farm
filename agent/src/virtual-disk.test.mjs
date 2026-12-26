@@ -293,3 +293,60 @@ test('a second attachment racing Docker create prevents all writes and preserves
   await control(docker).handle(start('session2', true));
   assert.equal(docker.writer.State.Running, true);
 });
+
+test('cold, Quick Boot and named restores keep separate choices on the same AVD', async () => {
+  const docker = engine(), agent = control(docker);
+  const old = start('session1');
+  old.profile.snapshots = true;
+  await assert.rejects(agent.handle(old), /snapshot_unavailable/);
+  assert.equal(docker.disk, undefined);
+  const label = 'remote-device-farm.snapshots';
+  docker.image.Config.Labels[label] = 'avd-snapshots-v1';
+  docker.image.Config.Env = ['RDF_QUICK_BOOT=1'];
+  await assert.rejects(agent.handle(start('session1')), /snapshot_invalid/);
+  assert.equal(docker.disk, undefined);
+  delete docker.image.Config.Env;
+  const cases = [
+    [{ quickBoot: true, snapshots: true }, ['RDF_QUICK_BOOT=1', 'RDF_SNAPSHOTS=1']],
+    [{ snapshots: true, snapshot: 's1' }, ['RDF_SNAPSHOTS=1', 'RDF_SNAPSHOT=s1']],
+    [{}, []],
+    [{ quickBoot: true }, ['RDF_QUICK_BOOT=1']],
+    [{ snapshots: true }, ['RDF_SNAPSHOTS=1']],
+  ];
+  for (const [index, [options, expected]] of cases.entries()) {
+    const sessionId = 'session' + index;
+    const run = start(sessionId, index > 0);
+    run.profile = validateProfile({ ...run.profile, ...options }, [], [repository]);
+    await agent.handle(validateControlRequest(run));
+    assert.deepEqual(docker.writer.Config.Env.filter(value => /^RDF_(QUICK_BOOT|SNAPSHOTS?)=/.test(value)), expected);
+    if (!options.snapshots) {
+      await assert.rejects(agent.handle({ op: 'androidSnapshots', sessionId, containerId: docker.writer.Id, virtualDevice, params: { action: 'list' } }), /snapshot_unavailable/);
+    } else {
+      delete docker.image.Config.Labels[label];
+      await assert.rejects(control(docker).recover(), /snapshot_unavailable/);
+      docker.image.Config.Labels[label] = 'avd-snapshots-v1';
+    }
+    await agent.handle({ op: 'stop', sessionId });
+  }
+});
+
+test('reject invalid flags, names and launch combinations before storage or emulator access', () => {
+  const run = start('session1', true);
+  const invalid = [
+    { virtualDevice: undefined }, { deviceType: 'tv' }, { snapshot: 'one', quickBoot: true },
+    { snapshot: 'one', virtualDevice }, { privileged: true }, { quickBoot: 'true' },
+    ...['-wipe-data','-no-snapshot','-no-snapshot-load','-no-snapshot-save','-change-language ru','-change-country RU']
+      .map(flag => ({ emulatorParams: '-verbose ' + flag })),
+    ...['RDF_QUICK_BOOT','RDF_SNAPSHOT','rdf_snapshots'].map(key => ({ containerEnv: { [key]: '1' } })),
+    ...['', '.', 'a b', '-boot', 'проба', 'A'.repeat(33), 'a\r', 'a\nkill', 'a/../b', null, 5, []]
+      .map(snapshot => ({ snapshot })),
+  ];
+  for (const patch of invalid) {
+    const profile = { ...run.profile, snapshots: true, ...patch };
+    assert.throws(() => validateProfile(profile, [], [repository]));
+    assert.throws(() => validateControlRequest({ ...run, profile }));
+  }
+  assert.throws(() => validateProfile({ ...run.profile, snapshot: 'one' }, [], [repository]));
+  assert.throws(() => validateProfile({ ...run.profile, emulatorParams: '-snapshot rdf_fake' }, [], [repository]));
+  assert.throws(() => validateProfile({ ...run.profile, containerEnv: { RDF_SNAPSHOT: 'attack' } }, [], [repository]));
+});

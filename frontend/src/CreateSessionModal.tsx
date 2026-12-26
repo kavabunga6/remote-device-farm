@@ -12,11 +12,12 @@ import { LaunchReadiness } from './LaunchReadiness';
 import { hostGpuBackend, launchReadiness } from './launch-readiness';
 import { memoryLabel, profileEnvironment } from './profile-metadata';
 import { preserveProfileSelection, type CatalogProfile } from './profile-catalog';
+import { LaunchBootOptions } from './LaunchBootOptions';
 import { LaunchDisplayFields } from './LaunchDisplayFields';
 import { ProfilePicker } from './ProfilePicker';
 import { useAccess } from './permissions';
 
-import { effectiveLaunchProfile, hasLaunchDraftChanges, launchResourceIssue, parseLaunchDraft, type LaunchDraft } from './launch-options';
+import { effectiveLaunchProfile, hasLaunchDraftChanges, launchResourceIssue, parseLaunchDraft, snapshotConflict, type LaunchDraft } from './launch-options';
 import './CreateSessionModal.css';
 
 type GpuMode = 'software' | 'nvidia';
@@ -67,6 +68,13 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
   const canEditLaunch = canConfigureContainer || selectedProfile?.launchOverridesAllowed === true;
   const displayDefaults = canEditLaunch && (canConfigureContainer || can('sessions.launchOptions'))
     ? selectedProfile?.displayDefaults : undefined;
+  const bootAllowed = canEditLaunch && (canConfigureContainer || can('sessions.launchOptions')) &&
+    selectedProfile && !selectedProfile.id.startsWith('device-') && (!selectedProfile.deviceType || selectedProfile.deviceType === 'mobile');
+  const bootEnabled = Boolean(draft.quickBoot || draft.snapshots);
+  const showBoot = bootAllowed && (bootEnabled || hosts.some(host => host.androidSnapshots));
+  const bootUnavailable = !hosts.some(host => (!hostId || host.id === hostId) && host.androidSnapshots);
+  const bootConflict = snapshotConflict(selectedProfile, draft);
+  const bootError = canEditLaunch && bootEnabled && (!bootAllowed || bootConflict) ? t('boot.conflict') : '';
   const parsedDraft = parseLaunchDraft(draft, displayDefaults);
   const extraOptions = canEditLaunch ? parsedDraft.options : {};
   const draftError = canEditLaunch ? parsedDraft.error : '';
@@ -155,7 +163,7 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
   const invalidField = canEditLaunch && selectedProfile ? (
     diskError ? 'diskGb' : cardError ? 'sdCardMb' : draftError ? parsedDraft.field : resourceIssue?.field
   ) : undefined;
-  const launchError = diskError || cardError || draftError || resourceIssue?.error ||
+  const launchError = diskError || cardError || draftError || resourceIssue?.error || bootError ||
     (extraOptions.privileged && !canConfigureContainer ? t('ui.ab4d9e952621') : '');
   const launchOptions: SessionLaunchOptions = { ...extraOptions, ...(canEditLaunch && ownChoice ? { diskGb, sdCardMb: sdcardGb * 1024 } : {}) };
   const launchSettingsChanged = canEditLaunch && (hasLaunchDraftChanges(selectedProfile, draft) || diskGb !== diskDefault || sdcardGb !== sdcardDefault);
@@ -316,6 +324,8 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
                 </small>
               </label>}
             </div></div></details>}
+            {showBoot && <LaunchBootOptions draft={draft} busy={busy} manualAllowed={can('sessions.control') && can('sessions.view') && can('sessions.create')} conflict={bootConflict} unavailable={bootUnavailable}
+              onChange={(key, enabled) => { setDraft(current => ({ ...current, [key]: enabled })); setError(''); }}/>}
             <details className="create-setting-group create-connection-section create-disclosure" open={connectionOpen || Boolean(keyError)} onToggle={event => setConnectionOpen(event.currentTarget.open)}>
               <summary><span id="create-session-options-title">{t('ui.c02a7c1a6d73')}</span><Icon name="arrowDown" size={16}/></summary>
               <div className="create-settings-section">

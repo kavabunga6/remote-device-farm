@@ -1,3 +1,4 @@
+import { registerSnapshotRoutes } from './snapshot-routes.js';
 import { diagnostic } from '../diagnostics.js';
 import { hasPermission } from '../permissions.js';
 import { uiMessage } from '../messages.js';
@@ -22,6 +23,7 @@ import { parseProfileSelector, selectProfileId } from '../profile-selector.js';
 import { sessionAddresses } from '../session-address.js';
 
 export function registerSessionRoutes(app: Express, context: ServerContext): void {
+  registerSnapshotRoutes(app, context);
   const { pool, hub, requireAuth, current, ownedSession, sessionQuery, activity, policy } = context;
   app.get('/api/sessions', requireAuth, route(async (_req, res) => {
     const { user } = current(res);

@@ -31,6 +31,8 @@ export function AndroidSessionTools({ tools, workspace, session, user, sessionCo
   const toolActive = tools.active;
   const isRunning = session.status === 'running';
   const sessionId = session.id;
+  const snapshots = session.snapshots === true && !session.recovering && session.ownerId === user.id &&
+    can(user, 'sessions.view') && can(user, 'sessions.control') && can(user, 'sessions.create');
   function renderTool(id: AndroidToolId, body: ReactNode) {
     return tools.render(id, id === 'console' ? body : <SessionToolPanel id={id} active={toolActive(id)}>{body}</SessionToolPanel>);
   }
@@ -43,7 +45,7 @@ export function AndroidSessionTools({ tools, workspace, session, user, sessionCo
       onOpenApps={onOpenApps}
       onOpenAdb={onOpenAdb} />)}
     {renderTool('logs', <LogcatPanel panelId="tool-panel-logs" sessionId={sessionId} active={toolActive('logs')} running={isRunning} />)}
-    {renderTool('info', <DeviceInfoPanel panelId="tool-panel-info" sessionId={sessionId} active={toolActive('info')} running={isRunning} />)}
+    {renderTool('info', <DeviceInfoPanel snapshots={snapshots} panelId="tool-panel-info" sessionId={sessionId} active={toolActive('info')} running={isRunning} />)}
     {renderTool('env', <EnvPanel panelId="tool-panel-env" sessionId={sessionId} active={toolActive('env')} running={canReadEnvironment} readForViewer={canReadEnvironment} onShowTouchesChange={onShowTouchesChange} nativeTouches={nativeTouches} />)}
     {renderTool('traffic', <NetworkPanel sessionId={sessionId} active={toolActive('traffic')} running={isRunning} canExport={can(user, 'sessions.files')} onExpand={!deskActive && activeWorkspaceMode !== 'tools' ? () => changeWorkspaceMode('tools') : undefined} />)}
     {renderTool('webviews', <WebViewsPanel sessionId={sessionId} active={toolActive('webviews')} running={isRunning} />)}

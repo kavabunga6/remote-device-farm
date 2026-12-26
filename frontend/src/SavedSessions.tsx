@@ -3,6 +3,7 @@ import { api, type DeviceSession, type Host, type SavedSession } from './api';
 import { t } from './i18n';
 import { useAccess } from './permissions';
 import { createPollingTask } from './polling-task';
+import { SnapshotName, validSnapshotName } from './SnapshotName';
 import { SessionCardFrame } from './SessionCard';
 
 const isPending = (item: SavedSession) => item.state === 'queued' || item.state === 'starting';
@@ -58,7 +59,16 @@ export function SavedSessionCard({ item, host, onChange, limitReached }: {
   const [error, setError] = useState('');
   const [confirm, setConfirm] = useState<{ id: string; requestId: string | null }>();
   const requestId = item.requestId ?? null;
+  const [boot, setBoot] = useState<{ run: string | null; mode: string; name: string }>();
   const pending = isPending(item);
+  const canStart = item.state === 'off' && allowed('sessions.create');
+  const disabled = busy || limitReached;
+  const quick = item.persistent && item.quickBoot;
+  const manual = item.persistent && item.snapshots && allowed('sessions.control');
+  const selection = boot?.run === requestId ? boot : undefined;
+  const mode = selection?.mode ?? 'cold';
+  const snapshot = selection?.name ?? '';
+  const valid = mode === 'cold' || (mode === 'quick' && quick) || (mode === 'snapshot' && manual && validSnapshotName(snapshot));
   const removing = !pending && confirm?.id === item.id && confirm.requestId === requestId ? confirm : undefined;
   const failed = item.state === 'off' && (item.errorCode || item.queueState === 'expired');
 
@@ -72,17 +82,39 @@ export function SavedSessionCard({ item, host, onChange, limitReached }: {
     finally { onChange(); setBusy(false); }
   }
 
+  function start() {
+    if (!valid || disabled || !canStart) return;
+    if (mode === 'snapshot' && !window.confirm(t('boot.restoreConfirm', { name: snapshot }))) return;
+    void perform(() => api.resumeSession(item.id, requestId,
+      mode === 'snapshot' ? { snapshot } : mode === 'quick' ? { quickBoot: true } : undefined));
+  }
+
   return <SessionCardFrame saved recovering={item.recovering} status={pending ? 'starting' : item.state === 'deleting' ? 'stopping' : 'stopped'}
     statusLabel={item.state === 'queued' ? t('ui.b22a2454bd69') : item.state === 'deleting' ? t('vd.deleting') : undefined}
     title={item.name} meta={[item.name !== item.profileName && item.profileName, item.display ? `${item.display.width} × ${item.display.height} · ${item.display.dpi} DPI` : item.model, host?.name].filter(Boolean).join(' · ')}
     identity={'#' + (requestId ?? item.id).slice(0, 8)}>
-    {(error || failed || removing) && <span className="saved-session-notice" role="alert">
-      {error || (removing ? t('vd.confirm') : t('vd.failed'))}
-    </span>}
+    {(error || failed || removing || (canStart && (quick || manual))) && <div className="saved-boot">
+      {canStart && !removing && (quick || manual) && <>
+        <label>{t('boot.mode')}
+          <select value={mode} disabled={disabled} onChange={event => {
+            setBoot({ run: requestId, mode: event.target.value, name: '' }); setError('');
+          }}>
+            <option value="cold">{t('boot.cold')}</option>
+            {quick && <option value="quick">{t('boot.quick')}</option>}
+            {manual && <option value="snapshot">{t('boot.restore')}</option>}
+          </select>
+        </label>
+        {mode === 'snapshot' && <SnapshotName value={snapshot} disabled={disabled}
+          onChange={name => { setBoot({ run: requestId, mode, name }); setError(''); }}/>}
+      </>}
+      {(error || failed || removing) && <span className="saved-session-notice" role="alert">
+        {error || (removing ? t('vd.confirm') : t('vd.failed'))}
+      </span>}
+    </div>}
     <div className="session-card-actions">
-      {item.state === 'off' && !removing && allowed('sessions.create') &&
-        <button type="button" className="button outline small" disabled={busy || limitReached}
-          onClick={() => void perform(() => api.resumeSession(item.id, requestId))}>{t('ui.c9d2fdd1623c')}</button>}
+      {canStart && !removing &&
+        <button type="button" className="button outline small" disabled={disabled || !valid}
+          onClick={start}>{t('ui.c9d2fdd1623c')}</button>}
       {pending && requestId && allowed('sessions.stop') &&
         <button type="button" className="button danger small" disabled={busy}
           onClick={() => void perform(() => api.cancelResume(item.id, requestId))}>{t('ui.3396400da0c4')}</button>}
@@ -91,7 +123,7 @@ export function SavedSessionCard({ item, host, onChange, limitReached }: {
           onClick={() => setConfirm(undefined)}>{t('ui.8fbe9b75cbdf')}</button>}
         <button type="button" className="button danger small" disabled={busy} onClick={() => {
           if (removing) void perform(() => api.deleteSavedSession(removing.id, removing.requestId));
-          else { setError(''); setConfirm({ id: item.id, requestId }); }
+          else { setBoot(undefined); setError(''); setConfirm({ id: item.id, requestId }); }
         }}>{t('ui.be99b1361201')}</button>
       </>}
     </div>

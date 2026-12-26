@@ -17,6 +17,7 @@ prepare_persistent_avd() {
   # Keep a 1 GiB floor when resuming an existing disk. Before the first boot,
   # also allow for the complete data partition and SD image.
   required=1024
+  if [[ "${quick_boot:-0}" == 1 ]]; then required=$((required + ram)); fi
   if [[ ! -s "$AVD_HOME/rdf.avd/userdata-qemu.img" ]]; then
     [[ "$RDF_REQUIRE_EXISTING" == 0 ]] || fail "missing persistent Android userdata"
     required=$((required + data + sdcard))
