@@ -107,7 +107,7 @@ prepare_snapshots() {
     elif [[ "$quick_boot" == 1 ]]; then
       # The SDK launcher otherwise kills its QEMU child after 20 seconds,
       # even when it is still flushing the VM state on a slow volume.
-      export ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL=75
+      export ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL=105
       boot_args=(-no-snapshot-load)
       if [[ "$RDF_REQUIRE_EXISTING" == 1 && -f "$quick_marker" && ! -L "$quick_marker" ]] &&
           previous=$(quick_receipt) && [[ "$(<"$quick_marker")" == "$previous" ]]; then

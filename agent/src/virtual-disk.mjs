@@ -150,7 +150,10 @@ export async function deleteDisk(docker, agentId, request) {
 export async function stopWriter(docker, id, timeoutMs) {
   // Unlike Docker stop with a deadline, explicit TERM + wait never escalates to SIGKILL.
   // Leave the container, network and reservation for reconciliation on timeout.
+  const deadline = Date.now() + timeoutMs;
   await docker.request('POST', '/containers/' + id + '/kill?signal=SIGTERM', undefined, { timeoutMs });
-  const result = await docker.request('POST', '/containers/' + id + '/wait?condition=not-running', undefined, { timeoutMs });
+  const remaining = Math.min(timeoutMs, deadline - Date.now());
+  if (remaining <= 0) throw new Error('virtual_device_shutdown_unconfirmed');
+  const result = await docker.request('POST', '/containers/' + id + '/wait?condition=not-running', undefined, { timeoutMs: remaining });
   if (!Number.isInteger(result?.StatusCode) || result.Error?.Message) throw new Error('virtual_device_shutdown_unconfirmed');
 }

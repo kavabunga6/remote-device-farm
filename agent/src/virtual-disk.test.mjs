@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { stopWriter } from './virtual-disk.mjs';
 import { AgentControl } from './agent-control.mjs';
 import { validateProfile } from './config.mjs';
 import { ControlClient, validateControlRequest } from './control-ipc.mjs';
@@ -98,10 +99,15 @@ function engine(expectedDensity = 560) {
     }
     if (path.endsWith('/start')) { docker.writer.State.Running = true; return; }
     if (path.endsWith('/connect')) return;
-    if (path.endsWith('/kill?signal=SIGTERM')) { docker.writer.terminating = true; return; }
+    if (path.endsWith('/kill?signal=SIGTERM')) {
+      assert.equal(options.timeoutMs, docker.expectedWait ?? (docker.writer.Config.Env.includes('RDF_QUICK_BOOT=1') ? 115_000 : 30_000));
+      docker.writer.terminating = true;
+      docker.waitBudget = options.timeoutMs;
+      return;
+    }
     if (path.endsWith('/wait?condition=not-running')) {
       assert.ok(docker.writer.terminating);
-      assert.equal(options.timeoutMs, docker.writer.Config.Env.includes('RDF_QUICK_BOOT=1') ? 85_000 : 30_000);
+      assert.ok(options.timeoutMs > 0 && options.timeoutMs <= docker.waitBudget);
       if (docker.stuck) throw new Error('shutdown timed out');
       docker.writer.State.Running = false;
       return { StatusCode: 143 };
@@ -293,6 +299,49 @@ test('a second attachment racing Docker create prevents all writes and preserves
   docker.otherHolders = [];
   await control(docker).handle(start('session2', true));
   assert.equal(docker.writer.State.Running, true);
+});
+
+test('delivery of SIGTERM consumes the writer wait budget', async t => {
+  let now = 100;
+  t.mock.method(Date, 'now', () => now);
+  for (const delay of [0, 1, 999, 1000, 1001]) {
+    const calls = [];
+    const engine = { async request(method, path, body, options) {
+      calls.push([path, options.timeoutMs]);
+      now += delay;
+      return { StatusCode: 143 };
+    } };
+    const stop = stopWriter(engine, 'cid', 1000);
+    const expected = [['/containers/cid/kill?signal=SIGTERM', 1000]];
+    if (delay < 1000) {
+      await stop;
+      expected.push(['/containers/cid/wait?condition=not-running', 1000 - delay]);
+    } else await assert.rejects(stop, /virtual_device_shutdown_unconfirmed/);
+    assert.deepEqual(calls, expected);
+  }
+});
+
+test('slow snapshot shutdown keeps the disk and writer until a bounded wait succeeds', async () => {
+  for (const quickBoot of [false, true]) {
+    const docker = engine(), agent = control(docker);
+    docker.image.Config.Labels['remote-device-farm.snapshots'] = 'avd-snapshots-v1';
+    const run = start('session1');
+    if (quickBoot) run.profile.quickBoot = true;
+    await agent.handle(validateControlRequest(run));
+    const { writer, disk } = docker;
+    docker.stuck = true;
+    for (const timeoutMs of [1, 29_999, 30_000, 30_001, 90_000, 114_999, 115_000, 115_001, undefined]) {
+      docker.expectedWait = Math.min(timeoutMs ?? Infinity, quickBoot ? 115_000 : 30_000);
+      await assert.rejects(docker.removeManaged(writer.Id, run.sessionId, config.agentId, { timeoutMs }), /shutdown timed out|virtual_device_shutdown_unconfirmed/);
+      assert.equal(docker.writer, writer);
+      assert.ok(writer.State.Running);
+      assert.equal(docker.disk, disk);
+    }
+    docker.stuck = false;
+    await agent.handle({ op: 'stop', sessionId: run.sessionId });
+    assert.equal(docker.writer, undefined);
+    assert.equal(docker.disk, disk);
+  }
 });
 
 test('cold, Quick Boot and named restores keep separate choices on the same AVD', async () => {

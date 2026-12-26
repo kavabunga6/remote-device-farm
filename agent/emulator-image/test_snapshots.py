@@ -72,7 +72,7 @@ unset ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL
 boot 0 0 '' -no-snapshot
 [[ -z "${ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL:-}" ]]
 boot 1 0 '' -no-snapshot-load
-[[ "$ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL" == 75 ]]
+[[ "$ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL" == 105 ]]
 mkdir -p "$quick_dir"
 echo mapped > "$quick_dir/ram.img"
 for file in snapshot.pb ram.bin textures.bin; do

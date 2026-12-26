@@ -210,7 +210,7 @@ export class DockerClient extends DockerTransport {
     } catch (error) { report('container.diagnostics_failed', agentMessage('agent.diagnostics.failed', { p0: error.message }, 'ru'), 'warning'); }
   }
 
-  async removeManaged(containerId, sessionId, agentId, { timeoutMs = 90_000 } = {}) {
+  async removeManaged(containerId, sessionId, agentId, { timeoutMs } = {}) {
     let current;
     try {
       current = await this.inspect(containerId);
@@ -237,11 +237,14 @@ export class DockerClient extends DockerTransport {
     // Removal of a large writable layer can outlive the ordinary API timeout.
     // Pin retries to the inspected ID so reusing a name cannot remove another container.
     const id = encodeURIComponent(current.Id);
+    // Give the SDK 105 s for a Quick Boot write, then allow time for volume
+    // sync and removal within the 140 s control deadline. Respect shorter callers.
+    const quickBoot = persistent && current.Config.Env?.includes('RDF_QUICK_BOOT=1');
+    timeoutMs ??= quickBoot ? 125_000 : 90_000;
     const deadline = Date.now() + timeoutMs;
     if (current.State?.Status !== 'removing') {
       if (persistent && current.State?.Running) {
-        const quickBoot = current.Config.Env?.includes('RDF_QUICK_BOOT=1');
-        await stopWriter(this, id, Math.min(quickBoot ? 85_000 : 30_000, timeoutMs));
+        await stopWriter(this, id, Math.min(quickBoot ? 115_000 : 30_000, timeoutMs));
       }
       const flags = persistent ? 'force=false&v=false' : 'force=true&v=true';
       await removePacketCaptures(this,sessionId,agentId);

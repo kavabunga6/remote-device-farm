@@ -1,11 +1,12 @@
 import test from 'node:test';
+import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { AgentControl } from './agent-control.mjs';
-import { ControlClient, validateControlRequest } from './control-ipc.mjs';
+import { ControlClient, createControlServer, validateControlRequest } from './control-ipc.mjs';
 import { EmulatorProvider } from './providers/emulator.mjs';
 import { ProviderRegistry } from './providers/registry.mjs';
 
@@ -89,6 +90,36 @@ function fixture() {
   const run = (action, name) => registry.execute('android-snapshots', sessionId, name === undefined ? { action } : { action, name });
   return { state, run, agent };
 }
+
+test('real control sockets allow slow saves while keeping short commands bounded', async () => {
+  const socketPath = process.platform === 'win32' ? '\\\\.\\pipe\\rdf-snap-' + randomUUID()
+    : join(tmpdir(), 'rdf-snap-' + randomUUID() + '.sock');
+  const handled = [];
+  let socket;
+  const server = await createControlServer({ handle(request) {
+    handled.push(request.params);
+    return { timeout: socket.timeout };
+  } }, socketPath);
+  server.on('connection', connection => { socket = connection; });
+  try {
+    const client = new ControlClient(socketPath);
+    const send = params => client.androidSnapshots(sessionId, containerId, virtualDevice, params);
+    for (const size of [1, 2, 15, 31, 32, 33]) {
+      for (const action of ['save', 'list', 'delete']) {
+        const params = action === 'list' ? { action } : { action, name: 'S'.repeat(size) };
+        const before = handled.length;
+        if (params.name?.length > 32) {
+          await assert.rejects(send(params), /snapshot_invalid/);
+          assert.equal(handled.length, before);
+          continue;
+        }
+        const { timeout } = await send(params);
+        assert.equal(timeout, action === 'save' ? 130_000 : 55_000);
+        assert.deepEqual(handled.slice(before), [params]);
+      }
+    }
+  } finally { await new Promise(resolve => server.close(resolve)); }
+});
 
 test('reproducible command sequences preserve namespace, single-write and capacity invariants', async () => {
   for (let seed = 1; seed <= 6; seed++) {

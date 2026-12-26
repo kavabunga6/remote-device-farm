@@ -17,6 +17,23 @@ const MAX_CACHE_REQUEST_BYTES = 640 * 1024;
 const isCacheOperation = op => ['imageCache','imageCacheRemove'].includes(op);
 const isLargeOperation = op => isCacheOperation(op) || op === 'cameraImage';
 const DEFAULT_TIMEOUT_MS = 15_000;
+const STOP_TIMEOUT_MS = 140_000;
+
+// The receiving socket must stay open for the entire snapshot command, including
+// the read-back of the AVD and console indexes after a slow RAM write.
+const snapshotTimeoutMs = action => action === 'save' ? 130_000 : 55_000;
+
+function controlTimeoutMs({ op, params }) {
+  switch (op) {
+    case 'androidSnapshots': return snapshotTimeoutMs(params.action);
+    case 'prewarmImage': return 30 * 60_000;
+    case 'emulatorCatalog': return 15 * 60_000;
+    case 'start': return 60 * 60_000;
+    case 'recover':
+    case 'stop': return STOP_TIMEOUT_MS;
+    default: return 60_000;
+  }
+}
 
 // Builds take Google system image names only; the image context is fixed in agent/emulator-image.
 function validateBuildRequest(request) {
@@ -177,7 +194,7 @@ export class ControlClient {
   virtualDeviceStatus() { return this.request('virtualDeviceStatus'); }
   virtualDeviceDelete(virtualDevice, confirmId) { return this.request('virtualDeviceDelete', { virtualDevice, confirmId }, 55_000); }
   hostInfo() { return this.request('hostInfo'); }
-  recover(options = {}) { return this.request('recover', {}, 120_000, options); }
+  recover(options = {}) { return this.request('recover', {}, STOP_TIMEOUT_MS, options); }
   verifyRecovery(sessionId, containerId, options) {
     return this.request('verifyRecovery', { sessionId, containerId }, 30_000, options);
   }
@@ -185,12 +202,12 @@ export class ControlClient {
   start(sessionId, profile, adbPublicKey, onProgress, options = {}) { return this.request('start', { sessionId, profile, adbPublicKey }, 60 * 60_000, { ...options, onProgress }); }
   diagnostics(sessionId, onLog, signal) { return this.request('diagnostics', { sessionId }, 15_000, { onLog, signal }); }
   containerPerformance(sessionId) { return this.request('containerPerformance', { sessionId }, 5000); }
-  stop(sessionId, { captureDiagnostics, ...options } = {}) { return this.request('stop', { sessionId, captureDiagnostics }, 120_000, options); }
+  stop(sessionId, { captureDiagnostics, ...options } = {}) { return this.request('stop', { sessionId, captureDiagnostics }, STOP_TIMEOUT_MS, options); }
   setEgress(sessionId, enabled) { return this.request('setEgress', { sessionId, enabled }, 60_000); }
   networkInspector(sessionId, params) { return this.request('networkInspector', { sessionId, params }, 60_000); }
   cameraImage(sessionId, params) { return this.request('cameraImage', { sessionId, params }, 60_000); }
   androidSnapshots(sessionId, containerId, virtualDevice, params) {
-    return this.request('androidSnapshots', { sessionId, containerId, virtualDevice, params }, params.action === 'save' ? 130_000 : 55_000);
+    return this.request('androidSnapshots', { sessionId, containerId, virtualDevice, params }, snapshotTimeoutMs(params.action));
   }
   emuConsole(sessionId, args) { return this.request('emuConsole', { sessionId, args }, 30_000); }
   setPolicy(policy) { return this.request('setPolicy', { policy }); }
@@ -231,10 +248,11 @@ export async function createControlServer(control, socketPath = CONTROL_SOCKET) 
       catch (error) { received = true; socket.end(JSON.stringify({ ok: false, error: error.message }) + '\n'); return; }
       if (request === null) return;
       received = true;
-      socket.setTimeout(request.op === 'prewarmImage' ? 30 * 60_000 : request.op === 'emulatorCatalog' ? 15 * 60_000 : request.op === 'start' ? 60 * 60_000 : ['recover', 'stop'].includes(request.op) ? 120_000 : 60_000, () => socket.destroy());
       Promise.resolve().then(() => {
         if(!isLargeOperation(request.op)&&buffer.length>MAX_MESSAGE_BYTES)throw new Error(diagnostic('control-ipc.960f9d69cd'));
-        return validateControlRequest(request);
+        const valid = validateControlRequest(request);
+        socket.setTimeout(controlTimeoutMs(valid));
+        return valid;
       }).then((valid) => control.handle(valid, { onProgress: report, onLog: async event => {
         if (socket.destroyed) return;
         if (!socket.write(JSON.stringify({ type: 'log', event }) + '\n')) await new Promise(resolve => {
