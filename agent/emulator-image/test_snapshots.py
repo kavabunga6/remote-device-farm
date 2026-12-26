@@ -41,7 +41,8 @@ kill() {
   if [[ "$finish" != skipped ]]; then
     mkdir -p "$quick_dir"
     printf 'version %s\n' "$seq" > "$quick_dir/snapshot.pb"
-    echo ram > "$quick_dir/ram.img"
+    echo ram > "$quick_dir/ram.bin"
+    echo textures > "$quick_dir/textures.bin"
   fi
 }
 wait() { [[ "$*" == 42 && "$finish" != failed ]]; }
@@ -64,6 +65,25 @@ class SnapshotPolicyTest(unittest.TestCase):
             result = subprocess.run([BASH, "-s"], cwd=root, env=env, input=(HARNESS + commands + "\n").encode(),
                                     capture_output=True, timeout=60)
             self.assertEqual(result.returncode, 0, (result.stdout + result.stderr).decode(errors="replace"))
+
+    def test_quick_boot_rejects_dirty_or_incomplete_state(self):
+        self.script(r"""
+unset ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL
+boot 0 0 '' -no-snapshot
+[[ -z "${ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL:-}" ]]
+boot 1 0 '' -no-snapshot-load
+[[ "$ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL" == 75 ]]
+mkdir -p "$quick_dir"
+echo mapped > "$quick_dir/ram.img"
+for file in snapshot.pb ram.bin textures.bin; do
+  : > "$quick_dir/$file"
+  if quick_receipt >/dev/null; then fail "accepted incomplete state"; fi
+  echo complete > "$quick_dir/$file"
+done
+quick_receipt >/dev/null
+touch "$quick_dir/ram.img.dirty"
+if quick_receipt >/dev/null; then fail "accepted a dirty mapped file"; fi
+""")
 
     def test_launcher_wires_snapshot_flags_and_publishes_only_after_clean_stop(self):
         launcher = (HERE / "rdf-emulator.sh").read_text(encoding="utf-8")
@@ -130,7 +150,7 @@ seq=3
                 commands.append({"rotate": f"key=NEXT{seq}",
                                  "renderer": 'if [[ "$gpu" == off ]]; then gpu=nvidia; else gpu=off; fi',
                                  "tamper": 'if [[ -d "$quick_dir" ]]; then echo old > "$quick_dir/snapshot.pb"; fi',
-                                 "missing": 'rm -f -- "$quick_dir/ram.img"',
+                                 "missing": 'rm -f -- "$quick_dir/ram.bin"',
                                  "new": "RDF_REQUIRE_EXISTING=0"}[operation])
                 ready = False
             if operation == "cold":
@@ -162,6 +182,13 @@ mkdir -p "$manual_dir"
 echo metadata > "$manual_dir/snapshot.pb"
 reject
 echo ram > "$manual_dir/ram.img"
+reject
+rm -- "$manual_dir/ram.img"
+touch "$manual_dir/ram.bin"
+reject
+echo ram > "$manual_dir/ram.bin"
+reject
+echo textures > "$manual_dir/textures.bin"
 response='Not loadable' reject
 response='unknown' reject
 probe_rc=1 reject
@@ -175,7 +202,7 @@ rm -- "$persistent_dir/.manual-binding"
 reject
 boot 0 1 '' '-no-snapshot-load -no-snapshot-save'
 [[ -f "$snapshot_readonly" && ! -e "$persistent_dir/.manual-binding" ]]
-rm -- "$snapshot_readonly" "$manual_dir/ram.img" "$manual_dir/snapshot.pb"
+rm -- "$snapshot_readonly" "$manual_dir/ram.bin" "$manual_dir/textures.bin" "$manual_dir/snapshot.pb"
 rmdir "$manual_dir"
 key=OTHER boot 0 1 '' '-no-snapshot-load -no-snapshot-save'
 [[ ! -e "$snapshot_readonly" && -s "$persistent_dir/.manual-binding" ]]

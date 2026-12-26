@@ -9,7 +9,9 @@ exec timeout --signal=TERM --kill-after=1 "${EMU_TIMEOUT_SECONDS}s" bash -s -- "
 command_text=$1
 ports=$2
 budget=$3
-[[ "$budget" =~ ^[0-9]+$ && "$budget" -ge 1 && "$budget" -le 28 ]] || exit 64
+limit=28
+if [[ "$command_text" == "avd snapshot save rdf_"* ]]; then limit=103; fi
+[[ "$budget" =~ ^[0-9]+$ && "$budget" -ge 1 && "$budget" -le "$limit" ]] || exit 64
 [[ "$ports" =~ ^[0-9]{1,5}\ [0-9]{1,5}$ ]] || exit 64
 deadline=$((SECONDS + budget))
 error='No emulator console answered on the internal ports'

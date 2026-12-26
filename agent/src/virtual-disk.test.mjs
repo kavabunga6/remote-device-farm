@@ -60,7 +60,7 @@ function engine(expectedDensity = 560) {
   docker.ensureSessionNetworks = async id => sessionNetworks(id);
   docker.ensureNetwork = docker.connectAgentToManagement = docker.captureDiagnostics = async () => {};
   docker.removeSessionNetworks = async id => { docker.released = id; };
-  docker.request = async (method, path, body) => {
+  docker.request = async (method, path, body, options) => {
     if (path.startsWith('/images/')) return docker.image;
     if (path === '/volumes/create') {
       assert.equal(docker.disk, undefined);
@@ -101,6 +101,7 @@ function engine(expectedDensity = 560) {
     if (path.endsWith('/kill?signal=SIGTERM')) { docker.writer.terminating = true; return; }
     if (path.endsWith('/wait?condition=not-running')) {
       assert.ok(docker.writer.terminating);
+      assert.equal(options.timeoutMs, docker.writer.Config.Env.includes('RDF_QUICK_BOOT=1') ? 85_000 : 30_000);
       if (docker.stuck) throw new Error('shutdown timed out');
       docker.writer.State.Running = false;
       return { StatusCode: 143 };

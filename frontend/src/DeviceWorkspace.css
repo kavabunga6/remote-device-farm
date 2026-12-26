@@ -222,11 +222,20 @@
   .device-status .stream-fps { min-width: 0; }
   .device-status .stream-fps svg { display: none; }
 }
-/* Leave room for both menus when browser text is enlarged. */
-@container viewer (max-width: 20rem) {
+/* Give both menus and a three-digit FPS reading priority over the platform name. */
+@container viewer (max-width: 23rem) {
   :root .device-workspace .viewer-panel .device-status .device-identity { padding-inline: 0; background: transparent; }
   :root .device-workspace .viewer-panel .device-status :is(.stream-fps,.session-badge) { padding-inline: 5px; }
   .device-status .device-identity b { display: none; }
+}
+/* On narrow screens the translated source can use two lines inside the same chip. */
+@container viewer (max-width: 17rem) {
+  .device-workspace .device-status [data-media=video] > span:not(.activity-indicator) {
+    white-space: normal;
+    line-height: calc(var(--device-chip) / 2);
+    max-block-size: var(--device-chip);
+    text-align: center;
+  }
 }
 @media (max-height: 820px) and (pointer:fine) {
   .device-workspace .device-controls .device-control { width: 38px; height: 38px; }

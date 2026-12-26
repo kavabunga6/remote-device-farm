@@ -30,7 +30,10 @@ parse_snapshot_options() {
 snapshot_present() {
   local dir="$snapshot_root/$1" file
   [[ -d "$dir" && ! -L "$dir" ]] || return 1
-  for file in "$dir/snapshot.pb" "$dir/ram.img"; do
+  # The SDK loader reads both streams. A mapped RAM file alone may
+  # already exist before the first successful save.
+  [[ ! -L "$dir/ram.img" && ! -e "$dir/ram.img.dirty" && ! -L "$dir/ram.img.dirty" ]] || return 1
+  for file in "$dir/snapshot.pb" "$dir/ram.bin" "$dir/textures.bin"; do
     [[ -f "$file" && ! -L "$file" && -s "$file" ]] || return 1
   done
 }
@@ -102,6 +105,9 @@ prepare_snapshots() {
       check_named_snapshot "rdf_$snapshot_name" || fail "named snapshot incompatible"
       boot_args=(-snapshot "rdf_$snapshot_name" -force-snapshot-load -no-snapshot-save)
     elif [[ "$quick_boot" == 1 ]]; then
+      # The SDK launcher otherwise kills its QEMU child after 20 seconds,
+      # even when it is still flushing the VM state on a slow volume.
+      export ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL=75
       boot_args=(-no-snapshot-load)
       if [[ "$RDF_REQUIRE_EXISTING" == 1 && -f "$quick_marker" && ! -L "$quick_marker" ]] &&
           previous=$(quick_receipt) && [[ "$(<"$quick_marker")" == "$previous" ]]; then

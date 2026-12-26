@@ -31,7 +31,7 @@ export function registerSnapshotRoutes(app: Express, context: ServerContext) {
     res.set('Cache-Control', 'no-store');
     activity.touch(session.id);
     try {
-      return await hub.command(session.hostId, session.id, 'android-snapshots', command, 60_000);
+      return await hub.command(session.hostId, session.id, 'android-snapshots', command, command.action === 'save' ? 135_000 : 60_000);
     } catch (error) {
       if (error instanceof ApiError) throw error;
       // Do not leak console output or retry a mutation after an uncertain reply.

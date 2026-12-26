@@ -239,7 +239,10 @@ export class DockerClient extends DockerTransport {
     const id = encodeURIComponent(current.Id);
     const deadline = Date.now() + timeoutMs;
     if (current.State?.Status !== 'removing') {
-      if (persistent && current.State?.Running) await stopWriter(this, id, Math.min(30_000, timeoutMs));
+      if (persistent && current.State?.Running) {
+        const quickBoot = current.Config.Env?.includes('RDF_QUICK_BOOT=1');
+        await stopWriter(this, id, Math.min(quickBoot ? 85_000 : 30_000, timeoutMs));
+      }
       const flags = persistent ? 'force=false&v=false' : 'force=true&v=true';
       await removePacketCaptures(this,sessionId,agentId);
       await removeNetworkProxies(this, sessionId, agentId);

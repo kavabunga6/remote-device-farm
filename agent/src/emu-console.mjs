@@ -121,7 +121,7 @@ export async function runEmuConsole(docker, containerId, args, { timeoutMs } = {
 // Only the verified AVD workflow can use this narrower command vocabulary.
 export async function runSnapshotConsole(docker, containerId, params, timeoutMs) {
   const { action, name } = validateSnapshotCommand(params);
-  if (!Number.isInteger(timeoutMs) || timeoutMs < 3000 || timeoutMs > 30_000) throw new Error('snapshot_invalid');
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 3000 || timeoutMs > (action === 'save' ? 105_000 : 30_000)) throw new Error('snapshot_invalid');
   const args = ['avd', 'snapshot', action, ...(name ? ['rdf_' + name] : [])];
   const result = await executeConsole(docker, containerId, args, timeoutMs);
   if (result.exitCode !== 0 || /^KO(?:[: ]|$)/m.test(result.stdout)) throw new Error('snapshot_unconfirmed');

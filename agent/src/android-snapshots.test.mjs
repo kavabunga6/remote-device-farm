@@ -50,6 +50,9 @@ function fixture() {
       } } };
       if (path === '/containers/' + containerId + '/exec') {
         state.cmd = body.Env[0];
+        if (state.cmd?.startsWith('EMU_CMD=avd snapshot save ')) {
+          assert.ok(body.Env.includes('EMU_TIMEOUT_SECONDS=103'));
+        }
         if (!state.cmd) state.script = body.Cmd[2];
         return { Id: '12345678' };
       }
@@ -77,7 +80,7 @@ function fixture() {
   agent.knownContainers.set(sessionId, { id: containerId, disk: true });
   const control = new ControlClient();
   control.request = (op, params, timeout) => {
-    assert.equal(timeout, 55_000);
+    assert.equal(timeout, params.params.action === 'save' ? 130_000 : 55_000);
     return agent.handle(validateControlRequest({ op, ...params }));
   };
   const provider = new EmulatorProvider({ control, config });
@@ -240,14 +243,27 @@ test('the actual AVD inventory script checks completion and detects a stale bind
   assert.deepEqual(execute().slice(1), ['writable', 'partial S1-abc']);
   const unfinished = join(dir, '..', 'rdf_Z2');
   mkdirSync(unfinished);
-  writeFileSync(join(unfinished, 'ram.img'), 'memory');
-  writeFileSync(join(dir, 'ram.img'), 'memory');
+  writeFileSync(join(unfinished, 'ram.bin'), 'memory');
+  writeFileSync(join(dir, 'ram.img'), 'mapped');
+  assert.deepEqual(execute().slice(1), ['writable', 'partial S1-abc', 'partial Z2']);
+  rmSync(join(dir, 'ram.img'));
+  writeFileSync(join(dir, 'ram.bin'), '');
+  assert.deepEqual(execute().slice(1), ['writable', 'partial S1-abc', 'partial Z2']);
+  writeFileSync(join(dir, 'ram.bin'), 'memory');
+  assert.deepEqual(execute().slice(1), ['writable', 'partial S1-abc', 'partial Z2']);
+  writeFileSync(join(dir, 'textures.bin'), 'textures');
+  writeFileSync(join(dir, 'ram.img.dirty'), '');
+  assert.equal(execute()[2], 'partial S1-abc');
+  rmSync(join(dir, 'ram.img.dirty'));
   const [free, ...rows] = execute();
   assert.ok(Number(free) > 0);
   assert.deepEqual(rows, ['writable', 'complete S1-abc', 'partial Z2']);
   writeFileSync(join(root, '.rdf-snapshot-readonly'), '');
   assert.deepEqual(execute().slice(1), ['readonly', 'complete S1-abc', 'partial Z2']);
   if (process.platform !== 'win32') {
+    symlinkSync(join(dir, 'ram.bin'), join(dir, 'ram.img'));
+    assert.equal(execute()[2], 'partial S1-abc');
+    rmSync(join(dir, 'ram.img'));
     symlinkSync(dir, join(dir, '..', 'rdf_link'));
     symlinkSync(join(dir, 'snapshot.pb'), join(unfinished, 'snapshot.pb'));
     assert.deepEqual(execute().slice(2), ['complete S1-abc', 'partial Z2', 'partial link']);

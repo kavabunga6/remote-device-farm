@@ -22,9 +22,11 @@ for dir in "$root"/rdf_*; do
   name=\${dir##*/rdf_}
   [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$ ]] || continue
   state=partial
-  if [[ ! -L "$dir" && -d "$dir" ]]; then
+  # The console saves named snapshots with ram.bin. A mapped Quick Boot
+  # image alone does not establish that the named snapshot is complete.
+  if [[ ! -L "$dir" && -d "$dir" && ! -L "$dir/ram.img" && ! -L "$dir/ram.img.dirty" && ! -e "$dir/ram.img.dirty" ]]; then
     state=complete
-    for file in "$dir/snapshot.pb" "$dir/ram.img"; do
+    for file in "$dir/snapshot.pb" "$dir/ram.bin" "$dir/textures.bin"; do
       if [[ -L "$file" || ! -f "$file" || ! -s "$file" ]]; then state=partial; break; fi
     done
   fi
@@ -77,7 +79,8 @@ async function writer(control, { sessionId, containerId, virtualDevice }) {
 export async function androidSnapshots(control, request, signal) {
   const { params } = request;
   const { action, name } = validateSnapshotCommand(params);
-  const deadline = Date.now() + 50_000;
+  // Writing a multi-GiB VM can take longer than ordinary console commands.
+  const deadline = Date.now() + (action === 'save' ? 125_000 : 50_000);
   const budget = maximum => {
     signal?.throwIfAborted();
     const left = Math.min(maximum, deadline - Date.now());
@@ -95,7 +98,7 @@ export async function androidSnapshots(control, request, signal) {
     if (reserved.size >= SNAPSHOT_LIMIT) throw new Error('snapshot_limit');
     if (freeKiB < requiredKiB) throw new Error('snapshot_space');
   } else if (!names.includes(name)) throw new Error('snapshot_missing');
-  await runSnapshotConsole(docker, id, params, budget(30_000));
+  await runSnapshotConsole(docker, id, params, budget(action === 'save' ? 105_000 : 30_000));
   const after = await inventory(docker, id, budget);
   if (action === 'save' ? !after.names.includes(name) : after.reserved.has(name)) throw new Error('snapshot_unconfirmed');
   return { ok: true };

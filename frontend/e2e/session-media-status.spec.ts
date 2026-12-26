@@ -227,6 +227,18 @@ for (const theme of ['light', 'dark']) for (const language of ['ru', 'ar']) test
     expect(overflow, selector).toBeLessThanOrEqual(1);
   }
   await page.screenshot({ path: info.outputPath(`native-source-${theme}-${language}.png`) });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => document.fonts.ready);
+  await expect.poll(() => page.locator('.device-status').evaluate(bar => {
+    const source = bar.querySelector<HTMLElement>('[data-media="video"] > span')!;
+    const chips = Array.from(bar.querySelectorAll('.session-badge,.stream-fps,.device-identity'), el => el.getBoundingClientRect());
+    const spread = (values: number[]) => Math.max(...values) - Math.min(...values);
+    return Math.max(source.scrollWidth - source.clientWidth, source.scrollHeight - source.clientHeight,
+      spread(chips.map(chip => chip.top)), spread(chips.map(chip => chip.bottom)));
+  })).toBeLessThanOrEqual(1);
+  await expect(badge).toBeInViewport({ ratio: 0.99 });
+  await expect(page.locator('.device-status .adb-title-badge')).toBeInViewport({ ratio: 0.99 });
+  await page.locator('.device-status').screenshot({ path: info.outputPath(`narrow-source-${theme}-${language}.png`) });
 });
 
 test('Desk keeps the ADB menu fully visible beside native WebRTC and FPS', async ({ page }) => {

@@ -190,7 +190,7 @@ export class ControlClient {
   networkInspector(sessionId, params) { return this.request('networkInspector', { sessionId, params }, 60_000); }
   cameraImage(sessionId, params) { return this.request('cameraImage', { sessionId, params }, 60_000); }
   androidSnapshots(sessionId, containerId, virtualDevice, params) {
-    return this.request('androidSnapshots', { sessionId, containerId, virtualDevice, params }, 55_000);
+    return this.request('androidSnapshots', { sessionId, containerId, virtualDevice, params }, params.action === 'save' ? 130_000 : 55_000);
   }
   emuConsole(sessionId, args) { return this.request('emuConsole', { sessionId, args }, 30_000); }
   setPolicy(policy) { return this.request('setPolicy', { policy }); }

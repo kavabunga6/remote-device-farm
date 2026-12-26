@@ -125,7 +125,7 @@ export const sessionsApi = {
     apiRequest<{ snapshots: string[] }>('/sessions/' + encodeURIComponent(id) + '/snapshots', { signal, timeoutMs: 35_000 }),
   updateSnapshot: (id: string, action: 'save' | 'delete', name: string) =>
     apiRequest<{ ok: boolean }>('/sessions/' + encodeURIComponent(id) + '/snapshots', {
-      method: 'POST', body: jsonBody({ action, name }), timeoutMs: 65_000,
+      method: 'POST', body: jsonBody({ action, name }), timeoutMs: action === 'save' ? 140_000 : 65_000,
     }),
   cancelResume: (id: string, expectedRequestId: string) =>
     apiRequest<SavedSession>('/virtual-devices/' + encodeURIComponent(id) + '/stop', {

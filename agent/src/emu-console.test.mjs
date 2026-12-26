@@ -200,6 +200,16 @@ async function consoleLab(t, first, second = {}) {
 
 const protocolOptions = { skip: !existsSync(bash), timeout: 12000 };
 
+test('only an explicit snapshot save may exceed the ordinary watchdog budget', protocolOptions, async t => {
+  const lab = await consoleLab(t, { auth: true });
+  for (const [command, seconds] of [['network status', 29], ['avd snapshot list', 29], ['avd snapshot save rdf_Test', 104]]) {
+    assert.equal((await lab.run(command, seconds)).exitCode, 64);
+  }
+  const saved = await lab.run('avd snapshot save rdf_Test', 103);
+  assert.equal(saved.exitCode, 0, saved.stderr);
+  assert.deepEqual(lab.received, [['auth fixture-console-token', 'avd snapshot save rdf_Test'], []]);
+});
+
 test('Google internal console authenticates using its announced token before the network command', protocolOptions, async t => {
   const lab = await consoleLab(t, { auth: true });
   const result = await lab.run('network speed lte');
