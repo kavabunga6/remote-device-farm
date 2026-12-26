@@ -37,6 +37,7 @@ test('one dropdown replaces all presets, with locked parameters and independent 
   await expect(modal.getByRole('button', { name: 'Сохранить пресет' })).toHaveCount(0);
   await expect(modal.getByText('Параметры устройства заданы администратором.', { exact: false })).toBeVisible();
   await modal.locator('#create-tab-settings').click();
+  await expect(modal.locator('.create-launch-settings > details[open]')).toHaveCount(0);
   await openLaunchSection(modal, 'connection');
   await expect(modal.getByLabel('Ядра Android', { exact: true })).toHaveCount(0);
   await expect(modal.getByRole('combobox', { name: 'Ключ ADB', exact: true })).toBeEnabled();

@@ -43,7 +43,9 @@ for (const theme of ['light', 'dark']) for (const width of [390, 1366]) {
     const device = modal.getByRole('combobox', { name: 'Устройство', exact: true });
     const settings = modal.locator('#create-tab-settings');
     const deviceTab = modal.locator('#create-tab-device');
+    const resources = modal.locator('.create-resources-section > summary');
     const screen = modal.locator('.create-display');
+    const screenToggle = screen.locator('summary');
     const reset = screen.getByRole('button', { name: 'Сбросить параметры экрана' });
     const field = (name: string) => modal.locator('input[name="' + name + '"]');
     const submit = modal.locator('[type="submit"]');
@@ -53,9 +55,14 @@ for (const theme of ['light', 'dark']) for (const width of [390, 1366]) {
     await device.selectOption('phone');
     await expect(modal.getByText('Модель устройства', { exact: true })).toHaveCount(0);
     await settings.click();
+    await page.evaluate(() => document.fonts.ready);
+    await expect(modal.locator('.create-launch-settings > details[open]')).toHaveCount(1);
+    await expect(field('guestCores')).toBeVisible();
+    await expect(field('width')).toBeHidden();
+    await modal.screenshot({ path: testInfo.outputPath('initial-' + theme + '-' + width + '.png') });
+    await screenToggle.click();
     await expectValues(phone.displayDefaults);
     await expect(reset).toBeDisabled();
-    await page.evaluate(() => document.fonts.ready);
     const geometry = await screen.locator('label').evaluateAll(labels => labels.map(label => {
       const input = label.querySelector('input')!;
       const { x, y, width, height } = input.getBoundingClientRect();
@@ -72,14 +79,43 @@ for (const theme of ['light', 'dark']) for (const width of [390, 1366]) {
         expect(busy ? box.y - previous.y - previous.height : box.x - previous.x - previous.width).toBeGreaterThanOrEqual(8);
       }
     }
+    await expect(modal.locator('.create-launch-settings > details > summary').first()).toHaveText('Ресурсы');
+    await expect(modal.locator('.create-launch-settings > details > summary').nth(1)).toHaveText('Экран');
     await field('guestCores').fill('1');
+    await resources.press('Enter');
+    await expect(field('guestCores')).toBeHidden();
+    await expect(field('width')).toBeVisible();
+    await screenToggle.click();
+    await expect(field('width')).toBeHidden();
+    await expect(field('guestCores')).toBeHidden();
+    const rows = await modal.locator('.create-launch-settings > details > summary').evaluateAll(headings =>
+      headings.map(heading => {
+        const { x, y, height, width } = heading.getBoundingClientRect();
+        const arrow = heading.querySelector('svg')!.getBoundingClientRect();
+        return { x, y, height, width, arrow: arrow.x, offset: arrow.y + arrow.height / 2 - y - height / 2 };
+      }));
+    for (const row of rows) {
+      for (const key of ['x', 'width', 'height', 'arrow'] as const) {
+        expect(Math.abs(row[key] - rows[0][key])).toBeLessThanOrEqual(1);
+      }
+      expect(Math.abs(row.offset)).toBeLessThanOrEqual(1);
+    }
+    await modal.screenshot({ path: testInfo.outputPath('collapsed-' + theme + '-' + width + '.png') });
+    await resources.click();
+    await expect(field('guestCores')).toHaveValue('1');
+    await expect(field('width')).toBeHidden();
+    await screenToggle.press('Space');
+    await expect(field('guestCores')).toBeVisible();
     await field('width').fill('319');
     await expect(field('width')).toHaveAttribute('aria-invalid', 'true');
     await expect(modal.locator('#create-launch-error')).toContainText('4096');
+    await screenToggle.click();
+    await expect(field('width')).toBeHidden();
     await expect(submit).toBeDisabled();
     await deviceTab.click();
     await modal.locator('.create-launch-blocker button').click();
     await expect(field('width')).toBeFocused();
+    await expect(field('width')).toHaveValue('319');
     await field('width').fill('1440');
     await field('dpi').fill('640.5');
     await expect(field('dpi')).toHaveAttribute('aria-invalid', 'true');
@@ -88,6 +124,12 @@ for (const theme of ['light', 'dark']) for (const width of [390, 1366]) {
     await expectValues(phone.displayDefaults);
     await expect(field('guestCores')).toHaveValue('1');
     await expect(reset).toBeDisabled();
+    await field('guestCores').fill('0');
+    await resources.click();
+    await expect(field('guestCores')).toBeHidden();
+    await modal.locator('.create-launch-blocker button').click();
+    await expect(field('guestCores')).toBeFocused();
+    await field('guestCores').fill('1');
 
     await field('dpi').fill('360');
     await deviceTab.click();
@@ -99,14 +141,21 @@ for (const theme of ['light', 'dark']) for (const width of [390, 1366]) {
     await expect(screen).toHaveCount(0);
     await device.selectOption('phone');
     await settings.click();
+    await expect(field('width')).toBeHidden();
+    await screenToggle.click();
     await expectValues(phone.displayDefaults);
     const display = busy ? { ...phone.displayDefaults, dpi: 440 } : { width: 1440, height: 3200, dpi: 560 };
     for (const [name, value] of Object.entries(display)) {
       if (!busy || name === 'dpi') await field(name).fill(String(value));
     }
-    await screen.locator('h4').click();
+    await resources.click();
+    await expect(field('guestCores')).toBeHidden();
+    await expect(field('dpi')).toBeVisible();
+    await screenToggle.scrollIntoViewIfNeeded();
     expect(await modal.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
     await modal.screenshot({ path: testInfo.outputPath('display-' + theme + '-' + width + '.png') });
+    await screenToggle.click();
+    await expect(field('dpi')).toBeHidden();
     await deviceTab.click();
     await expect(modal.locator('.create-profile-meta')).toContainText(display.width + ' × ' + display.height + ' · ' + display.dpi + ' DPI');
     const posted = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/api/' + endpoint));

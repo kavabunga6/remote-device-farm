@@ -95,6 +95,9 @@ for (const [name, theme, width, height, scale, language] of [
       return { size: style.fontSize, weight: style.fontWeight, color: style.color, opacity: style.opacity };
     }));
     for (const heading of headings) expect(heading).toEqual(headings[0]);
+    const resources = dialog.locator('#create-resources-title');
+    await resources.click();
+    await expect(dialog.locator('.create-resource-fields')).toBeHidden();
     const controls = await dialog.evaluate(element => {
       const rtl = getComputedStyle(element).direction === 'rtl';
       const arrows = [...element.querySelectorAll('summary')].filter(summary => summary.getClientRects().length > 0).map(summary => {
@@ -114,7 +117,7 @@ for (const [name, theme, width, height, scale, language] of [
     for (const gap of controls.arrows) expect(Math.abs(gap)).toBeLessThanOrEqual(1);
     expect(controls.buttons).toHaveLength(3);
     for (const height of controls.buttons) expect(Math.abs(height - controls.buttons[0])).toBeLessThanOrEqual(1);
-    expect(controls.rows).toHaveLength(4);
+    expect(controls.rows).toHaveLength(5);
     for (const row of controls.rows) {
       expect(Math.abs(row.height - controls.rows[0].height)).toBeLessThanOrEqual(1);
       expect(Math.abs(row.rowHeight - controls.rows[0].rowHeight)).toBeLessThanOrEqual(1);
@@ -126,6 +129,8 @@ for (const [name, theme, width, height, scale, language] of [
       expect(Math.abs(row.top - previous.top - previous.rowHeight)).toBeLessThanOrEqual(1);
     });
     if (width >= 1000) expect(controls.launchWidth).toBeLessThan(controls.footerWidth / 2);
+    await resources.click();
+    await expect(dialog.locator('.create-resource-fields')).toBeVisible();
     const geometry = await dialog.evaluate(element => {
       const box = element.getBoundingClientRect();
       const controls = [...element.querySelectorAll('.create-resource-fields input')].map(input => {

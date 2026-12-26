@@ -81,15 +81,13 @@
 /* Each pair shares label, control and helper tracks, including wrapped labels. */
 .create-settings>.create-launch-settings{padding:0}
 .create-launch-settings{display:grid;gap:0;min-width:0}
-.create-launch-settings>.create-settings-section{margin-bottom:20px}
 .create-container-details[open]{padding-bottom:16px}
 .create-settings-section{display:grid;gap:12px;min-width:0}
-.create-launch-settings>.create-settings-section+.create-settings-section{border-top:1px solid var(--ui-border);padding-top:20px}
 .create-settings-section h4{margin:0}
 .create-field-hint,.create-key-status{margin:0;color:var(--ui-subtle);font-size:1rem;font-weight:400;line-height:1.5;overflow-wrap:anywhere}
 .create-field-hint a{color:var(--accent);text-decoration:underline;text-underline-offset:3px}
 .create-display{container-type:inline-size}
-.create-display-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.create-display .create-display-reset{display:inline-flex;align-items:center;justify-self:end;gap:6px;min-height:36px;white-space:normal;text-align:start}
 .create-display-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 16px;min-width:0}
 .create-display-fields>.create-field{grid-row:span 2;grid-template-rows:subgrid;overflow-wrap:anywhere}
 @container (max-width:28rem){
