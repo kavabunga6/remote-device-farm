@@ -9,8 +9,8 @@ import { InputGate, INPUT_MAX_AGE_MS } from './input-gate.mjs';
 import { watchBrokerSocket } from './transport-liveness.mjs';
 import { WebRtcManager } from './webrtc.mjs';
 import { loadRtcConfig } from './rtc-config.mjs';
-import net from 'node:net';
-import { loadConfig, validateProfile } from './config.mjs';
+import { createAdbTunnels } from './adb-tunnels.mjs';
+import { loadConfig } from './config.mjs';
 import { apkTransferError } from './apk-install.mjs';
 import { ControlClient } from './control-ipc.mjs';
 import { AdbClient, runProcess } from './adb.mjs';
@@ -18,8 +18,6 @@ import { EnvTools } from './env-tools.mjs';
 import { AppTransfers, recoverUploadDirectories } from './app-transfer.mjs';
 import { tmpdir } from 'node:os';
 import { ManagedAppium, assertAppiumAndroid } from './managed-appium.mjs';
-import { AdbServerFilter, adbFailure } from './adb-proxy.mjs';
-import { AdbDeviceAuth } from './adb-device-auth.mjs';
 import { ScrcpyStream, StreamManager } from './scrcpy.mjs';
 import { encodeVideoFrame, legacyVideoJson, VIDEO_PROTOCOL } from './video-wire.mjs';
 import { NativeEmulatorStream } from './emulator-native-stream.mjs';
@@ -41,11 +39,9 @@ const adb = new AdbClient();
 const envTools = new EnvTools(adb, { control, emuMode: config.emuConsole });
 const appTransfers = new AppTransfers(adb, { tmpRoot: process.env.AGENT_TRANSFER_DIR || tmpdir() });
 const managedAppium = new ManagedAppium();
-const tunnels = new Map();
 const locks = new Map();
 const startups = new Map();
 const slotReservations = new SlotReservations();
-const MAX_TUNNELS_PER_SESSION = 8;
 let socket;
 let reconnectDelayMs = 1000;
 let heartbeatTimer;
@@ -93,6 +89,9 @@ if (config.usb.enabled) {
 }
 const registry = new ProviderRegistry(providers);
 const emulator = providers[0];
+const tunnels = createAdbTunnels({
+  registry, adb, send, bufferedAmount: () => socket?.bufferedAmount, maxTunnels: config.adbTunnelsPerHost,
+});
 
 function send(message) {
   if (socket?.readyState === WebSocket.OPEN) {
@@ -207,9 +206,7 @@ async function stop(sessionId, options) {
   await rtc.closeSession(sessionId);
   await inputGate.disposeSession(sessionId);
   await streams.dispose(sessionId);
-  for (const [id, tunnel] of tunnels) {
-    if (tunnel.sessionId === sessionId) closeTunnel(id, true);
-  }
+  tunnels.closeSession(sessionId);
   try { await registry.stop(sessionId, options); }
   catch (error) { registry.cleanupFailed(sessionId, error); throw error; }
   return { stopped: true };
@@ -265,7 +262,7 @@ async function handleCommand(message) {
   if (typeof id !== 'string' || id.length > 128) return;
   const startup = message.action === 'start' ? new AbortController() : null;
   if (startup) {
-    if (startups.has(message.sessionId)) { send({ type: 'result', id, ok: false, error: 'Session startup is already pending' }); return; }
+    if (startups.has(message.sessionId)) { send({ type: 'result', id, ok: false, error: diagnostic('agent-control.60d7a872e9') }); return; }
     startups.set(message.sessionId, startup);
   }
   if (['stop', 'kill'].includes(message.action)) startups.get(message.sessionId)?.abort(new Error(agentMessage('agent.1af461dcc07c')));
@@ -282,187 +279,11 @@ async function handleCommand(message) {
     if (transfer) return send({ type: 'result', id, ok: false, ...transfer });
     const code = error.code;
     const exposeCode = typeof code === 'string' && (code.startsWith('input_') || code === 'device_capability_unavailable' || code === 'performance_busy');
-    const detail = error.message || 'Agent command failed';
+    const detail = error.message || diagnostic('main.commandFailed');
     const safeDetail = ['start', 'stop', 'kill'].includes(message.action)
       ? redactDiagnostic(detail, [...Object.values(message.params?.profile?.containerEnv || {}), message.params?.profile?.registryAuth?.password]) : detail;
     send({ type: 'result', id, ok: false, error: safeDetail, ...(exposeCode ? { code } : {}) });
   } finally { if (startup && startups.get(message.sessionId) === startup) startups.delete(message.sessionId); }
-}
-
-function closeTunnel(tunnelId, notify = false) {
-  const tunnel = tunnels.get(tunnelId);
-  if (!tunnel) return;
-  tunnels.delete(tunnelId);
-  clearTimeout(tunnel.authTimer);
-  tunnel.socket?.destroy();
-  if (tunnel.adbPort) runProcess('adb', ['-P', String(tunnel.adbPort), 'kill-server'], { timeoutMs: 5000 }).catch(() => {});
-  if (notify) send({ type: 'tunnel-close', tunnelId });
-}
-
-async function freeLoopbackPort() {
-  return new Promise((resolve, reject) => {
-    const listener = net.createServer();
-    listener.once('error', reject);
-    listener.listen(0, '127.0.0.1', () => {
-      const port = listener.address().port;
-      listener.close((error) => error ? reject(error) : resolve(port));
-    });
-  });
-}
-
-function processTunnelData(tunnelId, tunnel, bytes) {
-  try {
-    if (tunnel.mode === 'device') {
-      for (const chunk of tunnel.auth.fromClient(bytes)) {
-        if (!tunnel.socket || tunnel.socket.destroyed ||
-            tunnel.socket.writableLength + chunk.length > 4 * 1024 * 1024) {
-          throw new Error(diagnostic('main.dc635f2bd1'));
-        }
-        tunnel.socket.write(chunk);
-      }
-      return;
-    }
-    for (const chunk of tunnel.filter.transform(bytes)) {
-      if (!tunnel.socket || tunnel.socket.destroyed ||
-          tunnel.socket.writableLength + chunk.length > 4 * 1024 * 1024) {
-        throw new Error(diagnostic('main.bc283d8723'));
-      }
-      tunnel.socket.write(chunk);
-    }
-    if (tunnel.filter.syntheticResponse) {
-      send({ type: 'tunnel-data', tunnelId, data: tunnel.filter.syntheticResponse.toString('base64') });
-      closeTunnel(tunnelId, true);
-    }
-  } catch (error) {
-    if (tunnel.mode !== 'device') send({ type: 'tunnel-data', tunnelId, data: adbFailure(error.message).toString('base64') });
-    closeTunnel(tunnelId, true);
-  }
-}
-
-async function connectIsolatedAdb(tunnelId, tunnel, port, serial) {
-  tunnel.adbPort = port;
-  const started = await runProcess('adb', ['-P', String(port), 'start-server'], { timeoutMs: 10000 });
-  if (started.exitCode !== 0) throw new Error(started.stderr || diagnostic('main.a9fdf936fa'));
-  let connected = false;
-  for (let attempt = 0; attempt < 15 && tunnels.get(tunnelId) === tunnel; attempt++) {
-    const result = await runProcess('adb', ['-P', String(port), 'connect', serial], { timeoutMs: 5000 }).catch(() => null);
-    if (result?.exitCode === 0 && !/failed|unable|cannot/i.test(result.stdout)) { connected = true; break; }
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-  }
-  if (tunnels.get(tunnelId) !== tunnel) {
-    await runProcess('adb', ['-P', String(port), 'kill-server'], { timeoutMs: 5000 }).catch(() => {});
-    return;
-  }
-  if (!connected) throw new Error(diagnostic('main.3b2aa8195d'));
-}
-
-async function handleTunnelOpen(message) {
-  const { tunnelId, sessionId } = message;
-  if (typeof tunnelId !== 'string' || tunnelId.length > 128 || tunnels.has(tunnelId)) return;
-  const mode = message.mode === 'device' ? 'device' : message.mode === undefined ? 'server' : null;
-  if (!mode) { send({ type: 'tunnel-close', tunnelId }); return; }
-  let session;
-  let target;
-  try {
-    const found = registry.require(sessionId);
-    session = found.session;
-    target = found.provider.tunnelTarget(session);
-    if (!target || (mode === 'device' && !target.deviceTcp)) throw new Error(diagnostic('main.d09ed996af'));
-  } catch { send({ type: 'tunnel-close', tunnelId }); return; }
-  if (tunnels.size >= config.adbTunnelsPerHost ||
-      [...tunnels.values()].filter((entry) => entry.sessionId === sessionId).length >= MAX_TUNNELS_PER_SESSION) {
-    send({ type: 'tunnel-data', tunnelId, data: adbFailure('Too many active ADB tunnels').toString('base64') });
-    send({ type: 'tunnel-close', tunnelId });
-    return;
-  }
-  const tunnel = { sessionId, mode, filter: mode === 'server' ? new AdbServerFilter(target.serial) : null,
-    socket: null, adbPort: null, queue: [], queueSize: 0 };
-  tunnels.set(tunnelId, tunnel);
-  try {
-    if (mode === 'device') {
-      tunnel.auth = new AdbDeviceAuth(await adb.authSigner());
-      if (tunnels.get(tunnelId) !== tunnel) return;
-      tunnel.authTimer = setTimeout(() => {
-        send({ type: 'session-log', sessionId, event: { service: 'agent', severity: 'error',
-          code: 'session.adb_device_auth_failed', message: diagnostic('main.ff44989e5d') } });
-        closeTunnel(tunnelId, true);
-      }, 12_000);
-      tunnel.authTimer.unref();
-      const tcp = net.connect(target.deviceTcp);
-      tcp.setNoDelay(true);
-      tunnel.socket = tcp;
-      tcp.on('connect', () => {
-        for (const bytes of tunnel.queue) {
-          if (tunnels.get(tunnelId) !== tunnel) break;
-          processTunnelData(tunnelId, tunnel, bytes);
-        }
-        tunnel.queue = [];
-        tunnel.queueSize = 0;
-      });
-      tcp.on('data', buffer => {
-        if (socket?.bufferedAmount > 8 * 1024 * 1024) return closeTunnel(tunnelId, true);
-        try {
-          const { toClient, toDevice } = tunnel.auth.fromDevice(buffer);
-          for (const chunk of toDevice) tcp.write(chunk);
-          for (const chunk of toClient) send({ type: 'tunnel-data', tunnelId, data: chunk.toString('base64') });
-          if (tunnel.auth.ready) clearTimeout(tunnel.authTimer);
-        } catch (error) {
-          send({ type: 'session-log', sessionId, event: { service: 'agent', severity: 'error',
-            code: 'session.adb_device_auth_failed', message: redactDiagnostic(error.message) } });
-          closeTunnel(tunnelId, true);
-        }
-      });
-      tcp.on('error', () => closeTunnel(tunnelId, true));
-      tcp.on('close', () => closeTunnel(tunnelId, true));
-      return;
-    }
-    // Emulators get a private adb server per tunnel. USB phones live behind the agent's shared adb server
-    // (it owns the USB interface); AdbServerFilter pins the tunnel to the leased serial.
-    const shared = target.adbServer === 'shared';
-    const port = shared ? 5037 : await freeLoopbackPort();
-    if (!shared) await connectIsolatedAdb(tunnelId, tunnel, port, target.serial);
-    if (tunnels.get(tunnelId) !== tunnel) return;
-    const tcp = net.connect({ host: '127.0.0.1', port });
-    tunnel.socket = tcp;
-    tcp.on('connect', () => {
-      for (const bytes of tunnel.queue) {
-        if (tunnels.get(tunnelId) !== tunnel) break;
-        processTunnelData(tunnelId, tunnel, bytes);
-      }
-      tunnel.queue = [];
-      tunnel.queueSize = 0;
-    });
-    tcp.on('data', (buffer) => {
-      if (socket?.bufferedAmount > 8 * 1024 * 1024) return closeTunnel(tunnelId, true);
-      try {
-        const { toClient, toServer } = tunnel.filter.fromServer(buffer);
-        for (const chunk of toClient) send({ type: 'tunnel-data', tunnelId, data: chunk.toString('base64') });
-        for (const chunk of toServer) tcp.write(chunk);
-      } catch (error) {
-        send({ type: 'tunnel-data', tunnelId, data: adbFailure(error.message).toString('base64') });
-        closeTunnel(tunnelId, true);
-      }
-    });
-    tcp.on('error', () => closeTunnel(tunnelId, true));
-    tcp.on('close', () => closeTunnel(tunnelId, true));
-  } catch (error) {
-    if (mode === 'device') send({ type: 'session-log', sessionId, event: { service: 'agent', severity: 'error',
-      code: 'session.adb_device_auth_failed', message: redactDiagnostic(error.message) } });
-    if (mode !== 'device') send({ type: 'tunnel-data', tunnelId, data: adbFailure(error.message).toString('base64') });
-    closeTunnel(tunnelId, true);
-  }
-}
-
-function handleTunnelData(message) {
-  const tunnel = tunnels.get(message.tunnelId);
-  if (!tunnel || typeof message.data !== 'string' || message.data.length > 180000 ||
-      !/^[A-Za-z0-9+/]*={0,2}$/.test(message.data)) return closeTunnel(message.tunnelId, true);
-  const bytes = Buffer.from(message.data, 'base64');
-  if (!tunnel.socket?.readyState || tunnel.socket.connecting) {
-    tunnel.queueSize += bytes.length;
-    if (tunnel.queueSize > 1024 * 1024) return closeTunnel(message.tunnelId, true);
-    tunnel.queue.push(bytes);
-  } else processTunnelData(message.tunnelId, tunnel, bytes);
 }
 
 function connect() {
@@ -487,9 +308,9 @@ function connect() {
     try { message = JSON.parse(raw.toString('utf8')); } catch { return; }
     if (message.type === 'command') handleCommand(message);
     else if (message.type === 'alert-ack') alerts.delete(String(message.id));
-    else if (message.type === 'tunnel-open') void handleTunnelOpen(message);
-    else if (message.type === 'tunnel-data') handleTunnelData(message);
-    else if (message.type === 'tunnel-close') closeTunnel(message.tunnelId);
+    else if (message.type === 'tunnel-open') void tunnels.open(message);
+    else if (message.type === 'tunnel-data') tunnels.data(message);
+    else if (message.type === 'tunnel-close') tunnels.close(message.tunnelId);
   });
   socket.on('close', () => {
     if (socket !== connection) return;
@@ -497,7 +318,7 @@ function connect() {
     // A replacement broker connection negotiates its own video format.
     for (const [id, mode] of relayMedia) if (mode === VIDEO_PROTOCOL) relayMedia.set(id, true);
     clearInterval(heartbeatTimer);
-    for (const id of [...tunnels.keys()]) closeTunnel(id);
+    tunnels.closeAll();
     void inputGate.disconnect();
     void rtc.closeAll();
     clearTimeout(streamDisconnectTimer);
@@ -522,7 +343,7 @@ async function shutdown() {
   await inputGate.disconnect();
   await rtc.closeAll();
   socket?.close();
-  for (const id of [...tunnels.keys()]) closeTunnel(id);
+  tunnels.closeAll();
   await managedAppium.close();
   await Promise.allSettled([...streams.streams.keys()].map((id) => streams.stop(id)));
   process.exit(0);

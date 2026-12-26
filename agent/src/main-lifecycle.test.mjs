@@ -13,7 +13,7 @@ const connectionCode = source.slice(source.indexOf('function connect() {'), sour
 
 function fixture() {
   const sockets = [], intervals = new Set(), reconnects = [], hellos = [], graceTimers = new Set(), stopped = [], released = [], appiumClosed = [];
-  const traceReleased = [];
+  const traceReleased = [], tunnelsClosed = [];
   class FakeWebSocket extends EventEmitter {
     static OPEN = 1;
     constructor() { super(); this.readyState = 0; sockets.push(this); }
@@ -31,10 +31,11 @@ function fixture() {
     managedAppium: { close: async () => { appiumClosed.push(true); } },
     emulator: { traceCapture: { dispose: () => { traceReleased.push(true); } } },
     inputGate: { disconnect: async () => { released.push(true); } }, rtc: { closeAll: async () => {} },
-    streams: { streams: new Map([['session-1', {}]]), stop: async id => { stopped.push(id); } }, tunnels: new Map(), process: { exit() {} },
+    streams: { streams: new Map([['session-1', {}]]), stop: async id => { stopped.push(id); } },
+    tunnels: { closeAll: () => { tunnelsClosed.push(true); } }, process: { exit() {} },
   });
   vm.runInContext('let socket, heartbeatTimer, streamDisconnectTimer; let reconnectDelayMs = 1000; let closing = false;\n' + connectionCode, context);
-  return { sockets, intervals, reconnects, hellos, graceTimers, stopped, released, appiumClosed, traceReleased, connect: () => vm.runInContext('connect()', context),
+  return { sockets, intervals, reconnects, hellos, graceTimers, stopped, released, appiumClosed, traceReleased, tunnelsClosed, connect: () => vm.runInContext('connect()', context),
     shutdown: () => vm.runInContext('shutdown()', context) };
 }
 
@@ -86,6 +87,7 @@ test('brief broker reconnect releases input immediately but preserves local medi
   broker.sockets[0].close(); await flush();
   assert.equal(broker.released.length, 1);
   assert.equal(broker.traceReleased.length, 1);
+  assert.equal(broker.tunnelsClosed.length, 1);
   assert.deepEqual(broker.stopped, []);
   assert.equal(broker.graceTimers.size, 1);
   broker.reconnects.shift()(); broker.sockets[1].open();

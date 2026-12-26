@@ -1,0 +1,140 @@
+import { diagnostic } from './diagnostics.mjs';
+import { agentMessage } from './messages.mjs';
+import { sessionNetworks } from './docker-networks.mjs';
+import { persistentContainer, verifyDisk } from './virtual-disk.mjs';
+import { containerResources } from './control-host.mjs';
+
+export const validSessionId = (value) => typeof value === 'string' && /^[a-zA-Z0-9-]{8,64}$/.test(value);
+
+export function sessionAttachments(detail, sessionId) {
+  const { management, egress } = sessionNetworks(sessionId);
+  const networks = detail.NetworkSettings?.Networks;
+  if (!networks?.[management] || Object.keys(networks).some(name => name !== management && name !== egress)) return null;
+  return { management, egress, networkEnabled: Boolean(networks[egress]) };
+}
+
+export async function ensureSessionAttachments(docker, sessionId, agentId, attachments) {
+  const network = await docker.ensureNetwork(attachments.management, sessionId, agentId, 'management');
+  if (attachments.networkEnabled) await docker.ensureNetwork(attachments.egress, sessionId, agentId, 'egress');
+  return network;
+}
+
+function pendingCleanup(sessionId, containerId, error) {
+  console.warn(diagnostic('agent-control.896be5ece8', { p0: sessionId, p1: error.message }));
+  return {
+    sessionId, containerId, name: 'rdf-' + sessionId, cpu: 0, memoryMb: 0,
+    networkEnabled: false, cleanupPending: true,
+  };
+}
+
+export function recoveredEntry(sessionId, container, detail, cleanupPending = false) {
+  const name = 'rdf-' + sessionId;
+  return {
+    sessionId, containerId: container.Id, name, serial: name + ':5555',
+    ...containerResources(detail),
+    networkEnabled: Boolean(detail?.NetworkSettings?.Networks?.[sessionNetworks(sessionId).egress]),
+    cleanupPending,
+  };
+}
+
+// A sweep owns its inventory and diagnostics. Concurrent starts, stops and
+// retries use the control process's existing per-session locks.
+export class SessionRecovery {
+  constructor(control, ioContainerId, onLog) {
+    this.control = control;
+    this.agentId = control.config.agentId;
+    this.docker = control.docker;
+    this.ioContainerId = ioContainerId;
+    this.onLog = onLog;
+    this.counts = new Map();
+    this.recovered = [];
+  }
+
+  async run() {
+    const existing = await this.docker.listManaged(this.agentId);
+    for (const item of existing) {
+      const id = item.Labels?.['remote-device-farm.session'];
+      this.counts.set(id, (this.counts.get(id) ?? 0) + 1);
+      // A cached ID would hide duplicate containers from cleanup.
+      this.control.containerIds.delete(id);
+    }
+    for (const container of existing) {
+      const id = container.Labels?.['remote-device-farm.session'];
+      if (validSessionId(id)) await this.control.withSessionLock(id, () => this.restore(container, id));
+    }
+    const seen = new Set(this.recovered.map(entry => entry.sessionId));
+    const networks = await this.docker.listManagedNetworks(this.agentId);
+    const candidates = new Set(networks.map(item => item.Labels?.['remote-device-farm.session']));
+    for (const id of candidates) {
+      if (!validSessionId(id) || seen.has(id)) continue;
+      await this.control.withSessionLock(id, () => this.reconcileNetwork(id));
+    }
+    return this.recovered;
+  }
+
+  async reconcileNetwork(sessionId) {
+    // A start may have created its networks after our first container listing.
+    const late = await this.docker.listManaged(this.agentId, sessionId);
+    if (late.length) {
+      for (const container of late) {
+        if (container.Labels?.['remote-device-farm.session'] !== sessionId) {
+          throw new Error(diagnostic('docker.837d6b37ec'));
+        }
+        await this.restore(container, sessionId);
+      }
+      return;
+    }
+    try {
+      await this.docker.removeSessionNetworks(sessionId, this.agentId, this.ioContainerId);
+    } catch (error) {
+      this.recovered.push(pendingCleanup(sessionId, 'rdf-' + sessionId, error));
+    }
+  }
+
+  async cleanup(sessionId, container, reason) {
+    const { onLog, ioContainerId } = this;
+    console.warn(diagnostic('agent-control.02e08f4710', { p0: sessionId, p1: reason }));
+    try {
+      const emit = event => onLog?.({ ...event, sessionId });
+      await emit({ code: 'session.recovery_cleanup', message: agentMessage('agent.recovery.started', { p0: reason }, 'ru'), severity: 'warning', service: 'agent' });
+      if (container.State !== 'removing') {
+        await this.docker.captureDiagnostics?.(container.Id, sessionId, this.agentId, emit, AbortSignal.timeout(3000));
+      }
+      await this.docker.removeManaged(container.Id, sessionId, this.agentId);
+      await this.docker.removeSessionNetworks(sessionId, this.agentId, ioContainerId);
+      await onLog?.({ sessionId, code: 'session.recovery_cleanup_complete', message: agentMessage('agent.recovery.cleaned', {}, 'ru'), severity: 'info', service: 'agent' });
+    } catch (error) {
+      this.recovered.push(pendingCleanup(sessionId, container.Id, error));
+    }
+  }
+
+  async restore(container, sessionId) {
+    const detail = await this.docker.inspect(container.Id);
+    if ((detail.State?.Status ?? container.State) !== 'running') {
+      return this.cleanup(sessionId, container, diagnostic('agent-control.recoveryNotRunning'));
+    }
+    if (persistentContainer(detail)) {
+      try { await verifyDisk(this.docker, detail, this.agentId); }
+      catch (error) {
+        // Only positive evidence of an unsafe mount permits cleanup.
+        if (!['virtual_device_invalid', 'virtual_device_mount_mismatch', 'virtual_device_volume_mismatch'].includes(error.message)) throw error;
+        return this.cleanup(sessionId, container, error.message);
+      }
+    }
+    const attachments = sessionAttachments(detail, sessionId);
+    if (!attachments) return this.cleanup(sessionId, container, diagnostic('agent-control.recoveryUnexpectedNetworks'));
+    let network;
+    try {
+      network = await ensureSessionAttachments(this.docker, sessionId, this.agentId, attachments);
+    } catch (error) {
+      if (!/Refusing to use unrelated Docker network|unsafe settings/.test(error.message)) throw error;
+      return this.cleanup(sessionId, container, error.message);
+    }
+    // A bad agent endpoint blocks access but never authorizes destruction of Android.
+    await this.docker.connectAgentToManagement(attachments.management, this.ioContainerId, {
+      network, emulator: detail, sessionId, agentId: this.agentId,
+    });
+    if (this.counts.get(sessionId) === 1) this.control.containerIds.set(sessionId, container.Id);
+    this.recovered.push(this.control.entry(sessionId, container, detail));
+  }
+}
