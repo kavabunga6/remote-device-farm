@@ -3879,5 +3879,8 @@
   "vd.invalidDecision": "无法确认你对此会话的选择。",
   "vd.bulkTitle": "结束所有会话？",
   "vd.bulkLoss": "结束所有会话将清除其他临时模拟器上的数据。",
-  "vd.recreate": "此会话将被保存。要启动新会话吗？"
+  "vd.recreate": "此会话将被保存。要启动新会话吗？",
+  "session.recovering": "正在恢复",
+  "session.recoveringHint": "节点正在检查设备连接。设备就绪后，屏幕会自动打开。",
+  "session.savedAfterStop": "会话已保存。你可以在“我的会话”中重新启动它。"
 }

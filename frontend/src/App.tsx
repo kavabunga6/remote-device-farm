@@ -280,7 +280,7 @@ export default function App() {
       });
       inventoryRequest.current += 1;
       setSessions(items => items.flatMap(session => !accepted.has(session.id) ? [session]
-        : accepted.get(session.id) ? [] : [{ ...session, status: 'stopping' as const }]));
+        : accepted.get(session.id) ? [] : [{ ...session, status: 'stopping' as const, recovering: false }]));
       notify({ kind: failed.length ? 'error' : 'info', title: t(failed.length ? 'sessions.bulkReleaseFailed' : 'sessions.bulkReleaseAccepted'),
         message: failed.length ? t('sessions.bulkReleaseSummary', { p0: accepted.size, p1: failed.length })
           : action === 'save' ? undefined : t('sessions.bulkReleaseCleanup', { p0: accepted.size }),
@@ -306,7 +306,7 @@ export default function App() {
       inventoryRequest.current += 1;
       setSessions(items => result.released
         ? items.filter(session => session.id !== action.id)
-        : items.map(session => session.id === action.id ? { ...session, status: 'stopping' } : session));
+        : items.map(session => session.id === action.id ? { ...session, status: 'stopping', recovering: false } : session));
       setConfirm(null);
       const currentRoute = routeFromHash();
       if (currentRoute.page === 'session' && currentRoute.id === action.id) navigate({ page: 'overview' });

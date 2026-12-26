@@ -34,13 +34,13 @@ function validateBuildRequest(request) {
 
 export function validateControlRequest(request) {
   if (!request || typeof request !== 'object' || Array.isArray(request) ||
-      typeof request.op !== 'string' || !['virtualDeviceStatus', 'virtualDeviceDelete', 'hostInfo', 'recover', 'inventory', 'start', 'stop', 'diagnostics', 'containerPerformance', 'setEgress', 'emuConsole', 'networkInspector', 'cameraImage', 'setPolicy', 'apksimBuildStatus', 'apksimBuild', 'emulatorCatalog', 'emulatorCatalogStatus', 'emulatorBuild', 'emulatorCancel', 'emulatorJobs', 'prewarmImage', 'imageCache', 'imageCacheRemove'].includes(request.op)) {
+      typeof request.op !== 'string' || !['virtualDeviceStatus', 'virtualDeviceDelete', 'hostInfo', 'recover', 'verifyRecovery', 'inventory', 'start', 'stop', 'diagnostics', 'containerPerformance', 'setEgress', 'emuConsole', 'networkInspector', 'cameraImage', 'setPolicy', 'apksimBuildStatus', 'apksimBuild', 'emulatorCatalog', 'emulatorCatalogStatus', 'emulatorBuild', 'emulatorCancel', 'emulatorJobs', 'prewarmImage', 'imageCache', 'imageCacheRemove'].includes(request.op)) {
     throw new Error(diagnostic('control-ipc.6b12683987'));
   }
   const fields = {
     imageCache: ['op','protectedRefs'], imageCacheRemove:['op','ids','protectedRefs'],
     virtualDeviceStatus: ['op'], virtualDeviceDelete: ['op', 'virtualDevice', 'confirmId'],
-    hostInfo: ['op'], recover: ['op'], inventory: ['op', 'sessionId'],
+    hostInfo: ['op'], recover: ['op'], verifyRecovery: ['op', 'sessionId', 'containerId'], inventory: ['op', 'sessionId'],
     start: ['op', 'sessionId', 'profile', 'adbPublicKey'],
     stop: ['op', 'sessionId', 'captureDiagnostics'], diagnostics: ['op', 'sessionId'], setEgress: ['op', 'sessionId', 'enabled'],
     containerPerformance: ['op', 'sessionId'],
@@ -53,6 +53,9 @@ export function validateControlRequest(request) {
   }[request.op];
   if (Object.keys(request).some((key) => !fields.includes(key)) ||
       fields.some((key) => key !== 'acknowledged' && key !== 'proxy' && key !== 'captureDiagnostics' && !(request.op === 'inventory' && key === 'sessionId') && !(request.op === 'emulatorJobs' && key === 'jobId') && !Object.hasOwn(request, key))) {
+    throw new Error(diagnostic('control-ipc.6c51bf0621'));
+  }
+  if (request.op === 'verifyRecovery' && (typeof request.containerId !== 'string' || !/^[a-f0-9]{64}$/.test(request.containerId))) {
     throw new Error(diagnostic('control-ipc.6c51bf0621'));
   }
   if (request.op === 'stop' && Object.hasOwn(request, 'captureDiagnostics') && typeof request.captureDiagnostics !== 'boolean') throw new Error(diagnostic('control-ipc.6c51bf0621'));
@@ -168,6 +171,9 @@ export class ControlClient {
   virtualDeviceDelete(virtualDevice, confirmId) { return this.request('virtualDeviceDelete', { virtualDevice, confirmId }, 55_000); }
   hostInfo() { return this.request('hostInfo'); }
   recover(options = {}) { return this.request('recover', {}, 120_000, options); }
+  verifyRecovery(sessionId, containerId, options) {
+    return this.request('verifyRecovery', { sessionId, containerId }, 30_000, options);
+  }
   inventory({ sessionId, ...options } = {}) { return this.request('inventory', { sessionId }, DEFAULT_TIMEOUT_MS, options); }
   start(sessionId, profile, adbPublicKey, onProgress, options = {}) { return this.request('start', { sessionId, profile, adbPublicKey }, 60 * 60_000, { ...options, onProgress }); }
   diagnostics(sessionId, onLog, signal) { return this.request('diagnostics', { sessionId }, 15_000, { onLog, signal }); }

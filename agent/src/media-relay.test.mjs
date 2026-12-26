@@ -7,12 +7,13 @@ const source = await readFile(new URL('./main.mjs', import.meta.url), 'utf8');
 const sendCode = source.slice(source.indexOf('function send(message) {'), source.indexOf('const metrics ='));
 function fixture() {
   const sent = [], requested = [], relayMedia = new Map(), relayNeedsKeyframe = new Set();
-  const socket = { readyState: 1, bufferedAmount: 0, send: raw => sent.push(Buffer.isBuffer(raw) ? raw : JSON.parse(raw)) };
-  const context = vm.createContext({ socket, WebSocket: { OPEN: 1 }, relayMedia, relayNeedsKeyframe,
+  const socket = { readyState: 1, welcomed: true, bufferedAmount: 0, send: raw => sent.push(Buffer.isBuffer(raw) ? raw : JSON.parse(raw)) };
+  const sessions = new Map();
+  const context = vm.createContext({ socket, emulator: { sessions }, WebSocket: { OPEN: 1 }, relayMedia, relayNeedsKeyframe,
     encodeVideoFrame, legacyVideoJson, VIDEO_PROTOCOL,
     streams: { streams: new Map([['s', { requestKeyframe: () => requested.push('s') }]]) } });
   vm.runInContext(sendCode, context);
-  return { sent, requested, relayMedia, socket, send: message => context.send({ sessionId: 's', ...message }) };
+  return { sent, requested, relayMedia, sessions, socket, send: message => context.send({ sessionId: 's', ...message }) };
 }
 
 test('raw scrcpy data defaults to JSON until a binary relay is requested', () => {
@@ -48,4 +49,15 @@ test('broker congestion drops stale media independently of RTC and resumes only 
   f.send({ type: 'video-frame', keyframe: true, data: 'fresh' });
   f.send({ type: 'video-frame', keyframe: false, data: 'next' });
   assert.deepEqual(f.sent.filter(event => event.type === 'video-frame').map(event => event.data), ['fresh', 'next']);
+});
+
+test('reconnect cannot forward stale audio or video before recovery', () => {
+  const f = fixture();
+  f.sessions.set('s', { recoveryPending: true });
+  for (const type of ['frame', 'video-frame', 'audio-frame']) f.send({ type, data: 'old' });
+  f.send({ type: 'audio-frame', codec: 'opus', data: 'old' });
+  assert.equal(f.sent.length, 0);
+  f.sessions.get('s').recoveryPending = false;
+  f.send({ type: 'frame', data: 'new' });
+  assert.equal(f.sent[0].data, 'new');
 });

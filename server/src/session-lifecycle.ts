@@ -25,13 +25,16 @@ export function sessionDeadlines(
   return { idleExpiresAt: idle, expiresAt: hard };
 }
 
-export function withDeadlines(session: Session, policy: LifecyclePolicy): Session {
-  return { ...session, ...sessionDeadlines(session, policy) };
+export function withDeadlines(session: Session, policy: LifecyclePolicy, hub?: Pick<AgentHub, 'hasAgent'>): Session {
+  const recovering = (session.state === 'running' || session.state === 'starting') &&
+    hub?.hasAgent(session.hostId, session.id, session.state === 'starting') === false;
+  return { ...session, ...sessionDeadlines(session, policy), ...(recovering ? { recovering: true } : {}) };
 }
 
 // ADB traffic may keep an otherwise idle Android lease alive. Its absolute
 // lifetime and explicit client lease are hard limits even between reaper scans.
 export function assertAndroidLease(session: Session, now = Date.now()): void {
+  if (session.recovering) throw new ApiError(409, 'session_not_ready', uiMessage('ui.b9683f8115fc', {}, 'en'));
   if (session.leaseExpiresAt != null && !(Date.parse(session.leaseExpiresAt) > now))
     throw new ApiError(409, 'session_lease_expired', uiMessage('ui.612767b028f1', {}, 'en'));
   if (session.expiresAt != null && !(Date.parse(session.expiresAt) > now))

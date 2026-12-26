@@ -3879,5 +3879,8 @@
   "vd.invalidDecision": "Não foi possível confirmar sua escolha para esta sessão.",
   "vd.bulkTitle": "Encerrar todas as sessões?",
   "vd.bulkLoss": "Encerrar todas as sessões apagará os dados dos outros emuladores temporários.",
-  "vd.recreate": "Esta sessão será salva. Iniciar outra?"
+  "vd.recreate": "Esta sessão será salva. Iniciar outra?",
+  "session.recovering": "Recuperando",
+  "session.recoveringHint": "O nó está verificando a conexão com o dispositivo. A tela será aberta automaticamente assim que o dispositivo estiver pronto.",
+  "session.savedAfterStop": "A sessão foi salva. Você pode iniciá-la novamente em Minhas sessões."
 }

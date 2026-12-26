@@ -15,7 +15,7 @@ import { useNotifications } from './notifications';
 import { useSessionInput } from './useSessionInput';
 import { useSessionUploads } from './useSessionUploads';
 import { useSessionDeviceActions } from './useSessionDeviceActions';
-import { SessionStartupProgress } from './SessionStartupProgress';
+import { SessionRecoveryProgress, SessionStartupProgress } from './SessionStartupProgress';
 import { useSessionTouchPreference } from './tools/SessionToolPanels';
 import { ShareControl, SharedBanner } from './ShareControl';
 import { accessOf } from './share-api';
@@ -37,19 +37,22 @@ export function SessionView({ sessionId, initialSession, user, profiles, onBack,
   const { session, sessionError, refresh, busy, recreate, setRecreate, canRecreate, recreateSession,
     toggleRotate, toggleAudio, toggleNetwork, setSession,
   } = useSessionDeviceActions({ sessionId, initialSession, user, onNotFound, onObserved, onUpdated });
-  const isPreparing = !session || session.status === 'starting';
+  const recovering = !!session?.recovering;
+  const isPreparing = !session || session.status === 'starting' || recovering;
+  const isRunning = session?.status === 'running' && !recovering;
+  const availableSession = recovering ? null : session;
   // Shared viewers (access view/control) get no owner tools; the server enforces this too.
   const access = accessOf(session);
   const shared = access === 'view' || access === 'control';
-  const audience = useSessionAudience(session, user);
+  const audience = useSessionAudience(availableSession, user);
   const readOnly = access === 'view' || !can(user, 'sessions.control');
-  const canReadEnvironment = session?.id === sessionId && session.status === 'running' && !shared && can(user, 'sessions.env') && hasCapability(session, 'env');
+  const canReadEnvironment = session?.id === sessionId && isRunning && !shared && can(user, 'sessions.env') && hasCapability(session, 'env');
   const { notify, notifyError } = useNotifications();
 
-  const sessionConsole = useSessionConsole(sessionId, session?.status === 'running', !shared && can(user, 'sessions.console') && hasCapability(session, 'shell'));
+  const sessionConsole = useSessionConsole(sessionId, isRunning, !shared && can(user, 'sessions.console') && hasCapability(session, 'shell'));
   const { catalogOpen, terminalOutputRef } = sessionConsole;
 
-  const { dragging, uploading, fileInputRef, uploadFiles, chooseDeviceFiles, dragEnter, dragOver, dragLeave, dropFiles, resetDrag } = useSessionUploads(sessionId, session, user, shared);
+  const { dragging, uploading, fileInputRef, uploadFiles, chooseDeviceFiles, dragEnter, dragOver, dragLeave, dropFiles, resetDrag } = useSessionUploads(sessionId, availableSession, user, shared);
   const adbControlRef = useRef<SessionAdbControlHandle>(null);
   const audioEnabled = Boolean(session?.audioEnabled);
   const networkEnabled = session?.networkEnabled !== false;
@@ -63,8 +66,11 @@ export function SessionView({ sessionId, initialSession, user, profiles, onBack,
   const [connectionMode, setConnectionMode] = useState<ConnectionMode>('websocket');
   // A static emulator may only produce a single keyframe. Start decoding once
   // the workspace has mounted a canvas to receive it.
-  const stream = useSessionStream(sessionId, audioEnabled, connectionMode, { preparing: isPreparing });
-  const isRunning = session?.status === 'running';
+  const stream = useSessionStream(sessionId, audioEnabled, connectionMode, { preparing: !isRunning });
+  useEffect(() => {
+    // Revalidate promptly on a broken transport, before the next regular poll.
+    if (isRunning && stream.status === 'disconnected') void refresh();
+  }, [isRunning, stream.status, refresh]);
   const canControl = isRunning && !readOnly && stream.inputReady;
   const pointerReady = canControl && stream.status === 'live' && screenShown && tabVisible;
   const landscape = stream.size.width > stream.size.height;
@@ -141,8 +147,8 @@ export function SessionView({ sessionId, initialSession, user, profiles, onBack,
     onSaveLayout={emulated ? layout => saveDeskLayoutTemplate(user.id, layout) : undefined}
     aspect={stream.size.width / Math.max(1, stream.size.height)} aspectPending={stream.status !== 'live'}
     deviceLabel={t('ui.e6033cd72f50')} mode={workspace}
-    heading={{ user, session, sessionId, profileName, isPreparing, shared, deskActive, onBack, onKill: shared ? undefined : onKill,
-      onRelease: !shared && can(user, 'sessions.stop') ? onRelease : undefined, onChange: setSession, onUpdated,
+    heading={{ user, session, sessionId, profileName, shared, deskActive, onBack, onKill: shared ? undefined : onKill,
+      onRelease: !shared && can(user, 'sessions.stop') ? onRelease : undefined, onChange: recovering ? undefined : setSession, onUpdated,
       actions: (canShare || canRecreate) && <>
         {canShare && <ShareControl session={session} user={user} audience={audience} />}
         {canRecreate && (recreate === 'ask' || recreate === 'busy'
@@ -153,7 +159,7 @@ export function SessionView({ sessionId, initialSession, user, profiles, onBack,
         {!isPreparing && <SessionMediaStatus compact={deskActive} showAudio={activeWorkspaceMode === 'tools'} status={stream.status} format={stream.format} transport={stream.transport} streamError={stream.streamError}
           onModeChange={mode => { resetPointer(); setConnectionMode(mode); }} onReconnect={stream.reconnect} metrics={stream.metrics}
           {...audioControl} />}
-        {!shared && <SessionAdbControl ref={adbControlRef} sessionId={sessionId} session={session} user={user} isPreparing={isPreparing} />}
+        {!shared && !recovering && <SessionAdbControl ref={adbControlRef} sessionId={sessionId} session={session} user={user} isPreparing={isPreparing} />}
       </>,
       metadataRows:
         !isPreparing && <>
@@ -182,7 +188,7 @@ export function SessionView({ sessionId, initialSession, user, profiles, onBack,
         {shared && <SharedBanner ownerName={session?.ownerName} mode={access === 'view' ? 'view' : 'control'} />}
         {sessionError && <div className="banner-error" role="alert"><Icon name="alert" size={17} />{localizeText(sessionError)}<button onClick={() => void refresh()}>{t('ui.5189135a6110')}</button></div>}
       </> }}
-    startup={isPreparing && <SessionStartupProgress progress={session?.startupProgress}/>}
+    startup={recovering ? <SessionRecoveryProgress /> : isPreparing && <SessionStartupProgress progress={session?.startupProgress}/>}
     toolIds={androidToolIds} toolTabs={androidToolTabs(session, sessionId, user, shared)}
     renderScreen={() =>
           <div className={'device-screen ' + (landscape ? 'landscape' : 'portrait')}>

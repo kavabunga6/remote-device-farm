@@ -3879,5 +3879,8 @@
   "vd.invalidDecision": "No se pudo confirmar tu elección para esta sesión.",
   "vd.bulkTitle": "¿Finalizar todas las sesiones?",
   "vd.bulkLoss": "Al finalizar todas las sesiones se borrarán los datos de los demás emuladores temporales.",
-  "vd.recreate": "Se guardará esta sesión. ¿Iniciar otra?"
+  "vd.recreate": "Se guardará esta sesión. ¿Iniciar otra?",
+  "session.recovering": "Recuperando",
+  "session.recoveringHint": "El nodo está comprobando la conexión con el dispositivo. La pantalla se abrirá automáticamente cuando el dispositivo esté listo.",
+  "session.savedAfterStop": "Se ha guardado la sesión. Puedes volver a iniciarla en «Mis sesiones»."
 }

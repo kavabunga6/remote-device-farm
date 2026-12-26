@@ -35,14 +35,14 @@ export function useSavedSessions(owner: string | null, sessions: DeviceSession[]
       window.clearInterval(timer);
     };
   }, [owner]);
-  const signature = sessions.map(session => session.id + ':' + session.status).join(',');
+  const signature = sessions.map(session => session.id + ':' + session.status + ':' + !!session.recovering).join(',');
   // Pick up a just-released session without waiting for the next poll.
   useEffect(() => { void task.current?.refresh(); }, [owner, signature]);
   const current = owner && snapshot?.owner === owner ? snapshot : undefined;
   // Teardown can finish before the next /sessions poll. Only a saved
-  // snapshot of this exact run supersedes a stale stopping card.
+  // snapshot of this exact run supersedes a stale stopping or recovering card.
   const stopped = new Set(current?.items.filter(item => item.state === 'off' && item.persistent).map(item => item.requestId));
-  const live = sessions.filter(session => session.status !== 'stopping' || !stopped.has(session.id));
+  const live = sessions.filter(session => !stopped.has(session.id) || (!session.recovering && session.status !== 'stopping'));
   const active = new Set(live.map(session => session.id));
   const items = (current?.items ?? []).filter(item =>
     !active.has(item.requestId ?? '') && !active.has(item.sessionId ?? '') &&
@@ -72,7 +72,7 @@ export function SavedSessionCard({ item, host, onChange, limitReached }: {
     finally { onChange(); setBusy(false); }
   }
 
-  return <SessionCardFrame saved status={pending ? 'starting' : item.state === 'deleting' ? 'stopping' : 'stopped'}
+  return <SessionCardFrame saved recovering={item.recovering} status={pending ? 'starting' : item.state === 'deleting' ? 'stopping' : 'stopped'}
     statusLabel={item.state === 'queued' ? t('ui.b22a2454bd69') : item.state === 'deleting' ? t('vd.deleting') : undefined}
     title={item.name} meta={[item.name !== item.profileName && item.profileName, item.display ? `${item.display.width} × ${item.display.height} · ${item.display.dpi} DPI` : item.model, host?.name].filter(Boolean).join(' · ')}
     identity={'#' + (requestId ?? item.id).slice(0, 8)}>

@@ -48,7 +48,6 @@
   "adb.faee4cda6f": "Use the session ADB tunnel for this command",
   "adb.tunnelLimit": "Too many active ADB tunnels",
   "agent-control.02e08f4710": "Removing unsafe or stopped emulator {p0}: {p1}",
-  "agent-control.1695f69cba": "Existing emulator has unsafe Docker network attachments",
   "agent-control.1af461dcc0": "Session startup cancelled",
   "agent-control.1ca5f20c60": "Expected one running agent I/O container",
   "agent-control.4a4ef4befd": "Previous session cleanup is pending",

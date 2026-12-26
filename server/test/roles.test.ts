@@ -69,7 +69,7 @@ test('roles persist, enforce API grants, preserve external assignments and revok
   };
   const rootCookie=await cookie(root), readerCookie=await cookie(reader);
   const app=express(); app.use(express.json()); installAuditTrail(app,pool);
-  const context=createServerContext(pool,config,auth,undefined,{} as AgentHub);
+  const context=createServerContext(pool,config,auth,undefined,{hasAgent: () => true} as unknown as AgentHub);
   registerAdminRoutes(app,context); registerSessionRoutes(app,context); registerEnvRoutes(app,context);
   app.use((error:unknown,_req:express.Request,res:express.Response,_next:express.NextFunction)=>{
    if(error instanceof ApiError) res.status(error.status).json({code:error.code});

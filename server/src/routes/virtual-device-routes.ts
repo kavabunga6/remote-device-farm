@@ -54,6 +54,8 @@ async function devices(context: ServerContext, user: User, id?: string) {
     hostId: row.active_host ?? row.host_id, persistent: Boolean(row.pinned_image) && row.disk_mode !== 'temporary',
     diskMode: diskMode(row.disk_mode), model: row.launch_options.model ?? null, display: row.launch_options.display,
     state: row.state, sessionId: row.session_id, requestId: row.request_id, queueState: row.queue_state, errorCode: row.error_code,
+    ...(row.session_id && ['starting', 'running'].includes(row.state) &&
+      !context.hub.hasAgent(row.active_host, row.session_id, row.state === 'starting') ? { recovering: true } : {}),
     ...(addresses.has(row.session_id) ? { adbAddress: addresses.get(row.session_id) } : {}),
   }));
 }

@@ -4,7 +4,7 @@ import { NetworkProxyContainer } from './network-proxy-container.mjs';
 import { inspectNetwork } from './network-inspector.mjs';
 import { ImageCache } from './image-cache.mjs';
 import { agentMessage } from './messages.mjs';
-import { deleteDisk, DISK_VERSION, persistentContainer, validateVirtualDevice, verifyDisk } from './virtual-disk.mjs';
+import { deleteDisk, DISK_VERSION, sameDisk, validateVirtualDevice } from './virtual-disk.mjs';
 import { runKeyed } from './keyed-queue.mjs';
 import { EmulatorImageValidator, ImageCheckDeferred } from './emulator-image-validation.mjs';
 import { DockerClient } from './docker.mjs';
@@ -17,7 +17,7 @@ import { SlotReservations } from './capacity.mjs';
 import { progressReporter } from './startup-progress.mjs';
 import { MAX_NODE_SLOTS, assertProfileWithinPolicy, validateNodePolicy } from './node-policy.mjs';
 import * as host from './control-host.mjs';
-import { SessionRecovery, recoveredEntry, sessionAttachments, ensureSessionAttachments, validSessionId } from './session-recovery.mjs';
+import { SessionRecovery, verifyRecovery, recoveredEntry, validSessionId } from './session-recovery.mjs';
 import { verifyArtifact, readAhead } from './control-image-checks.mjs';
 
 export { loadControlConfig } from './control-host.mjs';
@@ -41,7 +41,7 @@ export class AgentControl {
     this.prewarmQueue = Promise.resolve();
     this.sessionLocks = new Map();
     this.busyDisks = new Set();
-    this.containerIds = new Map();
+    this.knownContainers = new Map();
     this.preparing = new Map();
     this.imageValidator = new EmulatorImageValidator({
       docker, agentId: config.agentId, nvidiaXorgModuleDir: config.nvidiaXorgModuleDir, driDevice: config.driDevice,
@@ -90,6 +90,10 @@ export class AgentControl {
       case 'virtualDeviceDelete': return this.withDisk(request.virtualDevice, () => deleteDisk(this.docker, this.config.agentId, request));
       case 'hostInfo': return this.hostInfo();
       case 'recover': return this.recover(onLog);
+      case 'verifyRecovery': return this.withSessionLock(request.sessionId, () => {
+        signal?.throwIfAborted();
+        return verifyRecovery(this, request.sessionId, request.containerId);
+      });
       case 'inventory': return this.inventory(request.sessionId, signal);
       case 'start': {
         if (this.preparing.has(request.sessionId)) throw new Error(diagnostic('agent-control.60d7a872e9'));
@@ -225,7 +229,7 @@ export class AgentControl {
   async sessionContainers(sessionId, signal) {
     // Listing containers also resolves image metadata in dockerd. Boot probes and
     // cancellation already know the immutable ID returned by create or recovery.
-    const id = this.containerIds.get(sessionId);
+    const id = this.knownContainers.get(sessionId)?.id;
     if (id) {
       let detail;
       try { detail = await this.docker.inspect(id, { signal }); }
@@ -272,16 +276,11 @@ export class AgentControl {
     const existing = await this.sessionContainers(sessionId, signal);
     if (existing.length) {
       if (existing.length !== 1 || existing[0].State !== 'running') throw new Error(diagnostic('agent-control.4a4ef4befd'));
-      const detail = await this.docker.inspect(existing[0].Id);
-      if (persistentContainer(detail) !== Boolean(profile.virtualDevice)) throw new Error('virtual_device_mount_mismatch');
-      if (profile.virtualDevice) await verifyDisk(this.docker, detail, this.config.agentId, profile.virtualDevice);
-      const networks = sessionAttachments(detail, sessionId);
-      if (!networks) throw new Error(diagnostic('agent-control.1695f69cba'));
-      await ensureSessionAttachments(this.docker, sessionId, this.config.agentId, networks);
-      await this.docker.connectAgentToManagement(networks.management, await this.ioContainerId());
-      this.containerIds.set(sessionId, existing[0].Id);
+      const verified = await verifyRecovery(this, sessionId, existing[0].Id);
+      if (!sameDisk(verified.virtualDevice, profile.virtualDevice)) throw new Error('virtual_device_mount_mismatch');
+      this.knownContainers.set(sessionId, { id: existing[0].Id, disk: Boolean(verified.virtualDevice) });
       return { containerId: existing[0].Id, ...(profile.virtualDevice ? { existingDisk: true } : {}), name: 'rdf-' + sessionId,
-        networkEnabled: networks.networkEnabled };
+        networkEnabled: verified.networkEnabled };
     }
     if (this.imageCheckFlight) await this.imageCheckFlight.catch(error => { if(error.code === 'image_check_cleanup') throw error; });
     signal?.throwIfAborted();
@@ -304,7 +303,7 @@ export class AgentControl {
         sessionId, agentId: this.config.agentId, selfContainerId: await this.ioContainerId(),
         profile, adbPublicKey, nvidiaXorgModuleDir: this.config.nvidiaXorgModuleDir, driDevice: this.config.driDevice, onLog, signal,
       });
-      this.containerIds.set(sessionId, created.containerId);
+      this.knownContainers.set(sessionId, { id: created.containerId, disk: Boolean(profile.virtualDevice) });
       if (signal?.aborted) {
         await this.stop(sessionId, onLog, false);
         signal.throwIfAborted();
@@ -314,7 +313,7 @@ export class AgentControl {
   }
 
   async stop(sessionId, onLog, captureDiagnostics = true) {
-    const knownId = this.containerIds.get(sessionId);
+    const known = this.knownContainers.get(sessionId);
     const containers = await this.sessionContainers(sessionId);
     for (const container of containers) {
       if (captureDiagnostics && container.State !== 'removing') {
@@ -325,10 +324,15 @@ export class AgentControl {
     }
     onLog?.({ code: 'session.networks_removing', message: agentMessage('agent.cleanup.networks', {}, 'ru'), severity: 'info', service: 'agent' });
     await this.docker.removeSessionNetworks(sessionId, this.config.agentId, await this.ioContainerId());
+    // A retry can see a 404 for the original ID after network cleanup failed.
+    // Disk leases still require a fresh inventory, even when no labels remain.
+    if (known?.disk || containers.some(c => c.Labels?.['remote-device-farm.virtual-device'])) {
+      this.knownContainers.delete(sessionId);
+    }
     if ((await this.sessionContainers(sessionId)).length) throw new Error(agentMessage('agent.e7e47949c94a'));
-    this.containerIds.delete(sessionId);
+    this.knownContainers.delete(sessionId);
     onLog?.({ code: 'session.cleanup_complete', message: agentMessage('agent.cleanup.completed', {}, 'ru'), severity: 'info', service: 'agent' });
-    return { stopped: true, ...(knownId && { removedContainerId: knownId }) };
+    return { stopped: true, ...(known && { removedContainerId: known.id }) };
   }
 
   async setEgress(sessionId, enabled) {

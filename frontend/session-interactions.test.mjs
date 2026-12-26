@@ -324,6 +324,47 @@ test('a retained upload callback cannot submit files for a replaced session', as
   assert.deepEqual(h.calls, []);
 });
 
+test('only a new session poll can reopen controls after recovery, even after late commands and failed polls', async () => {
+  const device = { ...session, ownerId: user.id, deviceKind: 'emulator', status: 'running' };
+  let reply = device;
+  let delay;
+  const hook = await hookHarness('useSessionDeviceActions', {
+    './api': { api: { session: async () => {
+      if (!reply) throw new Error('offline');
+      return reply;
+    } }, ApiError: class extends Error {} },
+    './i18n': { t: key => key }, './launch-preferences': {},
+    './notifications': { useNotifications: () => ({ notifyError: assert.fail }) },
+    './permissions': { can: () => true }, './share-api': { accessOf: () => 'owner' },
+  }, { window: { setInterval: (_, ms) => { delay = ms; return 1; }, clearInterval() {} } });
+  const props = { sessionId: device.id, initialSession: device, user, onObserved() {}, onUpdated() {}, onNotFound: assert.fail };
+  let actions = hook.render(props);
+  let seed = 0x41c;
+  let expected = device;
+  for (let i = 0; i < 256; i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    const event = seed % 7;
+    if (event === 0 || event === 1) {
+      actions.setSession(event === 0 ? device : { ...device, id: 'foreign' });
+      if (!expected.recovering && event === 0) expected = device;
+    } else {
+      reply = event === 2 ? null : event === 3 ? device : { ...device, status: event === 4 ? 'starting' : 'running', recovering: true };
+      await actions.refresh();
+      if (reply) expected = reply;
+    }
+    actions = hook.render(props);
+    assert.deepEqual(actions.session, expected);
+    assert.equal(actions.canRecreate, !expected.recovering);
+    assert.equal(delay, expected.recovering ? 1000 : 5000);
+    if (expected.recovering) {
+      await actions.toggleRotate(false);
+      await actions.toggleNetwork();
+      await actions.toggleAudio(assert.fail);
+    }
+  }
+  hook.unmount();
+});
+
 test('device actions keep refresh single-flight and ignore a mutation completed after unmount', async () => {
   const observed = [], updated = [], errors = [], requests = [];
   let resolveSession, resolveRotate;

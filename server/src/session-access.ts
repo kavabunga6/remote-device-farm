@@ -28,7 +28,7 @@ export function hideOwnerData(session: Session): Session {
     createdAt: session.createdAt, startedAt: session.startedAt, endedAt: session.endedAt,
     lastActivityAt: session.lastActivityAt, idleExpiresAt: session.idleExpiresAt,
     expiresAt: session.expiresAt, leaseExpiresAt: session.leaseExpiresAt,
-    startupProgress: session.startupProgress,
+    startupProgress: session.startupProgress, ...(session.recovering ? { recovering: true } : {}),
     adbKeyId: null, containerId: null, deviceId: null, error: null, hostId: '', profileId: '',
     gpuMode: null, launchImage: null, launchMemoryMb: null,
   };
@@ -52,7 +52,7 @@ export async function accessibleSession(
   if (need === 'view' && hasPermission(auth.user, 'sessions.viewAll') && isUuid(id)) {
     const result = await server.pool.query(`${server.sessionQuery} WHERE s.id=$1${active ? " AND s.state IN ('starting','running')" : ''}`, [id]);
     if (result.rows[0]) {
-      const session = withDeadlines(sessionJson(result.rows[0]), server.policy);
+      const session = withDeadlines(sessionJson(result.rows[0]), server.policy, server.hub);
       if (active) assertAndroidLease(session);
       if (shouldRecordAdminAccess(auth.user.id, id, Date.now(), sharedAccessSeen)) await recordAuditEvent(server.pool, { action: 'session.admin_access', actor: auth.user, targetType: 'session', targetId: id });
       return { session, hostId: session.hostId, access: 'view', grantId: null, grantExpiresAt: null };
@@ -72,7 +72,7 @@ export async function accessibleSession(
   if (!modeAllows(access, need)) throw notFound();
   const result = await server.pool.query(`${server.sessionQuery} WHERE s.id=$1 AND s.state IN ('starting','running')`, [id]);
   if (!result.rows[0]) throw notFound();
-  const privateSession = withDeadlines(sessionJson(result.rows[0]), server.policy);
+  const privateSession = withDeadlines(sessionJson(result.rows[0]), server.policy, server.hub);
   if (active) assertAndroidLease(privateSession);
   const session = hideOwnerData(privateSession);
   if (shouldRecordAdminAccess(auth.user.id, session.id, Date.now(), sharedAccessSeen)) {

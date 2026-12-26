@@ -1,3 +1,4 @@
+import { sameDisk } from '../virtual-disk.mjs';
 import { redactDiagnostic } from '../session-diagnostics.mjs';
 import { agentMessage } from '../messages.mjs';
 // Routes agent commands to the provider that owns the session. This is the only place that knows several
@@ -35,7 +36,8 @@ export class ProviderRegistry {
       const current = existing.sessions.get(sessionId);
       if (current.cleanupPending) throw new Error(agentMessage('agent.2162454b0b76'));
       if (current.startupPending) throw new Error(agentMessage('agent.eb3597029ef9'));
-      if (params?.kind !== undefined && params.kind !== existing.kind) {
+      if ((params?.kind !== undefined && params.kind !== existing.kind) ||
+          (existing.kind === 'emulator' && !sameDisk(current.virtualDevice, params?.profile?.virtualDevice))) {
         throw Object.assign(new Error(agentMessage('agent.5c9e04a77662')), { code: 'device_session_conflict' });
       }
       return existing.describe(current);
@@ -43,7 +45,12 @@ export class ProviderRegistry {
     return this.get(params?.kind ?? this.defaultKind).start(sessionId, params, options);
   }
 
-  async stop(sessionId, options) { await this.owner(sessionId)?.stop(sessionId, options); }
+  async stop(sessionId, options) {
+    // A restart can erase the I/O process's reservation while a Docker mutation
+    // is still in flight. Acknowledge only after the control lock and cleanup.
+    const provider = this.owner(sessionId) ?? this.providers.get(this.defaultKind);
+    await provider?.stop(sessionId, options);
+  }
 
   execute(action, sessionId, params) {
     const { provider, session } = this.require(sessionId);

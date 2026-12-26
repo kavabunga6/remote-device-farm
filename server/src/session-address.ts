@@ -14,7 +14,7 @@ export async function sessionAddresses(context: ServerContext, user: User, ids: 
      AND (s.lease_expires_at IS NULL OR s.lease_expires_at>now())
      AND ($3::integer <= 0 OR s.created_at > now() - make_interval(hours => $3::integer))`, [ids, user.id, context.config.maxSessionHours ?? 0]);
   for (const row of rows) {
-    if (isAdbPortInRange(ports, Number(row.port)) && context.hub.hasAgent(row.host_id)) {
+    if (isAdbPortInRange(ports, Number(row.port)) && context.hub.hasAgent(row.host_id, row.id)) {
       const host = ports.host.includes(':') && !ports.host.startsWith('[') ? '[' + ports.host + ']' : ports.host;
       addresses.set(row.id, host + ':' + row.port);
     }

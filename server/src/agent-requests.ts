@@ -3,6 +3,10 @@ import { randomUUID } from 'node:crypto';
 import type WebSocket from 'ws';
 import type { StartupStage } from './startup-progress.js';
 
+// The broker is draining. The node can still be completing a durable start.
+export class StartUnconfirmed extends Error {}
+export class BrokerShutdown extends StartUnconfirmed {}
+
 export type PendingAgentRequest = {
   ws: WebSocket; hostId: string; sessionId: string; action: string;
   progressWrittenAt?: number; progressStage?: StartupStage;
@@ -21,6 +25,12 @@ export class AgentRequests {
   get(id: string) { return this.entries.get(id); }
   values() { return this.entries.values(); }
   [Symbol.iterator]() { return this.entries[Symbol.iterator](); }
+  hasAction(sessionId: string, ...actions: string[]): boolean {
+    for (const entry of this.entries.values()) {
+      if (entry.sessionId === sessionId && actions.includes(entry.action)) return true;
+    }
+    return false;
+  }
   take(id: string) {
     const entry = this.entries.get(id);
     if (entry) {

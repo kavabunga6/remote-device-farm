@@ -5,6 +5,7 @@ import { PageBoundary } from './FeatureBoundary';
 import type { DeviceSession, Host, Profile } from './api';
 import { Icon } from './icons';
 import { adminSections, type AdminSection } from './admin-navigation';
+import { SessionStatusBadge } from './SessionStatusBadge';
 import { DeviceInventory } from './DeviceInventory';
 
 const NodeManagement = lazy(() => import('./NodeManagement').then(module => ({ default: module.NodeManagement })));
@@ -15,7 +16,6 @@ const ServerSettings = lazy(() => import('./ServerSettings').then(module => ({ d
 const AdminOps = lazy(() => import('./AdminOps').then(module => ({ default: module.AdminOps })));
 const AdminJournal = lazy(() => import('./AdminJournal').then(module => ({ default: module.AdminJournal })));
 
-const statusLabels = { get starting() { return t('ui.a207dbeaf97a'); }, get running() { return t('ui.0232a305412b'); }, get stopping() { return t('ui.546ea337315e'); }, get stopped() { return t('ui.39e74d43c11a'); }, get error() { return t('ui.bf22dfeeba8b'); } };
 const dateLabel = (date: string) => new Intl.DateTimeFormat(getLocale(), { dateStyle: 'short', timeStyle: 'short' }).format(new Date(date));
 
 type Props = {
@@ -44,7 +44,7 @@ function Sessions({ hosts, profiles, sessions, onOpen, onKill }: Pick<Props, 'ho
         <td data-label={t('ui.e26fad285382')}>{session.ownerName || session.ownerId || '—'}</td>
         <td data-label={t('ui.e77a383ee52d')}>{hostName(session)}</td>
         <td data-label={t('ui.0a39fbc65169')}>{dateLabel(session.createdAt)}</td>
-        <td data-label={t('ui.225077c6d479')}><span className={'status-badge status-' + session.status}><span className="status-dot" />{statusLabels[session.status]}</span></td>
+        <td data-label={t('ui.225077c6d479')}><SessionStatusBadge status={session.status} recovering={session.recovering} /></td>
         <td data-label={t('ui.cad123465b9e')}><div className="row-actions">{session.status === 'error' && <a className="text-button card-secondary-action" href={'#/admin/journal?tab=logs&host=' + encodeURIComponent(session.hostId)}>{t('ui.0eaba72ab999')}</a>}{can('sessions.manageAll') && <button className="text-button danger-text card-secondary-action" type="button" onClick={() => onKill(session.id)} disabled={session.status === 'stopped'}>{t('ui.0444e74d7ca8')}</button>}</div></td>
       </tr>)}
     </tbody></table></div> : <div className="admin-empty"><Icon name={sessions.length ? 'search' : 'phone'} size={26} /><div><h3>{sessions.length ? t('ui.480fae1c4bc9') : t('ui.e2679b63a587')}</h3><p>{sessions.length ? t('ui.a8fab9f8470e') : t('ui.4538b9331b40')}</p></div></div>}

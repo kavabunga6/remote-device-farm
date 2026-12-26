@@ -1,11 +1,11 @@
-import { discardStoppedDisk, forgetDiscardedDisk, temporaryDisk } from './session-disk-release.js';
+import { expireStartup, releaseLease } from './session-release.js';
 import { DEFAULT_ADB_LIMITS, negotiatedTunnelLimit, type AdbLimits } from './adb-limits.js';
 import { decodeVideoFrame } from '../../agent/src/video-wire.mjs';
 import { diagnostic } from './diagnostics.js';
 import { AgentStreams } from './agent-streams.js';
 import { AgentMedia } from './agent-media.js';
-import { AgentRequests } from './agent-requests.js';
-import { ApiError } from './http-common.js';
+import { AgentRequests, BrokerShutdown, StartUnconfirmed } from './agent-requests.js';
+import { ApiError, isUuid } from './http-common.js';
 import { acceptAgentResult } from './agent-result.js';
 import { uiMessage } from './messages.js';
 import { emitServiceLog, sessionLog } from './service-log.js';
@@ -13,15 +13,15 @@ import type { InputMetadata } from './stream-input.js';
 import type { Socket } from 'node:net';
 import WebSocket from 'ws';
 import type { Pool } from 'pg';
-import { transaction } from './db.js';
+import { registerHost, recordHeartbeat } from './agent-host.js';
 import { desiredNodePolicy } from './node-policy.js';
-import { notifyUser } from './notifications.js';
 import { cleanAgentMetrics } from './agent-report.js';
 import { START_CANCEL_TIMEOUT_MS } from './startup-progress.js';
 import { liveAgent, AGENT_TIMEOUT_MS, type AgentLink } from './agent-link.js';
 import { AgentDevices } from './agent-devices.js';
 import { AgentDiagnostics } from './agent-diagnostics.js';
 import { AgentPolicy } from './agent-policy.js';
+import { confirmedDiskStart } from './recovery-identity.js';
 import { AgentSessionRecovery } from './agent-session-recovery.js';
 import { AgentTunnels } from './agent-tunnels.js';
 
@@ -31,7 +31,8 @@ export class AgentHub {
   private readonly agents = new Map<string, AgentLink>();
   private readonly connecting = new Map<string, WebSocket>();
   private readonly pending = new AgentRequests();
-  private readonly locallyStartedSessions = new Set<string>();
+  // Keep cancelled starts bound to their original diagnostics until the lease is released.
+  private readonly locallyStartedSessions = new Map<string, 'active' | 'stopping'>();
   private readonly cancellationInFlight = new Set<string>();
   private readonly cleanupQueues = new Map<string, { active: number; waiting: Array<() => void> }>();
   private readonly sessionClosedListeners = new Set<(sessionId: string) => void>();
@@ -80,7 +81,7 @@ export class AgentHub {
     this.agentSockets.clear();
     this.agents.clear();
     this.connecting.clear();
-    this.pending.rejectWhere(() => true, new Error(diagnostic('agent.da4390b715')));
+    this.pending.rejectWhere(() => true, new BrokerShutdown(diagnostic('agent.da4390b715')));
     this.streams.dispose();
     this.tunnels.dispose(sockets);
     this.sessionClosedListeners.clear();
@@ -157,27 +158,20 @@ export class AgentHub {
       ws.close(1008, diagnostic('agent.link.invalid_hello')); return;
     }
     const existing = this.agents.get(hostId);
-    if (existing && existing.ws !== ws) existing.ws.close(1012, diagnostic('agent.link.replaced'));
+    if (existing && existing.ws !== ws) {
+      existing.ws.close(1012, diagnostic('agent.link.replaced'));
+      for (const id of existing.readySessions) this.closeSessionChannels(id);
+    }
     const metrics = cleanAgentMetrics(message.metrics);
     const policyVersion = message.policyVersion === 1 ? 1 : 0;
-    await transaction(this.pool, async client => {
-      await client.query(
-        `INSERT INTO hosts(id,name,status,slots,metrics,last_seen_at,agent_policy_version,applied_policy_revision) VALUES($1,$2,'online',$3,$4,now(),$5,-1)
-         ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name,status='online',slots=EXCLUDED.slots,metrics=EXCLUDED.metrics,last_seen_at=now(),agent_policy_version=EXCLUDED.agent_policy_version,applied_policy_revision=-1`,
-        [hostId, name, policyVersion ? 0 : slots, metrics, policyVersion],
-      );
-      await client.query(
-        `INSERT INTO host_slots(host_id,slot_index)
-         SELECT $1, generate_series(0,$2-1) ON CONFLICT DO NOTHING`,
-        [hostId, policyVersion ? 0 : slots],
-      );
-    });
+    await registerHost(this.pool, hostId, name, policyVersion ? 0 : slots, metrics, policyVersion);
     const currentHello = () => !this.stopped && !(ws.readyState >= WebSocket.CLOSING) && this.connecting.get(hostId) === ws;
     if (!currentHello()) return;
     await this.devices.storeDevices(hostId, message.providers);
     if (!currentHello()) return;
     const tunnelLimit = negotiatedTunnelLimit(this.adbLimits, message.adbTunnelsPerHost);
     const link = { ws, hostId, lastHeartbeat: Date.now(), policyVersion, tunnelLimit,
+      readySessions: new Set<string>(), recoveringStarts: new Set<string>(), revokedInInventory: new Set<string>(),
       preparingSessions: new Set<string>(), missingSessions: new Set<string>() };
     this.agents.set(hostId, link);
     const inventory = this.recovery.beginInventory(link);
@@ -210,16 +204,7 @@ export class AgentHub {
     await this.devices.storeDevices(link.hostId, message.providers);
     if (!inventory.current()) return;
     const revision = Number(message.policyRevision);
-    const hostRow = await transaction(this.pool, async client => {
-      const updated = await client.query(
-        `UPDATE hosts SET status='online',
-         slots=CASE WHEN NOT $4::boolean THEN $2 ELSE slots END,
-         metrics=$3,last_seen_at=now() WHERE id=$1 RETURNING *`,
-        [link.hostId, slots, metrics, link.policyVersion === 1],
-      );
-      await client.query(`INSERT INTO host_slots(host_id,slot_index) SELECT $1, generate_series(0,$2-1) ON CONFLICT DO NOTHING`, [link.hostId, Number(updated.rows[0]?.slots ?? 0)]);
-      return updated.rows[0] as Record<string, unknown> | undefined;
-    });
+    const hostRow = await recordHeartbeat(this.pool, link, slots, metrics);
     if (!inventory.current()) return;
     if (link.policyVersion && hostRow) {
       const desired = desiredNodePolicy(hostRow);
@@ -256,18 +241,32 @@ export class AgentHub {
   }
 
   async command(hostId: string, sessionId: string, action: string, params: Record<string, unknown>, timeoutMs = 30_000, input?: InputMetadata, signal?: AbortSignal): Promise<Record<string, unknown>> {
-    if (this.stopped) throw new Error(diagnostic('agent.da4390b715'));
+    if (this.stopped) throw new BrokerShutdown(diagnostic('agent.da4390b715'));
     const agent = this.agents.get(hostId);
     if (!liveAgent(agent)) throw new ApiError(503, 'agent_offline', uiMessage('api.agent_offline'));
-    if (action === 'start' && (params.profile as Record<string, unknown> | undefined)?.virtualDevice && !this.diskAgents.has(agent)) {
+    const disk = action === 'start' ? (params.profile as Record<string, unknown> | undefined)?.virtualDevice : undefined;
+    if (disk && !this.diskAgents.has(agent)) {
       throw new ApiError(409, 'virtual_device_conflict', uiMessage('vd.incompatible'));
     }
-    if (action === 'start') this.locallyStartedSessions.add(sessionId);
-    return this.pending.request({ ws: agent.ws, hostId, sessionId, action }, timeoutMs, (id, fail) => {
+    if (action === 'start') this.locallyStartedSessions.set(sessionId, 'active');
+    else if (sessionId !== hostId && isUuid(sessionId) && action !== 'stop' && action !== 'kill' && !agent.readySessions.has(sessionId)) {
+      throw new ApiError(409, 'session_not_ready', uiMessage('ui.b9683f8115fc', {}, 'en'));
+    }
+    const result = await this.pending.request({ ws: agent.ws, hostId, sessionId, action }, timeoutMs, (id, fail) => {
       agent.ws.send(JSON.stringify({ type: 'command', id, sessionId, action, params, ...(input ? { input } : {}) }),
         error => { if (error) fail(error); });
     }, signal);
+    if (disk && !confirmedDiskStart(disk, result)) {
+      throw new StartUnconfirmed(uiMessage('ui.b9683f8115fc', {}, 'en'));
+    }
+    if (action === 'start' && this.agents.get(hostId) === agent &&
+        this.locallyStartedSessions.get(sessionId) === 'active' && !this.cancellationInFlight.has(sessionId)) {
+      agent.readySessions.add(sessionId);
+      agent.recoveringStarts.delete(sessionId);
+    }
+    return result;
   }
+
   supportsNodePolicy(hostId: string): boolean {
     return this.policy.supportsNodePolicy(hostId);
   }
@@ -276,8 +275,9 @@ export class AgentHub {
     return this.policy.applyHostPolicy(hostId);
   }
 
-  hasAgent(hostId: string): boolean {
-    return liveAgent(this.agents.get(hostId));
+  hasAgent(hostId: string, sessionId?: string, starting = false): boolean {
+    const link = this.agents.get(hostId);
+    return liveAgent(link) && (!sessionId || (starting ? !link.recoveringStarts.has(sessionId) : link.readySessions.has(sessionId)));
   }
 
   disconnectHost(hostId: string): void {
@@ -300,7 +300,9 @@ export class AgentHub {
     if (!this.stopped) this.sessionClosedListeners.add(listener);
     return () => { this.sessionClosedListeners.delete(listener); };
   }
+
   addDeviceTunnel(sessionId: string, hostId: string, socket: Socket, initial: Buffer): boolean {
+    if (isUuid(sessionId) && !this.hasAgent(hostId, sessionId)) return false;
     return this.tunnels.addDeviceTunnel(sessionId, hostId, socket, initial);
   }
 
@@ -309,6 +311,7 @@ export class AgentHub {
   }
 
   addTunnel(sessionId: string, hostId: string, socket: WebSocket): void {
+    if (isUuid(sessionId) && !this.hasAgent(hostId, sessionId)) { socket.close(1013); return; }
     this.tunnels.addTunnel(sessionId, hostId, socket);
   }
 
@@ -322,31 +325,21 @@ export class AgentHub {
   }
 
   async releaseSession(sessionId: string, expectedState?: 'running', currentInventory?: () => boolean): Promise<void> {
-    const discarded = expectedState ? undefined : await discardStoppedDisk(this.pool, this, sessionId);
-    const released = await transaction(this.pool, async client => {
-      if (discarded) await forgetDiscardedDisk(client, discarded);
-      if (expectedState) {
-        // A heartbeat snapshot may predate an accepted stop. Missing inventory
-        // must not release a now-stopping lease without teardown confirmation.
-        const current = await client.query('SELECT * FROM sessions WHERE id=$1 AND state=$2 FOR UPDATE', [sessionId, expectedState]);
-        if (!current.rowCount || (currentInventory && !currentInventory())) return false;
-        if (temporaryDisk(current.rows[0].disk_mode)) {
-          // A missing container is not proof its volume has gone. Reconcile
-          // through the normal confirmed stop on the next heartbeat.
-          await client.query("UPDATE sessions SET state='stopping' WHERE id=$1", [sessionId]);
-          return false;
-        }
-      }
-      await client.query('UPDATE host_slots SET session_id=NULL WHERE session_id=$1', [sessionId]);
-      // ADB leases and one-time tokens cascade from the session row.
-      const deleted = await client.query('DELETE FROM sessions WHERE id=$1 RETURNING host_id', [sessionId]);
-      return deleted.rows[0]?.host_id || false;
-    });
-    if (!released) return;
-    if (expectedState) await sessionLog(this.pool, String(released), sessionId, 'session.container_missing', uiMessage('ui.69004b7318ca'), 'error');
-    await sessionLog(this.pool, String(released), sessionId, 'session.released', uiMessage('ui.26c3d9e2e40d'));
-    this.locallyStartedSessions.delete(sessionId);
+    const released = await releaseLease(this.pool, this, sessionId, expectedState, currentInventory);
+    if (released) this.forgetSession(released, sessionId);
+  }
+
+  private revokeSession(hostId: string, sessionId: string): void {
+    const link = this.agents.get(hostId);
+    link?.revokedInInventory.add(sessionId);
+    link?.readySessions.delete(sessionId);
+    link?.recoveringStarts.delete(sessionId);
     this.closeSessionChannels(sessionId);
+  }
+
+  private forgetSession(hostId: string, sessionId: string): void {
+    this.locallyStartedSessions.delete(sessionId);
+    this.revokeSession(hostId, sessionId);
   }
 
   // The caller has durably marked the lease stopping. Cleanup belongs to the
@@ -368,9 +361,10 @@ export class AgentHub {
 
   scheduleSessionCleanup(hostId: string, sessionId: string, cleanup: () => Promise<void>): Promise<void> | undefined {
     if (this.stopped || this.cancellationInFlight.has(sessionId) ||
-        [...this.pending.values()].some(item => item.sessionId === sessionId && ['stop', 'kill'].includes(item.action))) return;
+        this.pending.hasAction(sessionId, 'stop', 'kill')) return;
     this.cancellationInFlight.add(sessionId);
-    this.closeSessionChannels(sessionId);
+    if (this.locallyStartedSessions.has(sessionId)) this.locallyStartedSessions.set(sessionId, 'stopping');
+    this.revokeSession(hostId, sessionId);
     // Revoke immediately. Slow stop/kill RPCs share a per-host budget across
     // explicit stops, expired leases and reconciliation after reconnect.
     const queue = this.cleanupQueues.get(hostId) ?? { active: 0, waiting: [] };
@@ -396,29 +390,8 @@ export class AgentHub {
   private async releaseStaleStartingSession(sessionId: string): Promise<void> {
     // Reserve preparation slots until their persisted start deadline plus one minute.
     // Pending RPCs also cover reconnects while the control worker continues its build.
-    if (this.recovery.hasPendingStart(sessionId)) return;
-    const released = await transaction(this.pool, async client => {
-      const result = await client.query(
-        "SELECT id,host_id,owner_user_id,startup_deadline_at FROM sessions WHERE id=$1 AND state='starting' " +
-        "AND COALESCE(startup_deadline_at,created_at + interval '15 minutes') <= now() - interval '1 minute' FOR UPDATE",
-        [sessionId],
-      );
-      if (!result.rowCount) return null;
-      const row = result.rows[0];
-      if (row.startup_deadline_at) {
-        await client.query("UPDATE sessions SET state='stopping',error=$2 WHERE id=$1", [sessionId, uiMessage('ui.aa2682d7d1fa')]);
-        return row;
-      }
-      await client.query('UPDATE host_slots SET session_id=NULL WHERE session_id=$1', [sessionId]);
-      await client.query('DELETE FROM sessions WHERE id=$1', [sessionId]);
-      return true;
-    });
-    if (released === true) { this.locallyStartedSessions.delete(sessionId); this.closeSessionChannels(sessionId); }
-    else if (released) {
-      await sessionLog(this.pool, String(released.host_id), sessionId, 'session.start_timeout', uiMessage('ui.d47594e8d152'), 'error');
-      await notifyUser(this.pool, String(released.owner_user_id), { kind: 'session.failed', title: uiMessage('ui.49137ce3f979'), body: uiMessage('ui.8185909700d0'), sessionId });
-      this.stopSession(String(released.host_id), sessionId, true);
-    }
+    const released = await expireStartup(this.pool, this, sessionId);
+    if (released) this.forgetSession(released, sessionId);
   }
 
   private async agentClosed(link: AgentLink): Promise<void> {
@@ -437,6 +410,7 @@ export class AgentHub {
       this.closeSessionChannels(row.id);
     }
   }
+
   private flushMaintenanceLogs(hostId: string): Promise<void> {
     return this.logs.flushMaintenanceLogs(hostId);
   }

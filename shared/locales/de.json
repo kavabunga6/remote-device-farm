@@ -3879,5 +3879,8 @@
   "vd.invalidDecision": "Ihre Auswahl für diese Sitzung konnte nicht bestätigt werden.",
   "vd.bulkTitle": "Alle Sitzungen beenden?",
   "vd.bulkLoss": "Wenn Sie alle Sitzungen beenden, werden die Daten der übrigen temporären Emulatoren gelöscht.",
-  "vd.recreate": "Diese Sitzung wird gespeichert. Eine neue starten?"
+  "vd.recreate": "Diese Sitzung wird gespeichert. Eine neue starten?",
+  "session.recovering": "Wiederherstellung",
+  "session.recoveringHint": "Der Knoten prüft die Verbindung zum Gerät. Die Bildschirmansicht öffnet sich automatisch, sobald das Gerät bereit ist.",
+  "session.savedAfterStop": "Die Sitzung wurde gespeichert. Sie können sie unter „Meine Sitzungen“ erneut starten."
 }

@@ -15522,5 +15522,17 @@
   "vd.recreate": {
     "ru": "Сессия сохранится. Запустить новую?",
     "en": "This session will be saved. Start a new one?"
+  },
+  "session.recovering": {
+    "ru": "Восстановление",
+    "en": "Recovering"
+  },
+  "session.recoveringHint": {
+    "ru": "Узел проверяет подключение к устройству. Экран откроется автоматически, когда устройство будет готово.",
+    "en": "The node is checking the device connection. The screen will open automatically when the device is ready."
+  },
+  "session.savedAfterStop": {
+    "ru": "Сессия сохранена. Запустите её снова в разделе «Мои сессии».",
+    "en": "Your session was saved. You can start it again under My sessions."
   }
 }

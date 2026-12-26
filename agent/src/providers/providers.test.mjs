@@ -360,7 +360,8 @@ test('emulator provider routes build cancellation by job ID without touching ses
 
 test('a recovered Android reaches ready and emits diagnostics when its boot probe completes', async () => {
   const emu = new EmulatorProvider({
-    control: { recover: async () => [{ sessionId: 'recovered-session', containerId: 'container', name: 'rdf-recovered-session' }] },
+    control: { recover: async () => [{ sessionId: 'recovered-session', containerId: 'container', name: 'rdf-recovered-session' }],
+      inventory: async () => [{ containerId: 'container', running: true }] },
     adb: { connect: async () => {}, run: async () => ({ exitCode: 0, stdout: '1\n' }) },
     streams: noop, appTransfers: noop, envTools: noop, slotReservations: noop,
     metrics: async () => ({}), config: { slots: 1 },

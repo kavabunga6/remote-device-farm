@@ -1,3 +1,4 @@
+import { canResume, diskBindings, type LeaseRecord } from './recovery-identity.js';
 import type { AgentRequests } from './agent-requests.js';
 import { uiMessage } from './messages.js';
 import { sessionLog } from './service-log.js';
@@ -19,7 +20,7 @@ export class AgentSessionRecovery {
     private readonly pool: Pool,
     private readonly agents: ReadonlyMap<string, AgentLink>,
     private readonly pending: AgentRequests,
-    private readonly hub: Pick<AgentHub, 'releaseSession' | 'stopSession' | 'command' | 'refreshStream'>,
+    private readonly hub: Pick<AgentHub, 'releaseSession' | 'stopSession' | 'command' | 'refreshStream' | 'closeSessionChannels'>,
     private readonly releaseStaleStartingSession: (id: string) => Promise<void>,
     private readonly trackAgentTask: (task: Promise<void>) => void,
   ) {}
@@ -27,6 +28,7 @@ export class AgentSessionRecovery {
   beginInventory(link: AgentLink): Inventory {
     // Snapshots precede asynchronous log/DB writes and can even predate a
     // successful start. Only consecutive omissions on this connection count.
+    link.revokedInInventory.clear();
     const previous = link.missingSessions;
     const missing = link.missingSessions = new Set<string>();
     const current = () => this.agents.get(link.hostId) === link && link.missingSessions === missing &&
@@ -48,45 +50,48 @@ export class AgentSessionRecovery {
       return;
     }
     const reported = parseActiveSessions(activeSessions);
-    const previouslyPreparing = link.preparingSessions;
+    const complete = reported.size === activeSessions.length;
     link.preparingSessions = new Set([...reported].filter(([, item]) => item.preparing).map(([id]) => id));
-    const known = await this.pool.query(`SELECT id,state FROM sessions WHERE host_id=$1 AND state IN ('starting','running','stopping')`, [hostId]);
+    const known = await this.pool.query<LeaseRecord>(
+      `SELECT * FROM sessions WHERE host_id=$1 AND state IN ('starting','running','stopping')`, [hostId]);
+    const disks = await diskBindings(this.pool, hostId, known.rows);
     const knownIds = new Set<string>();
     for (const row of known.rows) {
       if (!inventory.current()) return;
-      knownIds.add(row.id);
-      if (row.state === 'stopping') {
-        // Missing containers are not a cancellation acknowledgement. On hello we
-        // retry all pending stops together after processing the inventory.
-        if (source === 'heartbeat') this.hub.stopSession(hostId, row.id, true);
+      const { id, state } = row;
+      knownIds.add(id);
+      if (link.revokedInInventory.has(id)) continue;
+      if (state === 'stopping') {
+        if (source === 'heartbeat') this.hub.stopSession(hostId, id, true);
         continue;
       }
-      const active = reported.get(row.id);
-      if (!active) {
-        if (row.state === 'running') await inventory.missing(row.id);
-        else await this.releaseStaleStartingSession(row.id);
+      const active = reported.get(id);
+      if (!complete || !active || !canResume(row, active, disks.get(id))) {
+        if (link.readySessions.delete(id) || source === 'hello') this.hub.closeSessionChannels(id);
+        if (state === 'starting') {
+          const pendingStart = this.pending.hasAction(id, 'start');
+          if (source === 'hello' || active?.recoveryPending || !pendingStart) link.recoveringStarts.add(id);
+          if (!pendingStart) await this.releaseStaleStartingSession(id);
+        } else if (complete && !active) await inventory.missing(id);
         continue;
       }
-      await this.storeSessionCapabilities(row.id, active);
+      await this.storeSessionCapabilities(id, active);
       if (!inventory.current()) return;
-      if (active.preparing) { await this.releaseStaleStartingSession(row.id); continue; }
-      if (row.state === 'starting' && this.hasPendingStart(row.id)) {
-        this.completeRecoveredStart(link, row.id, active);
-        continue;
+      if (link.revokedInInventory.has(id)) continue;
+      const firstReady = !link.readySessions.has(id);
+      if (state === 'starting' && this.pending.hasAction(id, 'start')) {
+        this.completeRecoveredStart(link, id, active);
+      } else if (state === 'starting' || firstReady) {
+        if (!await this.confirmReady(hostId, row, active)) continue;
+      } else if (active.networkEnabled !== null) {
+        await this.pool.query(
+          `UPDATE sessions SET network_enabled=$2 WHERE id=$1 AND network_enabled IS DISTINCT FROM $2`, [id, active.networkEnabled]);
       }
-      if (source === 'hello') {
-        await this.restoreOnReconnect(hostId, row.id, row.state, active);
-      } else if (row.state === 'starting') {
-        await this.confirmStart(hostId, row.id, active);
-      } else {
-        if (active.networkEnabled !== null) await this.pool.query(
-          `UPDATE sessions SET network_enabled=$2 WHERE id=$1`, [row.id, active.networkEnabled],
-        );
-        // A viewer may reconnect before an agent-recovered running device
-        // finishes its boot probe. Its rejected stream-start is not retried
-        // by the open viewer socket, so resume it on this ready transition.
-        if (previouslyPreparing.has(row.id) && active.bootReady) this.hub.refreshStream(row.id, hostId);
-      }
+      if (!inventory.current()) return;
+      if (link.revokedInInventory.has(id)) continue;
+      link.recoveringStarts.delete(id);
+      link.readySessions.add(id);
+      if (firstReady) this.hub.refreshStream(id, hostId);
     }
     // A container that appeared after the start record was released must not
     // keep consuming host resources outside the broker's session table.
@@ -97,28 +102,17 @@ export class AgentSessionRecovery {
     if (source === 'hello') await this.retryPendingStops(link);
   }
 
-  private async restoreOnReconnect(hostId: string, sessionId: string, state: string, active: ActiveSessionReport): Promise<void> {
-    await this.pool.query(
-      `UPDATE sessions SET state='running',container_id=COALESCE(NULLIF($2,''),container_id),
-       network_enabled=COALESCE($3,network_enabled),started_at=COALESCE(started_at,now())
-       WHERE id=$1 AND state IN ('starting','running')`, [sessionId, active.containerId, active.networkEnabled],
-    );
-    if (state === 'starting') await notifySessionReady(this.pool, sessionId);
-    await sessionLog(this.pool, hostId, sessionId, 'session.recovered', uiMessage('ui.3e2bc70e11d4') + active.containerId);
-    this.hub.refreshStream(sessionId, hostId);
-  }
-
-  private async confirmStart(hostId: string, sessionId: string, active: ActiveSessionReport): Promise<void> {
+  private async confirmReady(hostId: string, row: LeaseRecord, active: ActiveSessionReport) {
+    // A concurrent stop, another container or a newer lease must win this race.
     const updated = await this.pool.query(
       `UPDATE sessions SET state='running',container_id=COALESCE(NULLIF($2,''),container_id),
        network_enabled=COALESCE($3,network_enabled),started_at=COALESCE(started_at,now())
-       WHERE id=$1 AND state='starting' RETURNING id`,
-      [sessionId, active.containerId, active.networkEnabled],
-    );
-    if (updated.rowCount) {
-      await notifySessionReady(this.pool, sessionId);
-      this.hub.refreshStream(sessionId, hostId);
-    }
+       WHERE id=$1 AND host_id=$4 AND state=$5 AND container_id IS NOT DISTINCT FROM $6 RETURNING id`,
+      [row.id, active.containerId, active.networkEnabled, hostId, row.state, row.container_id]);
+    if (!updated.rows.length) return false;
+    if (row.state === 'starting') await notifySessionReady(this.pool, row.id);
+    await sessionLog(this.pool, hostId, row.id, 'session.recovered', uiMessage('ui.3e2bc70e11d4') + active.containerId);
+    return true;
   }
 
   private async retryPendingStops(link: AgentLink): Promise<void> {
@@ -146,12 +140,8 @@ export class AgentSessionRecovery {
     for (const [id, pending] of this.pending) {
       if (pending.action !== 'start' || pending.sessionId !== sessionId || pending.hostId !== link.hostId || pending.ws !== link.ws) continue;
       this.trackAgentTask(this.pending.complete(id, entry => {
-        entry.resolve({ containerId: active.containerId, networkEnabled: active.networkEnabled, ...active.details });
+        entry.resolve({ virtualDevice: active.virtualDevice, bootReady: active.bootReady, containerId: active.containerId, networkEnabled: active.networkEnabled, ...active.details });
       }));
     }
-  }
-
-  hasPendingStart(sessionId: string): boolean {
-    return [...this.pending.values()].some(pending => pending.action === 'start' && pending.sessionId === sessionId);
   }
 }

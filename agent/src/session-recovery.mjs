@@ -19,6 +19,34 @@ export async function ensureSessionAttachments(docker, sessionId, agentId, attac
   return network;
 }
 
+function requireIdentity(detail, containerId, sessionId, agentId) {
+  const labels = detail.Config?.Labels;
+  if (!containerId || detail.Id !== containerId || labels?.['remote-device-farm.managed'] !== 'true' ||
+      labels['remote-device-farm.agent'] !== agentId || labels['remote-device-farm.session'] !== sessionId) {
+    throw new Error(diagnostic('docker.72a60ce6d9'));
+  }
+}
+
+// Reconnect has no authority to adopt a different writer or create a lease.
+// The caller holds the session lock, so a concurrent stop fences this check.
+export async function verifyRecovery(control, sessionId, containerId) {
+  const { docker, config } = control;
+  const items = await docker.listManaged(config.agentId, sessionId);
+  if (items.length !== 1 || items[0].Id !== containerId) throw new Error(diagnostic('docker.72a60ce6d9'));
+  const detail = await docker.inspect(containerId);
+  requireIdentity(detail, containerId, sessionId, config.agentId);
+  if (detail.State?.Status !== 'running') throw new Error(diagnostic('agent-control.recoveryNotRunning'));
+  const disk = persistentContainer(detail)
+    ? await verifyDisk(docker, detail, config.agentId, undefined, config.trustedPrefixes) : undefined;
+  const attachments = sessionAttachments(detail, sessionId);
+  if (!attachments) throw new Error(diagnostic('agent-control.recoveryUnexpectedNetworks'));
+  const network = await ensureSessionAttachments(docker, sessionId, config.agentId, attachments);
+  await docker.connectAgentToManagement(attachments.management, await control.ioContainerId(), {
+    network, emulator: detail, sessionId, agentId: config.agentId,
+  });
+  return { containerId, networkEnabled: attachments.networkEnabled, virtualDevice: disk };
+}
+
 function pendingCleanup(sessionId, containerId, error) {
   console.warn(diagnostic('agent-control.896be5ece8', { p0: sessionId, p1: error.message }));
   return {
@@ -56,7 +84,7 @@ export class SessionRecovery {
       const id = item.Labels?.['remote-device-farm.session'];
       this.counts.set(id, (this.counts.get(id) ?? 0) + 1);
       // A cached ID would hide duplicate containers from cleanup.
-      this.control.containerIds.delete(id);
+      this.control.knownContainers.delete(id);
     }
     for (const container of existing) {
       const id = container.Labels?.['remote-device-farm.session'];
@@ -110,11 +138,13 @@ export class SessionRecovery {
 
   async restore(container, sessionId) {
     const detail = await this.docker.inspect(container.Id);
+    requireIdentity(detail, container.Id, sessionId, this.agentId);
     if ((detail.State?.Status ?? container.State) !== 'running') {
       return this.cleanup(sessionId, container, diagnostic('agent-control.recoveryNotRunning'));
     }
+    let virtualDevice;
     if (persistentContainer(detail)) {
-      try { await verifyDisk(this.docker, detail, this.agentId); }
+      try { virtualDevice = await verifyDisk(this.docker, detail, this.agentId, undefined, this.control.config.trustedPrefixes); }
       catch (error) {
         // Only positive evidence of an unsafe mount permits cleanup.
         if (!['virtual_device_invalid', 'virtual_device_mount_mismatch', 'virtual_device_volume_mismatch'].includes(error.message)) throw error;
@@ -134,7 +164,9 @@ export class SessionRecovery {
     await this.docker.connectAgentToManagement(attachments.management, this.ioContainerId, {
       network, emulator: detail, sessionId, agentId: this.agentId,
     });
-    if (this.counts.get(sessionId) === 1) this.control.containerIds.set(sessionId, container.Id);
-    this.recovered.push(this.control.entry(sessionId, container, detail));
+    if (this.counts.get(sessionId) === 1) {
+      this.control.knownContainers.set(sessionId, { id: container.Id, disk: Boolean(virtualDevice) });
+    }
+    this.recovered.push({ ...this.control.entry(sessionId, container, detail), ...(virtualDevice && { virtualDevice }) });
   }
 }

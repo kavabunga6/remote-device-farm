@@ -3879,5 +3879,8 @@
   "vd.invalidDecision": "Impossible de confirmer votre choix pour cette session.",
   "vd.bulkTitle": "Terminer toutes les sessions ?",
   "vd.bulkLoss": "Si vous terminez toutes les sessions, les données des autres émulateurs temporaires seront effacées.",
-  "vd.recreate": "Cette session sera enregistrée. En démarrer une autre ?"
+  "vd.recreate": "Cette session sera enregistrée. En démarrer une autre ?",
+  "session.recovering": "Récupération",
+  "session.recoveringHint": "Le nœud vérifie la connexion à l’appareil. L’écran s’ouvrira automatiquement dès que l’appareil sera prêt.",
+  "session.savedAfterStop": "La session a été enregistrée. Vous pouvez la relancer dans « Mes sessions »."
 }

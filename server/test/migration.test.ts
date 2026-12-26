@@ -127,6 +127,11 @@ test('heartbeat recovers a container that appeared after reconnect while start w
       type: 'heartbeat', hostId: 'host-1', slots: 1, metrics: {},
       activeSessions: [{ sessionId, containerId: 'container-1', networkEnabled: false }],
     }, () => {});
+    assert.equal((await database.query("SELECT state FROM sessions WHERE id=$1", [sessionId])).rows[0]?.state, 'starting');
+    await receive.onAgentMessage(fakeSocket, 'host-1', {
+      type: 'heartbeat', hostId: 'host-1', slots: 1, metrics: {},
+      activeSessions: [{ sessionId, containerId: 'container-1', networkEnabled: false, bootReady: true }],
+    }, () => {});
     const result = await database.query<{ state: string; container_id: string; network_enabled: boolean }>(
       'SELECT state,container_id,network_enabled FROM sessions WHERE id=$1', [sessionId],
     );

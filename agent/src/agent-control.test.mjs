@@ -37,7 +37,9 @@ test('recovery keeps an existing emulator with network disabled and reattaches I
   const container = { Id: 'running-id', State: 'running', Labels: { 'remote-device-farm.session': sessionId } };
   const docker = {
     listManaged: async () => [container],
-    inspect: async () => ({ HostConfig: { NanoCpus: 2_000_000_000, Memory: 4096 * 1024 * 1024 },
+    inspect: async () => ({ Id: container.Id, Config: { Labels: { ...container.Labels,
+      'remote-device-farm.agent': config.agentId, 'remote-device-farm.managed': 'true' } },
+      HostConfig: { NanoCpus: 2_000_000_000, Memory: 4096 * 1024 * 1024 },
       NetworkSettings: { Networks: { [management]: {} } } }),
     ensureNetwork: async (...args) => { calls.push(['ensureNetwork', ...args]); },
     connectAgentToManagement: async (...args) => { calls.push(['connectAgent', ...args]); },
@@ -60,7 +62,9 @@ test('transient recovery failure never removes a running emulator', async () => 
   const sessionId = 'session-1234';
   const docker = {
     listManaged: async () => [{ Id: 'running-id', State: 'running', Labels: { 'remote-device-farm.session': sessionId } }],
-    inspect: async () => ({ NetworkSettings: { Networks: { ['rdf-m-' + sessionId]: {} } } }),
+    inspect: async () => ({ Id: 'running-id', Config: { Labels: { 'remote-device-farm.session': sessionId,
+      'remote-device-farm.agent': config.agentId, 'remote-device-farm.managed': 'true' } },
+      NetworkSettings: { Networks: { ['rdf-m-' + sessionId]: {} } } }),
     ensureNetwork: async () => { throw new Error('Docker daemon temporarily unavailable'); },
     removeManaged: async () => { removed = true; },
   };
@@ -235,11 +239,11 @@ test('cancel after Docker create does not wait for image inventory or another bo
     removeManaged: async (target, session, agent) => { assert.deepEqual([target, session, agent], [id, sessionId, config.agentId]); removed = true; calls.push('container'); },
     removeSessionNetworks: async () => { calls.push('networks'); },
   });
-  control.containerIds.set(sessionId, id);
+  control.knownContainers.set(sessionId, { id, disk: false });
   const done = await control.handle({ op: 'stop', sessionId, captureDiagnostics: false });
   assert.equal(done.removedContainerId, id);
   assert.deepEqual(calls, ['container', 'networks']);
-  assert.equal(control.containerIds.size, 0);
+  assert.equal(control.knownContainers.size, 0);
 });
 
 test('generated inventory and stop retries preserve the pinned ID until verified removal', async () => {
@@ -268,7 +272,7 @@ test('generated inventory and stop retries preserve the pinned ID until verified
         if (fault === 7) throw new Error('network failure');
       },
     });
-    control.containerIds.set(sessionId, id);
+    control.knownContainers.set(sessionId, { id, disk: false });
     const stop = () => control.handle({ op: 'stop', sessionId, captureDiagnostics: false });
     for (let step = 0; step < 16; step++) {
       state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
@@ -279,11 +283,54 @@ test('generated inventory and stop retries preserve the pinned ID until verified
       else assert.deepEqual(await inventory, [{ sessionId, containerId: id, running: true }]);
       await assert.rejects(stop(), /upstream failure|not owned|removal failed|still exists|network failure/);
       if (fault < 5) assert.equal(mutations.length, before, 'foreign or uncertain target');
-      assert.equal(control.containerIds.get(sessionId), id);
+      assert.equal(control.knownContainers.get(sessionId)?.id, id);
       assert.equal(exists, fault !== 7);
     }
     fault = null;
     assert.equal((await stop()).removedContainerId, id);
-    assert.equal(control.containerIds.size, 0);
+    assert.equal(control.knownContainers.size, 0);
+  }
+});
+
+test('a stale disk holder cannot acknowledge another writer on the same lease', async () => {
+  const sessionId = 'disk-stop', id = 'a'.repeat(64);
+  const labels = { 'remote-device-farm.managed': 'true', 'remote-device-farm.agent': config.agentId,
+    'remote-device-farm.session': sessionId, 'remote-device-farm.virtual-device': 'disk' };
+  const control = new AgentControl(config, {
+    inspect: async () => ({ Id: id, Config: { Labels: labels }, State: { Status: 'running' } }),
+    removeManaged: async () => {}, removeSessionNetworks: async () => {},
+    listManaged: async (agent, session) => {
+      assert.equal(session, sessionId);
+      assert.equal(agent, config.agentId);
+      return [{ Id: 'b'.repeat(64), State: 'running', Labels: labels }];
+    },
+  });
+  control.knownContainers.set(sessionId, { id, disk: true });
+  await assert.rejects(control.handle({ op: 'stop', sessionId, captureDiagnostics: false }), /still exists/);
+  assert.equal(control.knownContainers.size, 0);
+});
+
+test('a missing cached writer never proves disk cleanup after a partial stop', async () => {
+  for (const failNetworks of [false, true]) {
+    const sessionId = 'retry-disk-stop', id = 'a'.repeat(64);
+    const labels = { 'remote-device-farm.managed': 'true', 'remote-device-farm.agent': config.agentId,
+      'remote-device-farm.session': sessionId, 'remote-device-farm.virtual-device': 'disk' };
+    let exists = failNetworks, attempts = 0;
+    const control = new AgentControl(config, {
+      inspect: async () => {
+        if (!exists) throw Object.assign(new Error('gone'), { statusCode: 404 });
+        return { Id: id, Config: { Labels: labels }, State: { Status: 'running' } };
+      },
+      removeManaged: async target => { assert.equal(target, id); exists = false; },
+      removeSessionNetworks: async () => {
+        if (failNetworks && !attempts++) throw new Error('network failure');
+      },
+      listManaged: async () => [{ Id: 'b'.repeat(64), State: 'running', Labels: labels }],
+    });
+    control.knownContainers.set(sessionId, { id, disk: true });
+    const stop = () => control.handle({ op: 'stop', sessionId, captureDiagnostics: false });
+    if (failNetworks) await assert.rejects(stop(), /network failure/);
+    await assert.rejects(stop(), /still exists/);
+    assert.equal(control.knownContainers.size, 0);
   }
 });

@@ -258,3 +258,7 @@ USB включается только с явным allowlist и стратег�
 docker compose --env-file .env.agent -p rdf-agent -f compose.agent.yaml up -d --build
 docker compose --env-file .env.agent -p rdf-agent -f compose.agent.yaml logs --tail=100 agent agent-control
 ```
+
+## Восстановление Android
+
+Для обновления согласуйте версии сервера и обоих процессов агента. Перед обслуживанием проверьте [восстановление связи и аренды](../validation/android-persistence.md) и [копирование дисков остановленных сессий](./android-disk.md).

@@ -14,7 +14,10 @@ export function useSessionDeviceActions({ sessionId, initialSession, user, onNot
   onObserved: (session: DeviceSession) => void;
   onUpdated: () => void;
 }) {
-  const [session, setSession] = useState<DeviceSession | null>(initialSession?.id === sessionId ? initialSession : null);
+  const [session, setPolledSession] = useState<DeviceSession | null>(initialSession?.id === sessionId ? initialSession : null);
+  // A delayed command result must never unlock a session being revalidated.
+  const setSession = useCallback((next: DeviceSession) =>
+    setPolledSession(current => current?.recovering || next.id !== sessionId ? current : next), [sessionId]);
   const [sessionError, setSessionError] = useState('');
   const [busy, setBusy] = useState('');
   const [recreate, setRecreate] = useState<'idle' | 'ask' | 'busy'>('idle');
@@ -41,7 +44,7 @@ export function useSessionDeviceActions({ sessionId, initialSession, user, onNot
       if (!request.active) return;
       if (next?.id !== sessionId) { setSessionError(t('ui.b9f61453dd3f')); return; }
       onObserved(next);
-      setSession(next); setSessionError('');
+      setPolledSession(next); setSessionError('');
     } catch (error) {
       if (!request.active) return;
       if (error instanceof ApiError && error.status === 404) {
@@ -57,18 +60,18 @@ export function useSessionDeviceActions({ sessionId, initialSession, user, onNot
     sessionRequest.current = request;
     setSessionError('');
     if (initialSession?.id === sessionId) onObserved(initialSession);
-    else { setSession(null); void refresh(); }
+    else { setPolledSession(null); void refresh(); }
     return () => { request.active = false; };
   }, [refresh, initialSession, sessionId, onObserved]);
-  const starting = session?.status === 'starting';
+  const preparing = session?.status === 'starting' || !!session?.recovering;
   useEffect(() => {
-    const timer = window.setInterval(() => void refresh(), starting ? 1000 : 5000);
+    const timer = window.setInterval(() => void refresh(), preparing ? 1000 : 5000);
     return () => window.clearInterval(timer);
-  }, [refresh, starting]);
+  }, [refresh, preparing]);
 
   const access = accessOf(session);
   const shared = access === 'view' || access === 'control';
-  const canRecreate = Boolean(session && !shared && recreatePermission && session.ownerId === user.id && session.status === 'running' && (!session.deviceKind || session.deviceKind === 'emulator'));
+  const canRecreate = Boolean(session && !session.recovering && !shared && recreatePermission && session.ownerId === user.id && session.status === 'running' && (!session.deviceKind || session.deviceKind === 'emulator'));
   const recreateSession = async () => {
     if (!session || !canRecreate || recreation.current?.active) return;
     const operation = { sessionId, active: true };
@@ -102,7 +105,7 @@ export function useSessionDeviceActions({ sessionId, initialSession, user, onNot
     }
   };
   const toggleRotate = async (currentLandscape: boolean) => {
-    if (!session) return;
+    if (!session || session.recovering || session.status !== 'running') return;
     const request = sessionRequest.current;
     setBusy('rotate');
     try {
@@ -112,7 +115,7 @@ export function useSessionDeviceActions({ sessionId, initialSession, user, onNot
     finally { if (request.active) setBusy(''); }
   };
   const toggleAudio = async (unlockAudio: () => void) => {
-    if (!session) return;
+    if (!session || session.recovering || session.status !== 'running') return;
     const request = sessionRequest.current;
     if (!session.audioEnabled) unlockAudio();
     setBusy('audio');
@@ -123,7 +126,7 @@ export function useSessionDeviceActions({ sessionId, initialSession, user, onNot
     finally { if (request.active) setBusy(''); }
   };
   const toggleNetwork = async () => {
-    if (!session) return;
+    if (!session || session.recovering || session.status !== 'running') return;
     const request = sessionRequest.current;
     setBusy('network');
     try {

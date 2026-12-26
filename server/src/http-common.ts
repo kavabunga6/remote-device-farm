@@ -45,6 +45,7 @@ export function safeUploadName(original: unknown): string {
 }
 
 export type Session = {
+  recovering?: true;
   diskMode?: 'temporary' | 'saved';
   id: string; ownerId: string; hostId: string; profileId: string; adbKeyId: string | null; state: string;
   containerId: string | null; orientation: string; audioEnabled: boolean; networkEnabled: boolean;

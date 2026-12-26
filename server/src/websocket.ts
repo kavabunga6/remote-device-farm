@@ -137,7 +137,7 @@ export function attachWebSocket(server: Server, context: ServerContext): () => P
         } else { assertPermission(context.user, 'sessions.adb'); session = await ownedSession(sessionId, context, true); hostId = session.hostId; }
       } catch { rejectUpgrade(socket, 404); return; }
       if (stopped || socket.destroyed) return;
-      if (!hub.hasAgent(hostId)) { rejectUpgrade(socket, 403); return; }
+      if (!hub.hasAgent(hostId, session.id)) { rejectUpgrade(socket, 403); return; }
       const authenticatedContext = context;
       const authorizeSocket = async () => {
         let refreshed: AuthContext | null = authenticatedContext;

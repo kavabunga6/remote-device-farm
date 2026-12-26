@@ -14,7 +14,7 @@ export class AgentDiagnostics {
     private readonly pool: Pool,
     private readonly pending: AgentRequests,
     private readonly agents: ReadonlyMap<string, AgentLink>,
-    private readonly locallyStartedSessions: ReadonlySet<string>,
+    private readonly locallyStartedSessions: ReadonlyMap<string, unknown>,
     private readonly trackAgentTask: (task: Promise<void>) => void,
   ) {}
 

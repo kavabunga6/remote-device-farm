@@ -13,6 +13,18 @@ const STEPS = [
 const stageStep = (stage: StartupProgress['stage'] | null): number =>
   stage === 'booting' || stage === 'ready' ? 2 : stage === 'creating' ? 1 : 0;
 
+export function SessionRecoveryProgress() {
+  return <div className="session-startup-center">
+    <section className="session-startup-progress" data-stage="recovering" aria-labelledby="recovery-heading">
+      <header className="session-startup-header">
+        <h2 id="recovery-heading">{t('session.recovering')}</h2>
+        <p>{t('session.recoveringHint')}</p>
+      </header>
+      <div className="session-startup-indeterminate" role="progressbar" aria-labelledby="recovery-heading"><span aria-hidden="true" /></div>
+    </section>
+  </div>;
+}
+
 export function SessionStartupProgress({ progress, compact = false }: { progress?: StartupProgress | null; compact?: boolean }) {
   const stage = startupStage(progress);
   const percent = startupPercent(progress);

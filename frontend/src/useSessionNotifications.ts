@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { DeviceSession, SessionEndReason, User } from './api';
+import { api, type DeviceSession, type SessionEndReason, type User } from './api';
 import type { Route } from './app-routes';
 import { t } from './i18n';
 import { useNotifications } from './notifications';
@@ -14,6 +14,15 @@ const timeoutMessage = {
   max_lifetime: 'ui.e3a9a5793787',
   lease_expired: 'ui.971c9f65dca8',
 } as const satisfies Record<SessionEndReason, Parameters<typeof t>[0]>;
+
+async function savedSessionOutcome(owner: string, id: string, signal: AbortSignal): Promise<SessionOutcome | undefined> {
+  const { ownerId, devices } = await api.savedSessions(signal);
+  // A similar name, a prior run, or a replaced cookie is not evidence that this disk was kept.
+  if (ownerId === owner && devices.some(item => item.state === 'off' && item.persistent === true &&
+    item.sessionId === null && item.requestId === id)) {
+    return { kind: 'session.released', title: t('ui.9e0fc6a80c8f'), body: t('session.savedAfterStop') };
+  }
+}
 
 function isSessionOutcome(item: BackgroundNotification): item is BackgroundNotification & SessionOutcome {
   return item.kind === 'session.failed' || item.kind === 'session.released';
@@ -36,6 +45,8 @@ export function useSessionNotifications(user: User | null, page: Route['page'], 
   const observedSessions = useRef(new Map<string, DeviceSession['status']>());
   const readyNotified = useRef(new Set<string>());
   const observeSession = useCallback((session: DeviceSession) => {
+    // Keep an outstanding startup notification until the device is actually usable.
+    if (session.recovering && session.status === 'running') return;
     const previous = observedSessions.current.get(session.id);
     observedSessions.current.set(session.id, session.status);
     if (previous !== 'starting' || session.status !== 'running' || session.ownerId !== user?.id || readyNotified.current.has(session.id)) return;
@@ -99,13 +110,17 @@ export function useSessionNotifications(user: User | null, page: Route['page'], 
     if (cached) { finish(cached); return; }
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]);
-    void queueApi.notifications(signal).then(({ notifications }) => {
-      if (!controller.signal.aborted) finish(sessionOutcomes.current.get(id) ?? notifications.filter(isSessionOutcome).find(item => item.sessionId === id));
-    }).catch(() => {
-      if (!controller.signal.aborted) finish(sessionOutcomes.current.get(id));
-    });
+    const owner = user?.id;
+    void (async () => {
+      const feed = await queueApi.notifications(signal).catch(() => undefined);
+      if (controller.signal.aborted) return;
+      const outcome = sessionOutcomes.current.get(id) ?? feed?.notifications.filter(isSessionOutcome).find(item => item.sessionId === id);
+      const saved = !outcome && owner && !signal.aborted
+        ? await savedSessionOutcome(owner, id, signal).catch(() => undefined) : undefined;
+      if (!controller.signal.aborted) finish(sessionOutcomes.current.get(id) ?? outcome ?? saved);
+    })();
     return () => controller.abort();
-  }, [page, missingSession, notify, notifySessionOutcome, sessionOutcomes, setMissingSession]);
+  }, [page, missingSession, notify, notifySessionOutcome, sessionOutcomes, setMissingSession, user?.id]);
 
   function markStarting(id: string) {
     observedSessions.current.set(id, 'starting');

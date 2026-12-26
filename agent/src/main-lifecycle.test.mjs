@@ -13,7 +13,7 @@ const connectionCode = source.slice(source.indexOf('function connect() {'), sour
 
 function fixture() {
   const sockets = [], intervals = new Set(), reconnects = [], hellos = [], graceTimers = new Set(), stopped = [], released = [], appiumClosed = [];
-  const traceReleased = [], tunnelsClosed = [];
+  const resent = [], welcomeTimers = new Set(), traceReleased = [], tunnelsClosed = [], recoveries = [];
   class FakeWebSocket extends EventEmitter {
     static OPEN = 1;
     constructor() { super(); this.readyState = 0; sockets.push(this); }
@@ -23,19 +23,19 @@ function fixture() {
   const context = vm.createContext({
     diagnostic, relayMedia: new Map(), VIDEO_PROTOCOL: 'rdf.video.v1',
     WebSocket: FakeWebSocket, config: { brokerUrl: 'ws://unused', token: 'unused', agentId: 'test' },
-    console: { log() {}, warn() {} }, resendAlerts() {}, watchBrokerSocket() {},
+    console: { log() {}, warn() {} }, resendAlerts() { resent.push(true); }, watchBrokerSocket() {},
     announce: () => new Promise(resolve => hellos.push(resolve)),
     setInterval: fn => { intervals.add(fn); return fn; }, clearInterval: id => intervals.delete(id),
-    setTimeout: (fn, delay) => { if (delay === 20000) graceTimers.add(fn); else reconnects.push(fn); return fn; },
-    clearTimeout: fn => graceTimers.delete(fn),
+    setTimeout: (fn, delay) => { if (delay === 15000) welcomeTimers.add(fn); else if (delay === 20000) graceTimers.add(fn); else reconnects.push(fn); return fn; },
+    clearTimeout: fn => { graceTimers.delete(fn); welcomeTimers.delete(fn); },
     managedAppium: { close: async () => { appiumClosed.push(true); } },
-    emulator: { traceCapture: { dispose: () => { traceReleased.push(true); } } },
+    emulator: { beginReconnect: () => recoveries.push(true), sessions: new Map(), traceCapture: { dispose: () => { traceReleased.push(true); } } },
     inputGate: { disconnect: async () => { released.push(true); } }, rtc: { closeAll: async () => {} },
     streams: { streams: new Map([['session-1', {}]]), stop: async id => { stopped.push(id); } },
     tunnels: { closeAll: () => { tunnelsClosed.push(true); } }, process: { exit() {} },
   });
   vm.runInContext('let socket, heartbeatTimer, streamDisconnectTimer; let reconnectDelayMs = 1000; let closing = false;\n' + connectionCode, context);
-  return { sockets, intervals, reconnects, hellos, graceTimers, stopped, released, appiumClosed, traceReleased, tunnelsClosed, connect: () => vm.runInContext('connect()', context),
+  return { sockets, intervals, resent, welcomeTimers, reconnects, hellos, graceTimers, stopped, released, appiumClosed, traceReleased, tunnelsClosed, recoveries, connect: () => vm.runInContext('connect()', context),
     shutdown: () => vm.runInContext('shutdown()', context) };
 }
 
@@ -59,8 +59,20 @@ test('an old hello cannot replace the new connection heartbeat', async () => {
   broker.sockets[0].close();
   broker.reconnects.shift()();
   broker.sockets[1].open();
+  assert.equal(broker.recoveries.length, 1, 'fence previously ready sessions before reconnect hello');
   broker.hellos[1]();
   await flush();
+  assert.equal(broker.intervals.size, 0);
+  assert.equal(broker.resent.length, 0);
+  const welcome = JSON.stringify({ type: 'welcome', hostId: 'test' });
+  broker.sockets[0].emit('message', welcome);
+  broker.sockets[1].emit('message', JSON.stringify({ type: 'welcome', hostId: 'other' }));
+  assert.equal(broker.resent.length, 0);
+  assert.equal(broker.welcomeTimers.size, 1);
+  broker.sockets[1].emit('message', welcome);
+  broker.sockets[1].emit('message', welcome);
+  assert.equal(broker.welcomeTimers.size, 0);
+  assert.equal(broker.resent.length, 1);
   assert.equal(broker.intervals.size, 1);
   broker.hellos[0]();
   await flush();

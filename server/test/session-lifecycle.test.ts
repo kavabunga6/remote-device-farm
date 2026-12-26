@@ -70,7 +70,7 @@ test('ADB TCP uses lease and hard lifetime even when a saved key has no expiry',
     await db.query(`INSERT INTO adb_port_access(session_id,owner_user_id,port,public_key,fingerprint)
       VALUES($1,$2,5000,'test',repeat('a',64))`, [id, OWNER]);
     const pool = testPool(db);
-    const hub = { onSessionClosed: () => {}, addDeviceTunnel: () => true } as unknown as AgentHub;
+    const hub = { onSessionClosed: () => {}, hasAgent: () => true, addDeviceTunnel: () => true } as unknown as AgentHub;
     const broker = new AdbPortBroker(pool, hub, { maxSessionHours: 1 } as Config) as unknown as {
       lease(port: number): Promise<{ session_id: string; expires_at: Date } | null>;
       activate(port: number, lease: unknown, socket: Socket, first: Buffer): Promise<void>;

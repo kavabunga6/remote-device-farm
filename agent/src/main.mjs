@@ -94,9 +94,10 @@ const tunnels = createAdbTunnels({
 });
 
 function send(message) {
-  if (socket?.readyState === WebSocket.OPEN) {
+  if (socket?.readyState === WebSocket.OPEN && (message.type === 'hello' || socket.welcomed)) {
     const routedMedia = message.type === 'frame' || message.type === 'video-frame' ||
       (message.type === 'audio-frame' && message.codec === 'opus');
+    if ((routedMedia || message.type === 'audio-frame') && emulator.sessions.get(message.sessionId)?.recoveryPending) return;
     if (routedMedia && relayMedia.get(message.sessionId) === false) {
       if (message.type === 'video-frame') relayNeedsKeyframe.add(message.sessionId);
       return;
@@ -160,10 +161,11 @@ function runMaintenance() {
 
 async function reconcileStoppedSessions() {
   for (const provider of providers) {
+    const prior = new Map(provider.sessions);
     for (const sessionId of await registry.reconcile(provider.kind)) {
       await withSessionLock(sessionId, async () => {
         const current = provider.sessions.get(sessionId);
-        if (!current) return;
+        if (!current || current !== prior.get(sessionId)) return;
         console.warn(diagnostic('main.f56dfc76bb', { p0: provider.kind, p1: sessionId }));
         const onLog = event => send({ type: 'session-log', sessionId, event });
         onLog({ code: 'session.unexpected_stop', message: agentMessage('agent.unexpectedStop'), severity: 'error', service: 'agent' });
@@ -288,24 +290,43 @@ async function handleCommand(message) {
 
 function connect() {
   if (closing) return;
+  const reconnecting = Boolean(socket);
   const connection = new WebSocket(config.brokerUrl, { headers: { Authorization: `Bearer ${config.token}` }, maxPayload: 80 * 1024 * 1024 });
   socket = connection;
+  let welcomeTimer;
   watchBrokerSocket(connection);
   socket.on('open', async () => {
-    reconnectDelayMs = 1000;
+    if (closing || socket !== connection) return;
+    welcomeTimer = setTimeout(() => connection.terminate(), 15_000);
+    welcomeTimer?.unref?.();
     clearTimeout(streamDisconnectTimer);
     streamDisconnectTimer = undefined;
-    resendAlerts();
+    if (reconnecting) emulator.beginReconnect();
     try { await announce('hello', connection); } catch (error) { console.warn(diagnostic('main.478a7b14c6', { p0: error.message })); }
-    // Host probes may outlive this connection; only the current socket owns a heartbeat.
-    if (closing || socket !== connection || connection.readyState !== WebSocket.OPEN) return;
+  });
+  // WebSocket.OPEN precedes broker registration. No alerts, input results,
+  // frames or maintenance messages may overtake the broker's welcome.
+  function welcome() {
+    if (connection.welcomed) return;
+    connection.welcomed = true;
+    clearTimeout(welcomeTimer);
+    reconnectDelayMs = 1000;
+    resendAlerts();
+    if (reconnecting && emulator.sessions.size) {
+      void runMaintenance().then(() => {
+        if (socket === connection && connection.readyState === WebSocket.OPEN) return announce('heartbeat', connection);
+      }).catch(error => console.warn(diagnostic('main.8a5781451e', { p0: error.message })));
+    }
     clearInterval(heartbeatTimer);
     heartbeatTimer = setInterval(() => announce('heartbeat', connection).catch((error) => console.warn(error.message)), 10000);
     console.log(diagnostic('main.416be1e93a', { p0: config.agentId }));
-  });
+  }
   socket.on('message', (raw) => {
+    if (closing || socket !== connection || connection.readyState !== WebSocket.OPEN) return;
     let message;
     try { message = JSON.parse(raw.toString('utf8')); } catch { return; }
+    if (message.type === 'welcome' && message.hostId === config.agentId) return welcome();
+    if (!connection.welcomed) return;
     if (message.type === 'command') handleCommand(message);
     else if (message.type === 'alert-ack') alerts.delete(String(message.id));
     else if (message.type === 'tunnel-open') void tunnels.open(message);
@@ -313,6 +334,7 @@ function connect() {
     else if (message.type === 'tunnel-close') tunnels.close(message.tunnelId);
   });
   socket.on('close', () => {
+    clearTimeout(welcomeTimer);
     if (socket !== connection) return;
     emulator.traceCapture.dispose();
     // A replacement broker connection negotiates its own video format.

@@ -5493,6 +5493,9 @@ components:
         requestId: { type: string, format: uuid, nullable: true }
         queueState: { type: string, nullable: true, enum: [ waiting, assigned, cancelled, expired ] }
         errorCode: { type: string, nullable: true }
+        recovering:
+          type: boolean
+          description: The lease is reserved while the node revalidates the device. Control and ADB are unavailable until this flag clears.
         adbAddress:
           $ref: "#/components/schemas/AdbConnectAddress"
     ApksimLocalBuild:
@@ -7456,6 +7459,9 @@ components:
     getSessionsResponseSessionsItem:
       type: object
       properties:
+        recovering:
+          type: boolean
+          description: The lease is reserved while the node revalidates the device. Control and ADB are unavailable until this flag clears.
         adbAddress:
           $ref: "#/components/schemas/AdbConnectAddress"
         launchOptions:

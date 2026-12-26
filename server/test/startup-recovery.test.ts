@@ -205,7 +205,7 @@ test('late startup success preserves only the same already-running host and cont
 });
 
 
-test('a reconnected viewer retries once when an already-running recovered Android finishes its boot probe', async () => {
+test('a reconnected viewer starts exactly once when an already-running recovered Android finishes its boot probe', async () => {
   const f = await fixture();
   try {
     await f.db.query("UPDATE sessions SET state='running',container_id='container-1' WHERE id=$1", [ID]);
@@ -215,15 +215,14 @@ test('a reconnected viewer retries once when an already-running recovered Androi
     const viewer = { readyState: 1, send: (message: string) => viewerMessages.push(JSON.parse(message)),
       on() {}, close() {}, terminate() {} } as unknown as WebSocket;
     f.hub.addViewer(ID, HOST, viewer);
-    const first = f.sent.filter(message => message.action === 'stream-start'); assert.equal(first.length, 1);
-    await f.receive(agent, { type: 'result', id: first[0].id, ok: false, error: 'Session is not running on this agent' });
+    assert.equal(f.sent.filter(message => message.action === 'stream-start').length, 0, 'no commands before a positive probe');
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(viewer.readyState, 1);
     assert.ok(viewerMessages.some(message => message.type === 'error'));
     await f.announce(agent, 'heartbeat', [ready]);
-    assert.equal(f.sent.filter(message => message.action === 'stream-start').length, 2);
+    assert.equal(f.sent.filter(message => message.action === 'stream-start').length, 1);
     await f.announce(agent, 'heartbeat', [ready]);
-    assert.equal(f.sent.filter(message => message.action === 'stream-start').length, 2);
+    assert.equal(f.sent.filter(message => message.action === 'stream-start').length, 1);
     assert.equal((await f.state()).state, 'running');
   } finally { await f.close(); }
 });
@@ -264,4 +263,144 @@ test('a failed launch retains ordered, redacted diagnostics after cleanup and re
     const recovered=(await f.db.query<{message:string}>("SELECT message FROM service_logs WHERE code='session.recovery_cleanup'")).rows;
     assert.deepEqual(recovered.map(r=>r.message),['Archived owned cleanup']);
   } finally {await f.close();}
+});
+
+test('broker drain preserves the outstanding lease and a fresh broker requires explicit boot readiness', async () => {
+  const f = await fixture();
+  const next = new AgentHub(f.pool);
+  try {
+    const first = f.socket();
+    await f.announce(first, 'hello', []);
+    await f.db.query('UPDATE host_slots SET session_id=$1 WHERE host_id=$2', [ID, HOST]);
+    const start = launchSession({ pool: f.pool, hub: f.hub }, ID, HOST, {}, 60_000);
+    await f.waitStart();
+    await f.hub.dispose();
+    await start;
+    assert.equal((await f.state()).state, 'starting');
+    const ws = f.socket();
+    const receive = (next as unknown as { onAgentMessage(ws: WebSocket, host: string, message: Record<string, unknown>, setLink: () => void): Promise<void> });
+    for (const [type, bootReady] of [['hello', false], ['heartbeat', undefined], ['heartbeat', true]] as const) {
+      await receive.onAgentMessage(ws, HOST, { type, hostId: HOST, slots: 1, name: 'Host', metrics: {},
+        activeSessions: [{ ...ready, bootReady }] }, () => {});
+      assert.equal((await f.state()).state, bootReady ? 'running' : 'starting');
+      assert.equal(next.hasAgent(HOST, ID), !!bootReady);
+      assert.equal((await f.db.query('SELECT session_id FROM host_slots WHERE host_id=$1', [HOST])).rows[0]?.session_id, ID);
+    }
+    assert.equal(f.sent.some(m => m.action === 'kill'), false);
+  } finally { await next.dispose(); await f.close(); }
+});
+
+test('generated incidents fence the same lease until its disk, owner, container and ADB all match', async () => {
+  const f = await fixture();
+  try {
+    const imageDigest = 'sha256:' + '3'.repeat(64);
+    const image = 'registry/rdf-emulator@' + imageDigest;
+    const disk = 'cccccccc-ccdd-4ccc-bbbb-cccccccccccc';
+    const virtualDevice = { id: disk, ownerId: USER, imageDigest };
+    await f.db.exec(`ALTER TABLE sessions ADD COLUMN disk_mode text, ADD COLUMN launch_image text;
+      CREATE TABLE virtual_devices(request_id uuid,disk_id uuid,owner_user_id uuid,host_id text,pinned_image text,deleting boolean DEFAULT false)`);
+    await f.db.query("UPDATE sessions SET disk_mode='saved',launch_image=$1", [image]);
+    await f.db.query("INSERT INTO virtual_devices(request_id,disk_id,owner_user_id,host_id,pinned_image) VALUES($1,$2,$3,$4,$5)", [ID,disk,USER,HOST,image]);
+    await f.db.query('INSERT INTO host_slots(host_id,slot_index,session_id) VALUES($1,0,$2)', [HOST,ID]);
+    const valid = { ...ready, virtualDevice };
+    const bad = [
+      { ...ready }, { ...valid, bootReady: false }, { ...valid, recoveryPending: true },
+      { ...valid, virtualDevice: { ...virtualDevice, ownerId: ID } },
+      { ...valid, virtualDevice: { ...virtualDevice, imageDigest: 'sha256:' + 'b'.repeat(64) } },
+      { ...valid, virtualDevice: { ...virtualDevice, id: USER } }, { ...valid, preparing: true },
+    ];
+    let seed = 0x6da129;
+    let ws = f.socket(), running = false;
+    for (let i = 0; i < 80; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const reconnect = i === 0 || seed % 4 === 1;
+      if (reconnect) ws = f.socket();
+      const choice = i < bad.length ? i : seed % (bad.length + 5);
+      const invalid = bad[choice] ?? (running ? { ...valid, containerId: 'stale' } : bad[0]);
+      const allowed = choice > bad.length;
+      await f.announce(ws, reconnect ? 'hello' : 'heartbeat', allowed ? [valid] : choice === bad.length ? [valid, valid] : [invalid]);
+      running ||= allowed;
+      assert.equal((await f.state()).state, running ? 'running' : 'starting');
+      assert.equal(f.hub.hasAgent(HOST, ID), allowed, 'step ' + i);
+      if (!allowed) await assert.rejects(f.hub.command(HOST, ID, 'adb', {}, 10), { code: 'session_not_ready' });
+      assert.equal((await f.db.query('SELECT session_id FROM host_slots WHERE host_id=$1', [HOST])).rows[0]?.session_id, ID);
+    }
+    assert.ok(running);
+    assert.equal((await f.db.query("SELECT id FROM notifications WHERE session_id=$1 AND kind='session.ready'", [ID])).rows.length, 1);
+    await f.announce(ws, 'heartbeat', []);
+    await f.announce(ws, 'heartbeat', []);
+    assert.equal((await f.state()).state, 'stopping', 'snapshot omissions cannot release a disk without an acknowledgement');
+    assert.equal((await f.db.query('SELECT session_id FROM host_slots WHERE host_id=$1', [HOST])).rows[0]?.session_id, ID);
+  } finally { await f.close(); }
+});
+
+test('a successful RPC without proof of the reserved disk cannot grant control or schedule erasure', async () => {
+  const f = await fixture();
+  try {
+    const ws = f.socket();
+    await f.announce(ws, 'hello', []);
+    const disk = { ownerId: USER, id: ID, imageDigest: 'sha256:' + '4'.repeat(64) };
+    const probe = f.hub.requireDiskAgent(HOST);
+    const command = f.sent.find(m => m.action === 'virtual-device-status');
+    assert.ok(command);
+    await f.receive(ws, { type: 'result', id: command.id, ok: true, data: {
+      repository: 'registry/rdf-emulator', version: 'avd-v1', supported: true,
+    } });
+    await probe;
+    const run = launchSession({ pool: f.pool, hub: f.hub }, ID, HOST, { profile: { virtualDevice: disk } }, 60_000);
+    const start = await f.waitStart();
+    await f.receive(ws, { type: 'result', id: start.id, ok: true, data: {
+      ...ready, virtualDevice: { ...disk, ownerId: ID },
+    } });
+    await run;
+    assert.equal((await f.state()).state, 'starting');
+    assert.equal(f.hub.hasAgent(HOST, ID), false);
+    assert.ok(!f.sent.some(m => ['kill', 'stop', 'virtual-device-delete'].includes(String(m.action))));
+  } finally { await f.close(); }
+});
+
+test('a concurrent stop wins even if a heartbeat finishes after cleanup returns', async () => {
+  const f = await fixture();
+  try {
+    const ws = f.socket();
+    await f.announce(ws, 'hello', [ready]);
+    const query = f.pool.query.bind(f.pool);
+    let injected = false;
+    f.pool.query = (async (sql: string, values: unknown[]) => {
+      const result = await query(sql, values);
+      if (!injected && sql.includes('UPDATE sessions SET network_enabled')) {
+        injected = true;
+        await query("UPDATE sessions SET state='stopping' WHERE id=$1", [ID]);
+        await f.hub.scheduleSessionCleanup(HOST, ID, async () => { throw Error('agent offline'); });
+      }
+      return result;
+    }) as Pool['query'];
+    await f.announce(ws, 'heartbeat', [{ ...ready, networkEnabled: true }]);
+    assert.ok(injected);
+    assert.equal((await f.state()).state, 'stopping');
+    assert.equal(f.hub.hasAgent(HOST, ID), false);
+    await assert.rejects(f.hub.command(HOST, ID, 'adb', {}, 10), { code: 'session_not_ready' });
+  } finally { await f.close(); }
+});
+
+test('a late successful start cannot restore access after failed or completed cleanup', async () => {
+  for (const removed of [false, true]) {
+    const f = await fixture();
+    try {
+      const ws = f.socket();
+      await f.announce(ws, 'hello', []);
+      const result = f.hub.command(HOST, ID, 'start', {}, 5000);
+      const start = await f.waitStart();
+      await f.db.query("UPDATE sessions SET state='stopping' WHERE id=$1", [ID]);
+      await f.hub.scheduleSessionCleanup(HOST, ID, async () => {
+        if (!removed) throw Error('cleanup unconfirmed');
+        await f.hub.releaseSession(ID);
+      });
+      await f.receive(ws, { type: 'result', id: start.id, ok: true, data: ready });
+      assert.equal((await result).containerId, ready.containerId);
+      assert.equal((await f.state())?.state, removed ? undefined : 'stopping');
+      assert.equal(f.hub.hasAgent(HOST, ID), false);
+      await assert.rejects(f.hub.command(HOST, ID, 'adb', {}, 10), { code: 'session_not_ready' });
+    } finally { await f.close(); }
+  }
 });

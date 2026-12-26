@@ -3879,5 +3879,8 @@
   "vd.invalidDecision": "Tidak dapat mengonfirmasi pilihan Anda untuk sesi ini.",
   "vd.bulkTitle": "Akhiri semua sesi?",
   "vd.bulkLoss": "Mengakhiri semua sesi akan menghapus data emulator sementara lainnya.",
-  "vd.recreate": "Sesi ini akan disimpan. Mulai sesi baru?"
+  "vd.recreate": "Sesi ini akan disimpan. Mulai sesi baru?",
+  "session.recovering": "Pemulihan",
+  "session.recoveringHint": "Simpul sedang memeriksa koneksi ke perangkat. Layar akan terbuka secara otomatis setelah perangkat siap.",
+  "session.savedAfterStop": "Sesi telah disimpan. Anda dapat memulainya lagi di Sesi saya."
 }

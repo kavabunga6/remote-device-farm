@@ -22,6 +22,8 @@ function fixture() {
   };
   const make = Id => ({ Id, State: { Running: true, Status: 'running', StartedAt: 'boot' }, NetworkSettings: { Networks: {} } });
   const self = make(io), device = make(emulator);
+  device.Config = { Labels: { 'remote-device-farm.session': sid, 'remote-device-farm.agent': agentId,
+    'remote-device-farm.managed': 'true' } };
   const control = new AgentControl({ agentId, slots: 2, ioContainerOverride: io }, docker);
   const state = { self, device, network, control, docker, actions: [], removed: 0 };
   let serial = 0;

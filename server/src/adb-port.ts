@@ -104,7 +104,7 @@ export class AdbPortBroker {
     let lease: Lease | null;
     try { lease = await this.lease(port); }
     catch { socket.destroy(); return; }
-    if (!lease || socket.destroyed || !this.hub.hasAgent(lease.host_id)) { socket.destroy(); return; }
+    if (!lease || socket.destroyed || !this.hub.hasAgent(lease.host_id, lease.session_id)) { socket.destroy(); return; }
     let key;
     try { key = parseAdbPublicKey(lease.public_key).key; }
     catch { socket.destroy(); return; }
@@ -188,7 +188,7 @@ export class AdbPortBroker {
         if (current.expires_at) hardLimit = Math.min(hardLimit, new Date(current.expires_at).getTime());
         if (current.lease_expires_at) until = Math.max(until, new Date(current.lease_expires_at).getTime());
         arm();
-        return !socket.destroyed;
+        return !socket.destroyed && this.hub.hasAgent(current.host_id, current.session_id);
       };
       if (!await authorized()) { socket.destroy(); return; }
       let checking = false;

@@ -84,7 +84,7 @@ export function createServerContext(pool: Pool, config: Config, auth: AuthServic
     const row = result.rows[0];
     if (!row) throw new ApiError(404, 'not_found', uiMessage('ui.0969eab86273', {}, 'en'));
     if (active && !['starting', 'running'].includes(row.state)) throw new ApiError(409, 'session_inactive', uiMessage('ui.9fa6e8e66b25', {}, 'en'));
-    const session = withDeadlines(sessionJson(row), policy);
+    const session = withDeadlines(sessionJson(row), policy, hub);
     if (active) assertAndroidLease(session);
     if (hasPermission(context.user, 'sessions.manageAll') && session.ownerId !== context.user.id &&
         shouldRecordAdminAccess(context.user.id, session.id)) {

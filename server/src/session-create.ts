@@ -1,3 +1,4 @@
+import { StartUnconfirmed } from './agent-requests.js';
 import { probeSessionDisk, reserveSessionDisk } from './session-disk.js';
 import { lockDeviceLaunch } from './virtual-device-launch.js';
 import { normalizeProviderStatuses, normalizeDeviceMetadata } from './generated/device-contract.js';
@@ -250,6 +251,9 @@ export function launchSession(
       if (!recovered.rowCount) await hub.command(hostId, id, 'kill', {}, START_CANCEL_TIMEOUT_MS).catch(() => {});
     }
   }).catch(async (error) => {
+    // A shutdown rejects local RPCs, not the Android start. Leave the slot and
+    // persisted deadline intact for the next broker's inventory reconciliation.
+    if (error instanceof StartUnconfirmed) return;
     await requestedLog;
     await sessionLog(pool, hostId, id, 'session.start_failed', redactLog(error instanceof Error ? error.message : String(error), secrets), 'error');
     const previous = await pool.query('SELECT startup_progress FROM sessions WHERE id=$1', [id]).catch(() => ({ rows: [] }));

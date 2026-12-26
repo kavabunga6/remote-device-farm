@@ -19,7 +19,6 @@ export type SessionHeadingProps = Omit<SessionControls, 'onChange'> & {
   onChange?: SessionControls['onChange'];
   compact?: boolean;
   profileName: string;
-  isPreparing: boolean;
   shared: boolean;
   deskActive: boolean;
   onBack: () => void;
@@ -39,7 +38,7 @@ function timeLabel(value: string | undefined): string {
   return Number.isNaN(date.getTime()) ? '—' : new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(date);
 }
 
-export function SessionHeading({ user, session, sessionId, profileName, isPreparing, shared, deskActive,
+export function SessionHeading({ user, session, sessionId, profileName, shared, deskActive,
   onBack, onRelease, onKill, onChange, onUpdated, actions, statusItems, metadataRows, metadataNote, modes, compact }: SessionHeadingProps) {
   const [sessionActionsOpen, setSessionActionsOpen] = useState(false);
   const sessionMetadataRef = useRef<HTMLDetailsElement>(null);
@@ -93,12 +92,13 @@ export function SessionHeading({ user, session, sessionId, profileName, isPrepar
             </details>;
   const rename = onChange && session && can(user, 'sessions.control') && session.ownerId === user.id
     ? () => { setLabelDraft(session.label || ''); setRenaming(true); } : null;
-  const release = onRelease && <button className="button danger owner-only" aria-label={t(isPreparing ? 'ui.b37fe0616b64' : 'ui.73cf3a18cd74')} onClick={() => { if (session) onRelease(session); }} disabled={!session || session.status === 'stopped'}><Icon name="power" size={17} /><span>{t(isPreparing ? 'ui.b37fe0616b64' : compact ? 'session.endShort' : 'ui.73cf3a18cd74')}</span></button>;
+  const starting = session?.status === 'starting';
+  const release = onRelease && <button className="button danger owner-only" aria-label={t(starting ? 'ui.b37fe0616b64' : 'ui.73cf3a18cd74')} onClick={() => { if (session) onRelease(session); }} disabled={!session || session.status === 'stopped'}><Icon name="power" size={17} /><span>{t(starting ? 'ui.b37fe0616b64' : compact ? 'session.endShort' : 'ui.73cf3a18cd74')}</span></button>;
   return <header className="session-heading" data-compact={compact || undefined}>
       <div className="session-title-row">
         <div className="session-title-top">
           <button type="button" className="back-link" onClick={onBack} aria-label={t('ui.156552b7ff38')} title={t('ui.156552b7ff38')}><Icon name="chevronLeft" size={19} /></button>
-            {renaming
+            {renaming && rename
               ? <form className="rename-form" onSubmit={event => { event.preventDefault(); void saveLabel(); }}>
                 <input id="session-label" value={labelDraft} maxLength={60} autoFocus aria-label={t('ui.6b8f3a2815e3')} placeholder={t('ui.b7fcc36a24ca')} onChange={event => setLabelDraft(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') setRenaming(false); }} />
                 <button type="submit" className="button primary small">{t('ui.b4d30cae5289')}</button>
@@ -138,7 +138,7 @@ export function SessionHeading({ user, session, sessionId, profileName, isPrepar
       {compact && session && <span className={session.status === 'running' ? 'sr-only' : undefined}><SessionStatusBadge status={session.status}/></span>}
       {!compact && <div className="session-status-row">
         <div className="session-status-items">
-            {session && <SessionStatusBadge status={isPreparing ? 'starting' : session.status} />}
+            {session && <SessionStatusBadge status={session.status} recovering={session.recovering} />}
             {statusItems}
             {metadata}
         </div>

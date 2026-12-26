@@ -77,7 +77,7 @@ function engine(expectedDensity = 560) {
       return docker.disk;
     }
     if (path.startsWith('/containers/json?')) {
-      return decodeURIComponent(path).includes('"volume"') && docker.writer ? [docker.writer] : [];
+      return decodeURIComponent(path).includes('"volume"') && docker.writer ? [docker.writer, ...(docker.otherHolders ?? [])] : [];
     }
     if (path.startsWith('/containers/create?')) {
       assert.equal(docker.writer, undefined);
@@ -86,7 +86,7 @@ function engine(expectedDensity = 560) {
       assert.deepEqual(body.HostConfig.Mounts, [{ Type: 'volume', Target: '/rdf-data', Source: docker.disk.Name, VolumeOptions: { NoCopy: true } }]);
       assert.ok(body.Env.includes('RDF_PERSISTENCE=avd-v1'));
       assert.ok(body.Env.includes('RDF_DENSITY=' + expectedDensity));
-      docker.writer = { Id: 'cid', Name: '/' + path.split('=')[1], Config: body, State: { Running: false },
+      docker.writer = { Id: 'cid', Image: body.Image, Name: '/' + path.split('=')[1], Config: body, State: { Running: false },
         NetworkSettings: { Networks: body.NetworkingConfig.EndpointsConfig },
         Mounts: [{ Type: 'volume', Destination: '/rdf-data', Name: docker.disk.Name, RW: true }] };
       if (docker.loseCreate) throw new Error('connection lost');
@@ -242,4 +242,54 @@ test('generated starts, stops, disconnects, retries and deletes retain exactly o
       assert.equal(agent.busyDisks.size, 0);
     }
   }
+});
+
+test('recovery cannot adopt a substituted disk, untrusted image or a second disk attachment', async () => {
+  const docker = engine(), agent = control(docker);
+  await agent.handle(start('session1'));
+  const writer = docker.writer, image = docker.image;
+  const recover = () => control(docker).recover();
+  const verify = () => control(docker).handle({ op: 'verifyRecovery', sessionId: 'session1', containerId: writer.Id });
+  const heldBy = () => docker.writer?.Id;
+  for (const mutate of [
+    () => { docker.otherHolders = [{ Id: 'foreign' }]; },
+    () => { docker.image = { ...image, Id: 'sha256:' + '7'.repeat(64) }; },
+    () => { docker.image = { ...image, RepoDigests: ['other/farm@' + virtualDevice.imageDigest] }; },
+    () => { docker.writer = { ...writer, Image: 'sha256:' + '0'.repeat(64) }; },
+  ]) {
+    mutate();
+    await assert.rejects(verify(), /disk_busy|image_incompatible/);
+    await assert.rejects(recover(), /disk_busy|image_incompatible/);
+    assert.equal(heldBy(), writer.Id);
+    assert.equal(docker.writer.State.Running, true);
+    docker.otherHolders = [];
+    docker.writer = writer;
+    docker.image = image;
+    const [lease] = await recover();
+    assert.deepEqual(lease.virtualDevice, virtualDevice);
+    assert.deepEqual((await verify()).virtualDevice, virtualDevice);
+  }
+  for (const field of ['managed', 'session', 'agent']) {
+    const key = 'remote-device-farm.' + field, prior = writer.Config.Labels[key];
+    writer.Config.Labels[key] = 'foreign';
+    await assert.rejects(verify(), /not owned/);
+    assert.equal(heldBy(), writer.Id);
+    writer.Config.Labels[key] = prior;
+  }
+  await assert.rejects(control(docker).handle({
+    ...start('session1', true),
+    profile: { ...profile, virtualDevice: { ...virtualDevice, ownerId: virtualDevice.id } },
+  }), /mount_mismatch/);
+  assert.equal(heldBy(), writer.Id);
+});
+
+test('a second attachment racing Docker create prevents all writes and preserves the disk', async () => {
+  const docker = engine();
+  docker.otherHolders = [{ Id: 'some-other-process' }];
+  await assert.rejects(control(docker).handle(start('session1')), /disk_busy/);
+  assert.equal(docker.writer, undefined);
+  assert.ok(docker.disk);
+  docker.otherHolders = [];
+  await control(docker).handle(start('session2', true));
+  assert.equal(docker.writer.State.Running, true);
 });

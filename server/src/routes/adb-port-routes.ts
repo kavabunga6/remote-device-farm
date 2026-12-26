@@ -170,7 +170,7 @@ export function registerAdbPortRoutes(app: Express, context: ServerContext, brok
       [session.id, config.maxSessionHours ?? 0],
     );
     const access = result.rows[0];
-    res.json({ access: session.state === 'running' && context.hub.hasAgent(session.hostId) && access && access.owner_user_id === current(res).user.id && isAdbPortInRange(config.adbPorts, Number(access.port))
+    res.json({ access: session.state === 'running' && context.hub.hasAgent(session.hostId, session.id) && access && access.owner_user_id === current(res).user.id && isAdbPortInRange(config.adbPorts, Number(access.port))
       ? { sessionId: session.id, host: config.adbPorts.host, port: access.port,
           expiresAt: access.expires_at ? new Date(access.expires_at).toISOString() : null,
           fingerprint: access.fingerprint }

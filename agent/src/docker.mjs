@@ -113,7 +113,10 @@ export class DockerClient extends DockerTransport {
       body.NetworkingConfig.EndpointsConfig = { [networks.management]: { Aliases: [name] } };
       created = await this.request('POST', `/containers/create?name=${encodeURIComponent(containerName)}`, body);
       // Never interrupt a mutating Docker call. Its response is needed for rollback.
-      if (disk) await verifyDisk(this, await this.inspect(created.Id), agentId, profile.virtualDevice);
+      if (disk) {
+        const repository = profile.image.split('@')[0];
+        await verifyDisk(this, await this.inspect(created.Id), agentId, profile.virtualDevice, [repository]);
+      }
       signal?.throwIfAborted();
       await this.request('POST', `/containers/${encodeURIComponent(created.Id)}/start`);
       signal?.throwIfAborted();

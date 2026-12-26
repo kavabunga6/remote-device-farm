@@ -4,6 +4,7 @@ import { agentMessage } from '../messages.mjs';
 import { probeAndroid, androidCapabilities } from './android-capabilities.mjs';
 import { diagnosticReporter } from '../session-diagnostics.mjs';
 import { DeviceProvider } from './base.mjs';
+import { beginEmulatorReconnect, probeRecoveredEmulators, recoverEmulators } from './emulator-recovery.mjs';
 import { resolveGpuBackend } from '../docker-options.mjs';
 import { androidOps } from './android-ops.mjs';
 import { AndroidTraceCapture, recordAndroidTrace, sampleAndroidProcesses } from '../android-performance.mjs';
@@ -104,50 +105,25 @@ export class EmulatorProvider extends DeviceProvider {
     const preparing = entry.startupPending === true || entry.cleanupPending === true;
     return { ...(entry.details ?? androidCapabilities(this.capabilities, null)),
       containerId: entry.containerId, networkEnabled: entry.networkEnabled,
+      ...(entry.virtualDevice && { virtualDevice: entry.virtualDevice }),
+      ...(entry.recoveryPending && { recoveryPending: true }),
       preparing, bootReady: !preparing && entry.bootReady === true };
   }
 
-  async recover() {
-    for (const entry of await this.control.recover({ onLog: event => {
-      if (this.recoveryDiagnostics.length < 4000) this.recoveryDiagnostics.push(event);
-    } })) this.sessions.set(entry.sessionId, {
-      ...entry, serial: `${entry.name}:5555`, inspectorRecovery: true, captureDisplay: true, startupPending: true, recoveryPending: true, bootReady: false,
-    });
-    await this.maintain({ onLog: event => { if (this.recoveryDiagnostics.length < 4000) this.recoveryDiagnostics.push(event); } });
-  }
+  recover() { return recoverEmulators(this); }
 
-  async maintain({ onLog } = {}) {
-    await Promise.all([...this.sessions].filter(([, entry]) => entry.recoveryPending && !entry.cleanupPending).map(([sessionId, entry]) => {
-      if (entry.recoveryProbe) return entry.recoveryProbe;
-      const abort = new AbortController();
-      entry.recoveryAbort = abort;
-      const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(3000)]);
-      entry.recoveryProbe = (async () => {
-        try {
-          await this.adb.connect(entry.serial, { signal });
-          const result = await this.adb.run(entry.serial, ['shell', 'getprop', 'sys.boot_completed'],
-            { timeoutMs: 3000, maxOutputBytes: 4096, signal });
-          signal.throwIfAborted();
-          if (this.sessions.get(sessionId) === entry && result.exitCode === 0 && String(result.stdout).trim() === '1') {
-            onLog?.({ sessionId, code: 'session.android_ready', message: agentMessage('agent.androidReady'), severity: 'info', service: 'agent' });
-            entry.details = await probeAndroid(this.adb, entry.serial, this.capabilities, { signal });
-            signal.throwIfAborted();
-            if (entry.inspectorRecovery) { await this.inspector.command(sessionId, entry.serial, { op: 'stop', reason: 'recovery' }).catch(() => {}); entry.inspectorRecovery = false; }
-            signal.throwIfAborted();
-            if (this.sessions.get(sessionId) !== entry || entry.cleanupPending) return;
-            entry.bootReady = true;
-            entry.startupPending = false;
-            entry.recoveryPending = false;
-          }
-        } catch { /* Keep preparing; the next heartbeat retries within the broker's startup deadline. */ }
-      })().finally(() => { entry.recoveryProbe = null; entry.recoveryAbort = null; });
-      return entry.recoveryProbe;
-    }));
-  }
+  beginReconnect() { beginEmulatorReconnect(this.sessions); }
+
+  maintain(options) { return probeRecoveredEmulators(this, options); }
 
   async reconcile() {
-    const running = new Set((await this.control.inventory()).filter((c) => c.running).map((c) => c.containerId));
-    return [...this.sessions].filter(([, e]) => ((!e.startupPending || e.recoveryPending) && !running.has(e.containerId)) || e.cleanupPending).map(([id]) => id);
+    // Inventory can be older than a concurrent start. Only reconcile the
+    // exact reservations that were already eligible when the scan began.
+    const candidates = [...this.sessions].filter(([, e]) => !e.startupPending || e.recoveryPending || e.cleanupPending);
+    if (!candidates.length) return [];
+    const running = new Set((await this.control.inventory()).filter(c => c.running).map(c => c.containerId));
+    return candidates.filter(([id, e]) => this.sessions.get(id) === e &&
+      (e.cleanupPending || !running.has(e.containerId))).map(([id]) => id);
   }
 
   // Emulator capacity is reported by the heartbeat's slots field, not as a physical device.
@@ -195,6 +171,10 @@ export class EmulatorProvider extends DeviceProvider {
         const preparingAt = performance.now();
         const entry = { name: 'rdf-' + sessionId, serial: `rdf-${sessionId}:5555`,
           cpu: profile.cpu, memoryMb: profile.memoryMb, startupPending: true };
+        if (profile.virtualDevice) {
+          const { id, ownerId, imageDigest } = profile.virtualDevice;
+          entry.virtualDevice = { id, ownerId, imageDigest };
+        }
         this.sessions.set(sessionId, entry);
         try {
           const key = await this.adb.publicKey(); signal?.throwIfAborted();
@@ -261,8 +241,10 @@ export class EmulatorProvider extends DeviceProvider {
     const entry = this.sessions.get(sessionId);
     this.traceCapture.dispose(sessionId);
     this.inspector.dispose(sessionId);
+    const captureDiagnostics = !entry?.cleanupPending;
+    if (entry) entry.cleanupPending = true;
     entry?.recoveryAbort?.abort(new Error(agentMessage('agent.edb6e60881d1')));
-    const cleanup = await this.control.stop(sessionId, { onLog, captureDiagnostics: !entry?.cleanupPending });
+    const cleanup = await this.control.stop(sessionId, { onLog, captureDiagnostics });
     const confirmed = entry?.containerId && cleanup?.removedContainerId === entry.containerId;
     if (entry && !confirmed && (await this.control.inventory({ sessionId })).some(c => !entry.containerId || c.containerId === entry.containerId)) {
       throw new Error(agentMessage('agent.e7e47949c94a'));

@@ -17,6 +17,7 @@ export type DataAction = 'save' | 'discard';
 export type DiskMode = 'temporary' | 'saved';
 
 export interface SavedSession {
+  recovering?: boolean;
   display?: AndroidDisplay;
   diskMode?: DiskMode;
   id: string; name: string; profileName: string; profileId: string; hostId: string | null;
@@ -26,6 +27,8 @@ export interface SavedSession {
 }
 
 export interface DeviceSession {
+  /** Keep lifecycle state intact for safe stop while the node revalidates the lease. */
+  recovering?: boolean;
   diskMode?: DiskMode;
   adbAddress?: string;
   deviceType?: Profile['deviceType'];

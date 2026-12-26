@@ -32,7 +32,7 @@ export function registerSessionRoutes(app: Express, context: ServerContext): voi
     const { rows } = await pool.query(sql, values);
     const addresses = await sessionAddresses(context, user, rows.filter(row => row.state === 'running' && row.owner_user_id === user.id).map(row => row.id));
     res.set('Cache-Control', 'private, no-store');
-    res.json({ sessions: rows.map(row => ({ ...withDeadlines(sessionJson(row), policy),
+    res.json({ sessions: rows.map(row => ({ ...withDeadlines(sessionJson(row), policy, hub),
       ...(addresses.has(row.id) ? { adbAddress: addresses.get(row.id) } : {}) })) });
   }));
   app.get('/api/sessions/:id', requireAuth, route(async (req, res) => {
