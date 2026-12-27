@@ -26,7 +26,7 @@ test('download link is public; token setup has no editable node or server fields
   const download = await downloading; expect(gunzipSync(await readFile((await download.path())!)).toString()).toBe('Demo agent package for UI development only.');
 });
 
-test('issuing one token exports two connection values and detects the node after its first connection', async ({ page, context }) => {
+test('issuing one token exports the scrcpy default and detects the node after its first connection', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   let issued = false, body: unknown = null;
   await page.route('**/api/admin/agents', route => {
@@ -43,7 +43,7 @@ test('issuing one token exports two connection values and detects the node after
   await expect(dialog.locator('.agent-config-result pre')).not.toContainText(token);
   const downloading = page.waitForEvent('download'); await dialog.getByRole('button', { name: 'Download .env.agent', exact: true }).click();
   const content = await readFile((await (await downloading).path())!, 'utf8');
-  expect(content).toBe(`AGENT_SERVER_URL=${new URL(page.url()).origin}\nAGENT_TOKEN=${token}\nAGENT_SLOTS=1\n`);
+  expect(content).toBe(`AGENT_SERVER_URL=${new URL(page.url()).origin}\nAGENT_TOKEN=${token}\nAGENT_SLOTS=1\nAGENT_EMULATOR_STREAM=scrcpy\n`);
   await dialog.getByRole('button', { name: 'Copy token', exact: true }).click(); expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(token);
   await expect(dialog.locator('.agent-connection-check')).toContainText('Node connected');
   await expect(dialog.locator('.agent-connection-check')).toContainText('Example node');

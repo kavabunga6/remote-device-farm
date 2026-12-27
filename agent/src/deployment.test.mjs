@@ -2,6 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
+test('new Android installations default to scrcpy without forcing an override in Compose', async () => {
+  const read = async path => (await readFile(new URL(path, import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
+  for (const path of ['../../.env.agent.example', '../../scripts/init-local.mjs', '../INSTALL.txt', '../Dockerfile']) {
+    const values = [...(await read(path)).matchAll(/^[ \t]*(?:ENV )?AGENT_EMULATOR_STREAM=(.*)$/gm)];
+    assert.deepEqual(values.map(match => match[1]), ['scrcpy'], path);
+  }
+  for (const path of ['../../compose.agent.yaml', '../compose.bundle.yaml', '../../deploy/homelab/compose.yaml']) {
+    const agent = (await read(path)).split('  agent:\n')[1];
+    assert.match(agent, /env_file:/, path);
+    assert.doesNotMatch(agent, /AGENT_EMULATOR_STREAM\s*[:=]/, path);
+  }
+});
+
 test('homelab split keeps the existing ADB key source read-only and gives Docker socket only to control', async () => {
   const compose = (await readFile(new URL('../../deploy/homelab/compose.yaml', import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
   const importer = compose.split('  agent-key-import:\n')[1]?.split('  agent-control:\n')[0];

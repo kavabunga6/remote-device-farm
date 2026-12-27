@@ -69,6 +69,7 @@ AGENT_TOKEN=ВСТАВЬТЕ_ВЫДАННЫЙ_СЕРВЕРОМ_ТОКЕН
 AGENT_SERVER_URL=https://farm.example.com
 AGENT_HOST_IP=192.0.2.20
 AGENT_SLOTS=1
+AGENT_EMULATOR_STREAM=scrcpy
 AGENT_ALLOWED_IMAGE_PREFIXES=us-docker.pkg.dev/android-emulator-268719/images/
 AGENT_EMU_CONSOLE=auto
 ```
@@ -132,6 +133,7 @@ tar -xzf rdf-linux-agent.tar.gz
 AGENT_SERVER_URL=https://farm.example.com
 AGENT_TOKEN=ВСТАВЬТЕ_ВЫДАННЫЙ_ТОКЕН
 AGENT_SLOTS=1
+AGENT_EMULATOR_STREAM=scrcpy
 ```
 
 Адрес сервера и токен указываются **на узле, в `.env.agent`**. Адрес в окне подключения — подсказка для этого файла; он не меняет сетевые настройки узла. Если с узла сервер доступен по другому адресу, измените `AGENT_SERVER_URL` в файле. Для HTTP агент использует WebSocket, для HTTPS — защищённый WebSocket. Сертификат сервера должен быть доверенным для Node.js внутри контейнера.
@@ -203,6 +205,8 @@ AGENT_ALLOWED_IMAGE_PREFIXES=us-docker.pkg.dev/android-emulator-268719/images/
 или MAC агента повторно не используются. Подробности — в [инструкции сетевой изоляции](../../deploy/firewall/README.md).
 
 ## Образы и сборщик
+
+Новые установки используют scrcpy по WebSocket. Для существующего узла проверьте `AGENT_EMULATOR_STREAM` в `.env.agent` и дополнительных файлах Compose. Явное значение `native` сохраняется при обновлении. Чтобы вернуть scrcpy, замените его на `scrcpy` и пересоздайте контейнер агента после завершения активных сессий.
 
 Для управляемых эмуляторов доступен [экспериментальный источник видео через gRPC/WebRTC](../guides/native-emulator-stream.md). Настройка `AGENT_EMULATOR_STREAM=native` не требует разрешать прямые подключения к узлу; по умолчанию используется scrcpy.
 

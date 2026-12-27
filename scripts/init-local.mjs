@@ -41,6 +41,7 @@ AGENT_NAME=Local host
 AGENT_TOKEN=${token}
 AGENT_BROKER_URL=ws://web:80/agent/connect
 AGENT_SLOTS=1
+AGENT_EMULATOR_STREAM=scrcpy
 AGENT_ALLOWED_IMAGE_PREFIXES=us-docker.pkg.dev/android-emulator-268719/images/,localhost:5000/rdf-emulator
 `);
 write('compose.override.yaml', `# Generated for one Linux host only. Every /v2/ request still goes through nginx authentication.

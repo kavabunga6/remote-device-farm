@@ -55,4 +55,5 @@ RUN test -r /app/package.json \
     && node --input-type=module -e "await import('ws'); await import('./src/config.mjs')"
 USER root
 
+ENV AGENT_EMULATOR_STREAM=scrcpy
 CMD ["node", "src/main.mjs"]

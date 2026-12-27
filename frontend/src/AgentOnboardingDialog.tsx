@@ -96,6 +96,7 @@ export function AgentOnboardingDialog({ existingHostId, onClose, onChanged }: { 
     `AGENT_TOKEN=${token ?? t('ui.7ea2e0c4db73')}`,
     ...(existingHostId ? [`AGENT_ID=${existingHostId}`] : []),
     'AGENT_SLOTS=1',
+    ...(!existingHostId ? ['AGENT_EMULATOR_STREAM=scrcpy'] : []),
     '',
   ].join('\n');
   const copyDownloadLink = async () => {

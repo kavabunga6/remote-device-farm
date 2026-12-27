@@ -10,6 +10,7 @@ Requirements: Linux x86-64 with /dev/kvm, Docker Engine 28+ and Compose 2.30+.
    AGENT_SERVER_URL=https://farm.example.com
    AGENT_TOKEN=replace-with-the-issued-token
    AGENT_SLOTS=1
+   AGENT_EMULATOR_STREAM=scrcpy
    The node ID is derived automatically from a newly issued token. Do not share
    the token or .env.agent with the archive; the token is shown only when issued.
 2. Install the node firewall before starting devices (systemd example):
@@ -75,6 +76,10 @@ authenticates its internal Android connection with its own RSA-2048 ADB key. Kee
 that private key in the agent ADB keys volume; it is never returned to clients.
 If ADB_PUBLIC_KEY_FILE is set, use a .pub path with its private half beside it
 (the same filename without .pub). No device-side user approval is required.
+
+The default Android video source is scrcpy. Changing the transport does not
+change the source. Existing installations with an explicit native override
+can select scrcpy in .env.agent and recreate the idle agent container.
 
 Direct connections are disabled by default (AGENT_ALLOW_DIRECT_CONNECTIONS=0).
 Browser video and input use WebSocket through the server. WebRTC requires both
