@@ -16,7 +16,7 @@ const isControlStream = stream => stream instanceof ScrcpyStream || stream?.mode
 export class StreamManager {
   constructor({ adb, serverPath, emit, canEmitVideo = () => true, screenshotIntervalMs = 800,
     scrcpyRetryIntervalMs = 5000, createScrcpyStream = options => new ScrcpyStream(options),
-    createNativeStream = null, createNativeAudioStream = null,
+    createNativeStream = null, createNativeAudioStream = null, onScreenshots = () => {},
     createEmulatorAudioStream = options => new EmulatorAudioStream(options) }) {
     this.adb = adb;
     this.serverPath = serverPath;
@@ -26,6 +26,7 @@ export class StreamManager {
     this.scrcpyRetryIntervalMs = scrcpyRetryIntervalMs;
     this.createScrcpyStream = createScrcpyStream;
     this.createNativeStream = createNativeStream;
+    this.onScreenshots = onScreenshots;
     this.createNativeAudioStream = createNativeAudioStream;
     this.createEmulatorAudioStream = createEmulatorAudioStream;
     this.streams = new Map();
@@ -36,8 +37,15 @@ export class StreamManager {
 
   async start(sessionId, serial, { captureDisplay = false } = {}) {
     const existing = this.streams.get(sessionId);
-    if (existing?.starting) return existing.ready;
+    if (existing?.starting) {
+      const result = await existing.ready;
+      if (!captureDisplay || result?.mode !== 'emulator-rtc') return result;
+      // The old owner may have been stopped or replaced while we waited.
+      if (this.streams.get(sessionId) !== existing.candidate) throw new Error(diagnostic('scrcpy.6431866ac8'));
+      return this.switchNativeToDisplay(sessionId, serial, existing.candidate);
+    }
     if (existing) {
+      if (captureDisplay && existing.mode === 'emulator-rtc') return this.switchNativeToDisplay(sessionId, serial, existing);
       existing.resendConfig?.(true);
       this.emulatorAudio.get(sessionId)?.resendConfig();
       if (!isControlStream(existing)) this.scheduleScrcpyRetry(sessionId, serial, existing);
@@ -224,6 +232,9 @@ export class StreamManager {
   }
 
   screenshotStream(sessionId, serial, previousCleanup) {
+    // Revoke coded media before the first ADB screenshot, which may itself
+    // stall. A one-off native PNG seed never enters this fallback.
+    this.onScreenshots(sessionId);
     const controller = new AbortController();
     const { signal } = controller;
     const state = { closed: false, serial, signal, retryTimer: null, retryTask: null,

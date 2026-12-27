@@ -23,7 +23,7 @@ import { useSessionAudience } from './useSessionAudience';
 import { audienceDescription } from './session-audience';
 import { useSessionConsole } from './useSessionConsole';
 import { useSessionCapture } from './useSessionCapture';
-import { useSessionStream, type ConnectionMode } from './useSessionStream';
+import { useSessionStream } from './useSessionStream';
 import { SessionAudioControl, SessionMediaStatus, sessionVideoDescription } from './SessionMediaStatus';
 import { AndroidStreamPlaceholder } from './AndroidStreamPlaceholder';
 import { AndroidDeviceControls } from './AndroidDeviceControls';
@@ -63,10 +63,9 @@ export function SessionView({ sessionId, initialSession, user, profiles, onBack,
     document.addEventListener('visibilitychange', update);
     return () => document.removeEventListener('visibilitychange', update);
   }, []);
-  const [connectionMode, setConnectionMode] = useState<ConnectionMode>('websocket');
   // A static emulator may only produce a single keyframe. Start decoding once
   // the workspace has mounted a canvas to receive it.
-  const stream = useSessionStream(sessionId, audioEnabled, connectionMode, { preparing: !isRunning });
+  const stream = useSessionStream(sessionId, audioEnabled, { preparing: !isRunning });
   useEffect(() => {
     // Revalidate promptly on a broken transport, before the next regular poll.
     if (isRunning && stream.status === 'disconnected') void refresh();
@@ -136,7 +135,7 @@ export function SessionView({ sessionId, initialSession, user, profiles, onBack,
   const profileName = session?.profileName || t('ui.85e2179937ff');
   const canShare = !shared && !isPreparing && can(user, 'sessions.share');
   const audioControl = {
-    mode: connectionMode, audioTransport: stream.audioTransport, audioEnabled, audioState: stream.audioState,
+    mode: stream.mode, audioTransport: stream.audioTransport, audioEnabled, audioState: stream.audioState,
     audioNotice: stream.audioNotice, audioBusy: !isRunning || busy === 'audio', audioPending: busy === 'audio',
     onUnlockAudio: stream.unlockAudio,
     onToggleAudio: !shared && can(user, 'sessions.control') && hasCapability(session, 'audio') ? () => void toggleAudio(stream.unlockAudio) : undefined,
@@ -157,7 +156,8 @@ export function SessionView({ sessionId, initialSession, user, profiles, onBack,
       </>,
       statusItems: <>
         {!isPreparing && <SessionMediaStatus compact={deskActive} showAudio={activeWorkspaceMode === 'tools'} status={stream.status} format={stream.format} transport={stream.transport} streamError={stream.streamError}
-          onModeChange={mode => { resetPointer(); setConnectionMode(mode); }} onReconnect={stream.reconnect} metrics={stream.metrics}
+          nativeVideo={stream.nativeVideo} canSelectScrcpy={stream.canSelectScrcpy}
+          rtcUnavailable={stream.rtcUnavailable} onModeChange={mode => { resetPointer(); stream.changeMode(mode); }} onReconnect={stream.reconnect} metrics={stream.metrics}
           {...audioControl} />}
         {!shared && !recovering && <SessionAdbControl ref={adbControlRef} sessionId={sessionId} session={session} user={user} isPreparing={isPreparing} />}
       </>,

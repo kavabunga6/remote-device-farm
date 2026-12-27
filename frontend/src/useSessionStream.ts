@@ -5,11 +5,12 @@ import { localizeText, t } from './i18n';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { sessionSocketUrl } from './api';
 import { HEARTBEAT_INTERVAL_MS, INPUT_BUFFER_LIMIT, reconnectDelay, StreamControl } from './stream-control';
+import { chooseTransport, initialTransport, rtcUnavailable, type ConnectionMode, type RtcCodec, type TransportOption } from './session-transport';
 import { createSessionRtc, type RtcConfiguration } from './session-rtc';
 
 export type StreamStatus = 'connecting' | 'live' | 'disconnected' | 'unsupported';
 export type StreamTransport = 'scrcpy' | 'native' | 'mjpeg' | 'images' | 'webrtc' | null;
-export type ConnectionMode = 'websocket' | 'webrtc';
+export type { ConnectionMode } from './session-transport';
 export type StreamMetrics = { rttMs: number | null; fps: number | null; iceRttMs: number | null; packetsLost: number | null };
 export type SessionAudioState = 'disabled' | 'connecting' | 'waiting' | 'unlock' | 'receiving' | 'silent' | 'unavailable';
 const AUDIO_ACTIVITY_MS = 1500;
@@ -19,8 +20,26 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : t('ui.b9f61453dd3f');
 }
 
-export function useSessionStream(id: string, audioEnabled: boolean, mode: ConnectionMode = 'websocket',
-  { preparing = false }: { preparing?: boolean } = {}) {
+export function useSessionStream(id: string, audioEnabled: boolean, { preparing = false }: { preparing?: boolean } = {}) {
+  const [selection, setSelection] = useState(initialTransport(id));
+  const choice = selection.sessionId === id && !preparing ? selection : initialTransport(id);
+  const { mode } = choice;
+  const scrcpyRequest = useRef<string | null>(null);
+  const changeMode = (next: TransportOption) => {
+    const selected = chooseTransport(choice, next);
+    if (selected === choice) return;
+    setSelection(selected);
+    if (next === 'scrcpy') {
+      retryAttemptRef.current = 0;
+      scrcpyRequest.current = id;
+      setRetry(value => value + 1);
+    }
+  };
+  const reconnect = () => {
+    retryAttemptRef.current = 0;
+    setSelection(initialTransport(id, mode));
+    setRetry(value => value + 1);
+  };
   const imageRef = useRef<HTMLImageElement>(null);
   const imageResultRef = useRef<((image: HTMLImageElement) => void) | null>(null);
   const latestImage = useRef<string | null>(null);
@@ -119,20 +138,29 @@ export function useSessionStream(id: string, audioEnabled: boolean, mode: Connec
     if (context && context.state !== 'closed') void context.close().catch(() => {});
   }, []);
   useEffect(() => {
-    const online = () => { retryAttemptRef.current = 0; setRetry(value => value + 1); };
+    const online = () => {
+      retryAttemptRef.current = 0;
+      setSelection(initialTransport(id));
+      setRetry(value => value + 1);
+    };
     const offline = () => {
       sendInputRef.current = () => false;
+      setSelection(initialTransport(id));
       setInputReady(false); setConnected(false); setStatus('disconnected');
       setStreamError(t('ui.9193089515d9'));
       rtcRef.current?.close(); socketRef.current?.close();
     };
     window.addEventListener('online', online); window.addEventListener('offline', offline);
     return () => { window.removeEventListener('online', online); window.removeEventListener('offline', offline); };
-  }, []);
+  }, [id]);
   useEffect(() => {
     setInputReady(false); sendInputRef.current = () => false;
     setMetrics({ rttMs: null, fps: null, iceRttMs: null, packetsLost: null });
     setAudioTransport(null);
+    setSelection(current => initialTransport(id, mode, current.sessionId === id && !preparing ? current.failure : ''));
+    // Consume this session-wide action once, never on a retry or on another session.
+    const switchSource = scrcpyRequest.current === id;
+    scrcpyRequest.current = null;
     if (preparing) { setConnected(false); setStatus('connecting'); setStreamError(''); return; }
     if (!navigator.onLine) { setConnected(false); setStatus('disconnected'); return; }
     let closed = false;
@@ -150,8 +178,11 @@ export function useSessionStream(id: string, audioEnabled: boolean, mode: Connec
     let previousMetricsAt = performance.now();
     let openedAt = performance.now();
     let rtcConfiguration: RtcConfiguration | null = null;
-    let rtcVideoConfigured = false;
-    const socket = new WebSocket(sessionSocketUrl(id) + (mode === 'webrtc' ? '?transport=webrtc' : ''), SessionVideo.protocol);
+    let rtcCodec: RtcCodec | null = null;
+    let negotiatedCodec: RtcCodec | null = null;
+    let canSelectScrcpy = false;
+    const query = mode === 'webrtc' ? '?transport=webrtc' : switchSource ? '?source=scrcpy' : '';
+    const socket = new WebSocket(sessionSocketUrl(id) + query, SessionVideo.protocol);
     socket.binaryType = 'arraybuffer';
     const clearStartupTimer = () => {
       if (startupTimer !== undefined) window.clearTimeout(startupTimer);
@@ -166,8 +197,9 @@ export function useSessionStream(id: string, audioEnabled: boolean, mode: Connec
       startupTimer = window.setTimeout(() => {
         startupTimer = undefined;
         if (closed || disconnected || hasFrame) return;
-        setStreamError(t(mode === 'webrtc' ? 'ui.2770d99cb256' : 'ui.5bd5372ebf55'));
-        finishConnection();
+        const message = t(mode === 'webrtc' ? 'ui.2770d99cb256' : 'ui.5bd5372ebf55');
+        setStreamError(message);
+        finishConnection(message);
       }, FIRST_FRAME_TIMEOUT_MS);
     };
     const markFrame = () => {
@@ -200,14 +232,27 @@ export function useSessionStream(id: string, audioEnabled: boolean, mode: Connec
       audio: (needsGesture, notice) => { setAudioNeedsGesture(needsGesture); setAudioNotice(notice); },
       audioPacket: hasSignal => { setAudioTransport('webrtc'); markAudioPlayback(hasSignal); },
       error: (message, permanent) => {
-        if (closed) return;
+        if (closed || disconnected) return;
         unsupportedVideo = permanent === true; setStreamError(message); setControlReady(false);
-        finishConnection();
+        finishConnection(message);
       },
     }, audioEnabledRef.current) : null;
     rtcRef.current = rtc;
-    const maybeStartRtc = () => {
-      if (rtc && rtcConfiguration && (!rtcConfiguration.available || rtcVideoConfigured)) void rtc.start(rtcConfiguration);
+    const updateRtc = () => {
+      const reason = rtcUnavailable(rtcConfiguration, rtcCodec);
+      const native = rtcCodec === 'vp8';
+      setSelection(current => {
+        if (current.sessionId !== id || current.mode !== mode) return current;
+        if (current.reason === reason && current.native === native && current.canSelectScrcpy === canSelectScrcpy) return current;
+        return { ...current, reason, native, canSelectScrcpy };
+      });
+      if (!rtc) return;
+      // Capabilities and codec metadata may arrive in either order. Also
+      // honor a policy withdrawal after the peer has already connected.
+      if (!rtcConfiguration || (rtcConfiguration.available && !rtcCodec)) return;
+      if (reason) { finishConnection(reason); return; }
+      negotiatedCodec = rtcCodec;
+      void rtc.start(rtcConfiguration);
     };
     waitForFrame(null);
     const sendPing = () => {
@@ -310,12 +355,13 @@ export function useSessionStream(id: string, audioEnabled: boolean, mode: Connec
           if (!rtc) setControlReady(true);
           sendPing();
         }
-        if (message.rtc) { rtcConfiguration = message.rtc; maybeStartRtc(); }
+        if (message.rtc) { rtcConfiguration = message.rtc; updateRtc(); }
         return;
       }
       if (message.type === 'rtc-capabilities') {
+        canSelectScrcpy = message.canSelectScrcpy === true;
         rtcConfiguration = { available: message.available === true, iceServers: message.iceServers, reason: message.reason };
-        maybeStartRtc(); return;
+        updateRtc(); return;
       }
       if (message.type === 'pong') {
         if (control.pong(message, performance.now()) && !rtc) setMetrics(previous => ({ ...previous, rttMs: control.rttMs }));
@@ -323,8 +369,8 @@ export function useSessionStream(id: string, audioEnabled: boolean, mode: Connec
       }
       if (message.type === 'rtc-answer' && message.description) { void rtc?.answer(message.description); return; }
       if (message.type === 'rtc-error') {
-        unsupportedVideo = true; setStreamError(message.message || t('ui.2fb778811f4c'));
-        finishConnection(); return;
+        if (rtc) finishConnection(message.message || t('ui.2fb778811f4c'));
+        return;
       }
       if (message.type === 'input-error') {
         setStreamError(message.message || t('ui.a156ef936b6d'));
@@ -333,7 +379,22 @@ export function useSessionStream(id: string, audioEnabled: boolean, mode: Connec
       // Transport capability can change without a new codec configuration (including identical SPS/PPS).
       if (message.type === 'frame' || message.type === 'video-config') setNativeTouches(message.nativeTouches === true);
 
-      if (rtc && message.type === 'video-config' && (message.data || message.codec === 'vp8')) { rtcVideoConfigured = true; maybeStartRtc(); }
+      if (message.type === 'video-config') {
+        const codec = message.codec === 'vp8' ? 'vp8' : !message.codec || message.codec === 'h264' ? 'h264' : null;
+        // A different viewer can switch the shared source. A negotiated
+        // peer cannot restart in-place, even if its heartbeat is still live.
+        if (negotiatedCodec && negotiatedCodec !== codec) { finishConnection(null); return; }
+        rtcCodec = codec === 'h264' && !message.data ? null : codec;
+        updateRtc();
+      } else if (message.type === 'frame' && rtcCodec) {
+        // Native VP8 seeds a static screen with one PNG while waiting for a keyframe.
+        const nativeSeed = rtcCodec === 'vp8' && message.nativeTouches === true && message.mime === 'image/png';
+        if (!nativeSeed) {
+          rtcCodec = null;
+          if (rtc) { finishConnection(null); return; }
+          updateRtc();
+        }
+      }
       if (rtc && (message.type === 'frame' || message.type === 'video-config' || message.type === 'video-frame')) return;
 
       video.handle(message);
@@ -357,7 +418,7 @@ export function useSessionStream(id: string, audioEnabled: boolean, mode: Connec
     };
     // Native WebSocket.close() may wait for a half-open TCP connection for tens of
     // seconds. Abandon it locally and retry independently of its close handshake.
-    function finishConnection() {
+    function finishConnection(rtcReason?: string | null) {
       if (closed || disconnected) return;
       disconnected = true;
       sendInputRef.current = () => false;
@@ -370,6 +431,15 @@ export function useSessionStream(id: string, audioEnabled: boolean, mode: Connec
       setConnected(false);
       setStatus(unsupportedVideo ? 'unsupported' : 'disconnected');
       socket.close();
+      if (rtc && navigator.onLine) {
+        // Fall back once. A new WebSocket may advertise exactly the same
+        // unreachable route. Only an explicit reconnect clears this failure.
+        // A source change (null) is not a network failure. Allow RTC as soon as the new codec is ready.
+        const failure = rtcReason === null ? '' : rtcReason || t('ui.2fb778811f4c');
+        setSelection(initialTransport(id, 'websocket', failure));
+        return;
+      }
+      if (!rtc) setSelection(current => initialTransport(id, 'websocket', current.failure));
       if (!unsupportedVideo && navigator.onLine && reconnectTimer === undefined &&
         retryAttemptRef.current < MAX_STARTUP_RETRIES) {
         reconnectTimer = window.setTimeout(() => {
@@ -378,7 +448,7 @@ export function useSessionStream(id: string, audioEnabled: boolean, mode: Connec
       }
     }
     socket.onerror = () => { setStreamError(t('ui.5bd5372ebf55')); finishConnection(); };
-    socket.onclose = finishConnection;
+    socket.onclose = () => finishConnection();
 
     return () => {
       closed = true;
@@ -419,7 +489,9 @@ export function useSessionStream(id: string, audioEnabled: boolean, mode: Connec
   unlockAudioRef.current = unlockAudio;
   return {
     imageRef, canvasRef, status, size, format, transport, nativeTouches, streamError: localizeText(streamError), connected, inputReady, connectionGeneration, metrics, audioTransport, mode, audioUnavailableCount, audioNotice, audioState,
-    reconnect: () => { retryAttemptRef.current = 0; setRetry(value => value + 1); },
+    rtcUnavailable: mode === 'webrtc' ? '' : localizeText(choice.failure || choice.reason),
+    nativeVideo: choice.native, canSelectScrcpy: choice.canSelectScrcpy, changeMode,
+    reconnect,
     onImageResult: (image: HTMLImageElement) => imageResultRef.current?.(image),
     send: (payload: Record<string, unknown>) => sendInputRef.current(payload),
     unlockAudio,

@@ -242,6 +242,13 @@ export class WebRtcManager {
     Promise.resolve(this.streams.requestKeyframe(peer.sessionId, peer.serial)).catch(() => {});
   }
 
+  invalidateSessionVideo(sessionId) {
+    this.videoConfigs.delete(sessionId);
+    for (const peer of this.peers.values()) {
+      if (peer.sessionId === sessionId) void this.closePeer(peer).catch(() => {});
+    }
+  }
+
   publish(event) {
     if (!this.config.enabled) return;
     if (event.type === 'video-config') {

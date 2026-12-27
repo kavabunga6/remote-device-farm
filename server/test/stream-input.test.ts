@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import WebSocket from 'ws';
 import type { Pool } from 'pg';
+import { canSelectScrcpy } from '../src/session-access.js';
+import { attachRtcSignaling } from '../src/rtc-signaling.js';
 import { AgentHub } from '../src/agent.js';
 import { AgentStreams } from '../src/agent-streams.js';
 import { encodeVideoFrame, decodeVideoFrame, VIDEO_PROTOCOL } from '../../agent/src/video-wire.mjs';
@@ -73,6 +75,42 @@ test('disconnect releases only its input epoch even with a remaining spectator',
   assert.equal(commands.some(item => item.action === 'stream-stop'), false);
   await assert.rejects(hub.input('s', 'h', controller.ws, { epoch: ready.inputEpoch, seq: 2, deadline: Date.now() + 1000 }, {}), /closed/);
   await hub.dispose();
+});
+
+test('only an authorized owner or administrator can request a session-wide scrcpy switch', async () => {
+  for (const access of ['owner', 'admin', 'view', 'control'] as const) {
+    for (const controller of [false, true]) {
+      const { hub, commands } = hubFixture();
+      const socket = new Socket();
+      const ready = controller ? await hub.openInput('s', 'h', socket.ws) : undefined;
+      hub.addViewer('s', 'h', socket.ws, ready, canSelectScrcpy(access));
+      assert.equal(commands.at(-1)?.params.source,
+        controller && (access === 'owner' || access === 'admin') ? 'scrcpy' : undefined);
+      hub.refreshStream('s', 'h');
+      assert.equal(commands.at(-1)?.params.source, undefined, 'refresh must not request another switch');
+      socket.close();
+      await hub.dispose();
+    }
+  }
+});
+
+test('direct RTC policy and the ability to select scrcpy are independent and fail closed', async () => {
+  for (const canSelect of [undefined, false, true, 'true']) {
+    for (const available of [false, true]) {
+      for (const allowScrcpy of [false, true]) {
+        const { hub } = hubFixture();
+        hub.command = async () => ({ available, canSelectScrcpy: canSelect });
+        const socket = new Socket();
+        attachRtcSignaling({ socket: socket.ws, hub, sessionId: 's', hostId: 'h', enabled: false,
+          canControl: true, allowScrcpy, activity() {} });
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(socket.sent, [{ type: 'rtc-capabilities', available, iceServers: [],
+          canSelectScrcpy: allowScrcpy && canSelect === true }]);
+        socket.close();
+        await hub.dispose();
+      }
+    }
+  }
 });
 
 test('brief viewer reconnect cancels deferred stream stop; no viewers stop media after grace', async t => {

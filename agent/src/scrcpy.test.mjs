@@ -153,6 +153,7 @@ async function waitUntil(predicate, timeoutMs = 500) {
 test('recovers a screenshot fallback to scrcpy and discards an in-flight stale PNG', async () => {
   const events = [];
   let attempts = 0;
+  const invalidated = [];
   let finishScreenshot;
   const screenshot = new Promise(resolve => { finishScreenshot = resolve; });
   class FakeScrcpy extends ScrcpyStream {
@@ -165,6 +166,7 @@ test('recovers a screenshot fallback to scrcpy and discards an in-flight stale P
     async close() { this.closed = true; }
   }
   const manager = new StreamManager({
+    onScreenshots: sessionId => invalidated.push(sessionId),
     adb: { screenshot: (_, { signal }) => {
       signal.addEventListener('abort', () => finishScreenshot({ type: 'frame', data: 'old-image' }), { once: true });
       return screenshot;
@@ -175,6 +177,7 @@ test('recovers a screenshot fallback to scrcpy and discards an in-flight stale P
   });
   try {
     assert.equal((await manager.start('session-recovery', 'emulator:5555')).mode, 'screenshots');
+    assert.deepEqual(invalidated, ['session-recovery']);
     const fallback = manager.streams.get('session-recovery');
     await waitUntil(() => manager.streams.get('session-recovery') instanceof FakeScrcpy);
     assert.equal(attempts, 2);

@@ -6,7 +6,15 @@ const command = `set -eu
 set -- /opt/android/system-images/*/*/*/system.img
 if ! test -s "$1"; then set -- /opt/android/system-images/*/*/*/system.img.qcow2; fi
 test "$#" = 1 && test -s "$1" && test ! -L "$1" || exit 1
-for f in /opt/android/emulator/qemu/linux-x86_64/qemu-system-x86_64 /opt/android/system-images/*/*/*/kernel-ranchu /opt/android/system-images/*/*/*/vendor.img; do
+# -no-window uses the headless binary when shipped. Warm at most one executable.
+qemu=/opt/android/emulator/qemu/linux-x86_64/qemu-system-x86_64
+for f in "$qemu-headless" "$qemu"; do
+  if test ! -L "$f" && test -f "$f" && test -s "$f" && test -x "$f" && test -r "$f"; then
+    head -c 268435456 "$f" > /dev/null
+    break
+  fi
+done
+for f in /opt/android/system-images/*/*/*/kernel-ranchu /opt/android/system-images/*/*/*/vendor.img; do
   if test -f "$f" && test ! -L "$f"; then head -c 268435456 "$f" > /dev/null; fi
 done
 head -c 5368709120 "$1" > /dev/null`;

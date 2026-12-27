@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import { AgentControl } from './agent-control.mjs';
 import { EmulatorProvider } from './providers/emulator.mjs';
@@ -59,7 +60,13 @@ test('provider reports ready only after sys.boot_completed and holds the slot du
   const provider = new EmulatorProvider({ config, slotReservations: slots, metrics: async () => host,
     streams: {}, appTransfers: {}, envTools: {},
     control: { start: async (id, p, key, report) => { report({ stage: 'creating' }); return { containerId: 'created', name: 'rdf-' + id, networkEnabled: true }; }, inventory: async () => [{ containerId: 'created', running: true }], stop: async () => {} },
-    adb: { publicKey: async () => 'QUJDRA==', connect: async () => {}, run: async (serial, argv) => { if (argv[1] === 'settings') { settings.push(argv); return {exitCode: 0}; } assert.deepEqual(argv, ['shell', 'getprop', 'sys.boot_completed']); entered.resolve(); return boot.promise; } },
+    adb: { publicKey: async () => 'QUJDRA==', connect: async () => {}, run: async (serial, argv) => {
+      if (argv[1] === 'settings') { settings.push(argv); return { exitCode: 0 }; }
+      if (argv[1] === 'getprop' && argv.length === 2) return { exitCode: 0, stdout: '[ro.build.version.sdk]: [37]' };
+      assert.deepEqual(argv, ['shell', 'getprop', 'sys.boot_completed']);
+      entered.resolve();
+      return boot.promise;
+    } },
   });
   const start = provider.start('session-booting', { profile }, { onProgress: event => events.push(event.stage),
     onLog: event => { if (event.code === 'session.startup_timing') timings.push(JSON.parse(event.message)); } });
@@ -75,6 +82,71 @@ test('provider reports ready only after sys.boot_completed and holds the slot du
     ['shell', 'settings', '--user', 'current', 'put', 'system', 'screen_off_timeout', '2147483647'],
     ['shell', 'settings', '--user', 'current', 'put', 'system', 'show_touches', '1'],
   ]);
+});
+
+test('post-boot ADB tasks overlap and settle before ready or cancelled teardown in every completion order', { timeout: 5000 }, async t => {
+  const warnings = t.mock.method(console, 'warn', () => {});
+  const tasks = ['screen_off_timeout', 'show_touches', 'getprop'];
+  const orders = tasks.flatMap(first => {
+    const [a, b] = tasks.filter(task => task !== first);
+    return [[first, a, b], [first, b, a]];
+  });
+  orders.push(['getprop']); // Existing disks preserve both user settings.
+  for (const order of orders) for (const mode of ['success', 'failure', 'cancel']) {
+    const existingDisk = order.length === 1;
+    const slots = new SlotReservations(), events = [], calls = new Map(), controller = new AbortController();
+    const provider = new EmulatorProvider({
+      config, slotReservations: slots, metrics: async () => host, streams: {}, appTransfers: {},
+      control: {
+        start: async () => ({ containerId: 'cid', name: 'device', existingDisk }),
+        inventory: async () => [{ containerId: 'cid', running: true }],
+        stop: async () => { events.push('cleanup'); },
+      },
+      adb: {
+        publicKey: async () => 'QUJDRA==', connect: async () => {},
+        run: async (serial, args, options) => {
+          if (args[2] === 'sys.boot_completed') return { exitCode: 0, stdout: '1' };
+          const task = args[1] === 'settings' ? args[6] : args[1];
+          const call = deferred();
+          calls.set(task, { ...call, options });
+          return call.promise;
+        },
+      },
+    });
+    const start = provider.start('session-parallel', { profile }, {
+      signal: controller.signal, onProgress: event => events.push(event.stage),
+      onLog: event => { if (event.code === 'session.android_ready') events.push('android_ready'); },
+    });
+    const result = mode === 'cancel' ? assert.rejects(start, /cancelled boot/) : start;
+    await setImmediate();
+    assert.deepEqual([...calls.keys()].sort(), [...order].sort());
+    if (mode === 'cancel') controller.abort(new Error('cancelled boot'));
+    for (const task of order) {
+      const { options, resolve, reject } = calls.get(task);
+      assert.equal(options.signal, controller.signal);
+      assert.equal(options.timeoutMs, task === 'getprop' ? 3000 : 5000);
+      assert.deepEqual(events, ['booting']);
+      assert.equal(slots.pending.size, 1);
+      assert.equal(provider.activeSessions()[0].bootReady, false);
+      if (mode === 'cancel' && task === order[0]) reject(controller.signal.reason);
+      else if (mode === 'failure' && task === order[0]) {
+        if (task === 'show_touches') resolve({ exitCode: 1 });
+        else reject(new Error('unavailable'));
+      }
+      else resolve({ exitCode: 0, stdout: '[ro.build.version.sdk]: [37]' });
+      await setImmediate();
+    }
+    const device = await result;
+    assert.equal(slots.pending.size, 0);
+    if (mode === 'cancel') {
+      assert.deepEqual(events, ['booting', 'cleanup']);
+      assert.equal(provider.sessions.size, 0);
+    } else {
+      assert.deepEqual(events, ['booting', 'android_ready', 'ready']);
+      assert.equal(device.sdkLevel, mode === 'failure' && order[0] === 'getprop' ? null : 37);
+    }
+  }
+  assert.equal(warnings.mock.callCount(), 4);
 });
 
 test('boot keeps a healthy ADB transport and reconnects only after failed probes', async () => {

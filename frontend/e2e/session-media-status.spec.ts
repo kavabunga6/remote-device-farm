@@ -192,7 +192,13 @@ test('transport status follows received frames and disconnect rather than the co
   await expect(video).toHaveText('Видео: подключение');
   await sendImage(page, 'image/jpeg');
   await expect(video).toHaveText('MJPEG');
+  await video.click();
+  const selected = page.locator('#session-transport option:checked');
+  await expect(selected).toHaveText('WebSocket · MJPEG');
   await sendImage(page, 'image/png');
+  await expect(selected).toHaveText('WebSocket · снимки');
+  await expect(page.locator('.session-transport-popover')).toContainText('Дождитесь подключения scrcpy.');
+  await video.click();
   await expect(video).toHaveText('Кадры');
   await sendMedia(page, { type: 'video-config', data: 'AAAAAWdCAAk=' });
   await expect(video).toHaveText('Видео: подключение');
@@ -202,6 +208,8 @@ test('transport status follows received frames and disconnect rather than the co
   await expect(video.locator('.activity-indicator')).toHaveCount(0);
   await video.click();
   const popover = page.locator('.session-transport-popover');
+  await expect(selected).toHaveText('WebSocket · scrcpy');
+  await expect(page.locator('#session-transport option[value=scrcpy]')).toHaveCount(0);
   await expect(popover.getByRole('status')).toHaveText('Новых кадров пока нет.');
   await expect(popover.getByRole('button', { name: 'Подключиться снова' })).toBeVisible();
   await page.evaluate(() => (window as any).__closeMedia());

@@ -10,7 +10,7 @@ import WebSocket, { WebSocketServer } from 'ws';
 import { secureEqual, tokenHash, type AuthContext } from './auth.js';
 import type { ServerContext } from './server-context.js';
 import { inputParams, isAllowedOrigin, statusMessage, type Session } from './http-common.js';
-import { accessibleSession, classifyStreamMessage, registerGrantSocket, type Access } from './session-access.js';
+import { accessibleSession, canSelectScrcpy, classifyStreamMessage, registerGrantSocket, type Access } from './session-access.js';
 import { watchLease } from './session-lease.js';
 
 // Attach before the first asynchronous recheck, including on rejected upgrades.
@@ -82,7 +82,7 @@ export function attachWebSocket(server: Server, context: ServerContext): () => P
     socket.on('error', () => socket.destroy());
     pendingSockets.add(socket);
     void track((async () => {
-      const pathname = new URL(req.url || '/', 'http://localhost').pathname;
+      const { pathname, searchParams } = new URL(req.url || '/', 'http://localhost');
       if (pathname === '/agent/connect') {
         const bearer = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : '';
         let expectedHostId: string | undefined;
@@ -205,11 +205,13 @@ export function attachWebSocket(server: Server, context: ServerContext): () => P
             if (!guard.active()) return false;
             const inputReady = access === 'view' ? undefined : await hub.openInput(session.id, hostId, ws);
             if (!guard.active()) return false;
-            hub.addViewer(session.id, hostId, ws, inputReady);
+            const allowScrcpy = canSelectScrcpy(access);
+            const scrcpy = allowScrcpy && searchParams.get('source') === 'scrcpy';
+            hub.addViewer(session.id, hostId, ws, inputReady, scrcpy);
             guard.attached();
             if (!guard.active()) return false;
             rtc = attachRtcSignaling({ socket: ws, hub, sessionId: session.id, hostId, canControl: access !== 'view',
-              activity: () => activity.touch(session.id), enabled: new URL(req.url || '/', 'http://local').searchParams.get('transport') === 'webrtc' });
+              allowScrcpy, activity: () => activity.touch(session.id), enabled: searchParams.get('transport') === 'webrtc' });
             revalidateSocket(ws, guard.update, closeMedia);
             return true;
           })().catch(() => {

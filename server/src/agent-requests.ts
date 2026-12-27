@@ -7,6 +7,10 @@ import type { StartupStage } from './startup-progress.js';
 export class StartUnconfirmed extends Error {}
 export class BrokerShutdown extends StartUnconfirmed {}
 
+// The RPC deadline still applies. A slow diagnostic store gets at most one
+// query timeout after the agent has already confirmed its result.
+const MAX_DIAGNOSTIC_FLUSH_MS = 3000;
+
 export type PendingAgentRequest = {
   ws: WebSocket; hostId: string; sessionId: string; action: string;
   progressWrittenAt?: number; progressStage?: StartupStage;
@@ -14,6 +18,7 @@ export type PendingAgentRequest = {
   reject: (error: Error) => void;
   timer: NodeJS.Timeout;
   completing?: boolean;
+  diagnosticFlushExpired?: boolean;
   signal?: AbortSignal;
   onAbort?: () => void;
   diagnosticWrites?: Promise<void>; diagnosticCount?: number; progressLoggedAt?: number;
@@ -44,7 +49,17 @@ export class AgentRequests {
     const entry = this.entries.get(id);
     if (!entry || entry.completing) return;
     entry.completing = true;
-    await entry.diagnosticWrites;
+    if (entry.diagnosticWrites) {
+      let timer: NodeJS.Timeout | undefined;
+      const limit = new Promise<void>(resolve => {
+        timer = setTimeout(() => {
+          if (this.get(id) === entry) entry.diagnosticFlushExpired = true;
+          resolve();
+        }, MAX_DIAGNOSTIC_FLUSH_MS);
+      });
+      try { await Promise.race([entry.diagnosticWrites, limit]); }
+      finally { clearTimeout(timer); }
+    }
     if (this.take(id)) settle(entry);
   }
   rejectWhere(predicate: (entry: PendingAgentRequest) => boolean, error: Error) {

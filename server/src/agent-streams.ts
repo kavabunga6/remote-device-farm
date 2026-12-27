@@ -72,7 +72,7 @@ export class AgentStreams {
     }
   }
 
-  addViewer(sessionId: string, hostId: string, socket: WebSocket, inputReady?: { inputEpoch: string; serverTime: number; inputMaxAgeMs: number }): void {
+  addViewer(sessionId: string, hostId: string, socket: WebSocket, inputReady?: { inputEpoch: string; serverTime: number; inputMaxAgeMs: number }, scrcpy = false): void {
     let set = this.viewers.get(sessionId);
     let viewerCount = 0;
     for (const viewers of this.viewers.values()) viewerCount += viewers.size;
@@ -88,7 +88,7 @@ export class AgentStreams {
     this.sessionHosts.set(sessionId, hostId);
     this.viewersWaitingForKeyframe.add(socket);
     socket.send(JSON.stringify({ type: 'ready', sessionId, ...inputReady }));
-    this.refreshStream(sessionId, hostId);
+    this.refreshStream(sessionId, hostId, Boolean(inputReady && scrcpy));
     socket.on('close', () => {
       this.clearViewerDrainPoll(socket);
       if (this.stopped) return;
@@ -141,7 +141,7 @@ export class AgentStreams {
     return true;
   }
 
-  refreshStream(sessionId: string, hostId: string): void {
+  refreshStream(sessionId: string, hostId: string, scrcpy = false): void {
     const viewers = this.viewers.get(sessionId);
     if (!viewers?.size) return;
     const sockets = [...viewers];
@@ -149,7 +149,7 @@ export class AgentStreams {
     const relayMedia = sockets.some(viewer => viewer.readyState === WebSocket.OPEN && this.viewerTransports.get(viewer) !== 'webrtc');
     const binary = relayMedia && sockets.some(viewer => viewer.protocol === VIDEO_PROTOCOL && viewer.readyState === WebSocket.OPEN);
     void this.transport.command(hostId, sessionId, 'stream-start',
-      { relayMedia, ...(binary ? { videoTransport: VIDEO_PROTOCOL } : {}) }).catch(() => {
+      { relayMedia, ...(scrcpy ? { source: 'scrcpy' } : {}), ...(binary ? { videoTransport: VIDEO_PROTOCOL } : {}) }).catch(() => {
       if (this.stopped || this.streamStarts.get(sessionId) !== demand) return;
       for (const viewer of sockets) {
         if (this.streamStarts.get(sessionId) === demand && this.viewers.get(sessionId) === viewers && viewers?.has(viewer) &&

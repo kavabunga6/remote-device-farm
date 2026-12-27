@@ -58,6 +58,7 @@ const streams = new StreamManager({
   serverPath: config.scrcpyServerPath,
   createScrcpyStream: options => new ScrcpyStream({ ...options, rawVideo: true }),
   screenshotIntervalMs: config.streamIntervalMs,
+  onScreenshots: sessionId => rtc?.invalidateSessionVideo(sessionId),
   createNativeStream: config.emulatorStream === 'native' ? options => new NativeEmulatorStream({ ...options, rawVideo: true }) : null,
   createNativeAudioStream: options => new AndroidAudioStream({ ...options, adb, serverPath: config.scrcpyServerPath }),
   canEmitVideo: sessionId => rtc?.hasPeers(sessionId) || (relayMedia.get(sessionId) !== false && socket?.readyState === WebSocket.OPEN && socket.bufferedAmount < 256 * 1024),
@@ -229,7 +230,7 @@ async function command(message, options) {
     }
     case 'input-open': registry.require(sessionId); return inputGate.open(sessionId, params.epoch);
     case 'input-release': return inputGate.release(sessionId, params.epoch);
-    case 'rtc-capabilities': return rtc.capabilities();
+    case 'rtc-capabilities': return { ...rtc.capabilities(), canSelectScrcpy: true };
     case 'rtc-offer': { const { session } = registry.require(sessionId); return rtc.offer(sessionId, session.serial, params); }
     case 'rtc-close': return rtc.close(sessionId, params.peerId);
     case 'rtc-renew': return rtc.renew(sessionId, params.peerId);

@@ -206,24 +206,9 @@ export class EmulatorProvider extends DeviceProvider {
               .some(container => container.containerId === entry.containerId && container.running === true),
           });
           log('session.startup_timing', JSON.stringify({ phase: 'android_boot', durationMs: Math.round(performance.now() - bootingAt) }));
-          // The farm owns Android initialization. The SDK's separate host adb is
-          // disabled, so keep the screen awake through our authorized connection.
-          // Recovery preserves the user's settings; these defaults apply only once.
-          const defaults = created.existingDisk ? [] : [['screen_off_timeout', '2147483647'], ['show_touches', '1']];
-          for (const [setting, value] of defaults) {
-            try {
-              const result = await this.adb.run(entry.serial,
-                ['shell', 'settings', '--user', 'current', 'put', 'system', setting, value],
-                { timeoutMs: 5000, signal });
-              if (result.exitCode !== 0) throw new Error(agentMessage('agent.androidRejected', { p0: setting }));
-            } catch (error) {
-              signal?.throwIfAborted();
-              console.warn(diagnostic('emulator.51d8cb245f', { p0: setting, p1: sessionId, p2: error.message }));
-            }
-          }
-          log('session.android_ready', agentMessage('agent.androidReady'));
-          entry.details = await probeAndroid(this.adb, entry.serial, this.capabilities, { signal });
+          entry.details = await this.initializeAndroid(sessionId, entry, signal);
           signal?.throwIfAborted();
+          log('session.android_ready', agentMessage('agent.androidReady'));
           entry.bootReady = true;
           entry.startupPending = false;
           report({ stage: 'ready' });
@@ -238,6 +223,30 @@ export class EmulatorProvider extends DeviceProvider {
           throw error;
         }
       });
+  }
+
+  async initializeAndroid(sessionId, { serial, existingDisk }, signal) {
+    signal?.throwIfAborted();
+    // These keys are independent of each other and of the read-only SDK probe.
+    // Never reapply defaults to a restored AVD.
+    const defaults = existingDisk ? [] : [['screen_off_timeout', '2147483647'], ['show_touches', '1']];
+    const settings = defaults.map(async ([setting, value]) => {
+      try {
+        const result = await this.adb.run(serial,
+          ['shell', 'settings', '--user', 'current', 'put', 'system', setting, value],
+          { timeoutMs: 5000, signal });
+        if (result.exitCode !== 0) throw new Error(agentMessage('agent.androidRejected', { p0: setting }));
+      } catch (error) {
+        signal?.throwIfAborted();
+        console.warn(diagnostic('emulator.51d8cb245f', { p0: setting, p1: sessionId, p2: error.message }));
+      }
+    });
+    // Drain every ADB call before handing the container to cleanup on cancellation.
+    const results = await Promise.allSettled([probeAndroid(this.adb, serial, this.capabilities, { signal }), ...settings]);
+    signal?.throwIfAborted();
+    const failure = results.find(result => result.status === 'rejected');
+    if (failure) throw failure.reason;
+    return results[0].value;
   }
 
   // Release only session resources. A virtual device keeps its disk until explicitly deleted.

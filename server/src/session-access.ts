@@ -9,6 +9,12 @@ import { assertAndroidLease, withDeadlines } from './session-lifecycle.js';
 import { shouldRecordAdminAccess, type ServerContext } from './server-context.js';
 
 export type Access = 'owner' | 'admin' | 'view' | 'control';
+// Capture is shared by every viewer. A control grant covers input, not a
+// change to the owner's source. The transport remains a per-viewer choice.
+export function canSelectScrcpy(access: Access): boolean {
+  return access === 'owner' || access === 'admin';
+}
+
 export type AccessNeed = 'view' | 'control';
 
 // Keep the real host ID for internal stream routing; grant holders receive only `session`.

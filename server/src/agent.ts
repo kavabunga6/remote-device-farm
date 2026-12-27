@@ -290,7 +290,10 @@ export class AgentHub {
 
   async input(sessionId: string, hostId: string, socket: WebSocket, message: Record<string, unknown>, params: Record<string, unknown>): Promise<Record<string, unknown>> { return this.streams.input(sessionId, hostId, socket, message, params); }
 
-  addViewer(sessionId: string, hostId: string, socket: WebSocket, inputReady?: { inputEpoch: string; serverTime: number; inputMaxAgeMs: number }): void { this.sessionHosts.set(sessionId, hostId); return this.streams.addViewer(sessionId, hostId, socket, inputReady); }
+  addViewer(sessionId: string, hostId: string, socket: WebSocket, inputReady?: { inputEpoch: string; serverTime: number; inputMaxAgeMs: number }, scrcpy = false): void {
+    this.sessionHosts.set(sessionId, hostId);
+    this.streams.addViewer(sessionId, hostId, socket, inputReady, scrcpy);
+  }
 
   requestKeyframe(sessionId: string, hostId: string, viewer: WebSocket): boolean { return this.streams.requestKeyframe(sessionId, hostId, viewer); }
 

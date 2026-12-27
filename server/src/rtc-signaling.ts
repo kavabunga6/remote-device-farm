@@ -5,12 +5,12 @@ import type { AgentHub } from './agent.js';
 
 type Options = {
   socket: WebSocket; hub: AgentHub; sessionId: string; hostId: string;
-  canControl: boolean; activity: () => void; enabled: boolean;
+  canControl: boolean; allowScrcpy?: boolean; activity: () => void; enabled: boolean;
 };
 
 // Signaling inherits the stream socket's origin/auth/share revalidation. The
 // browser never chooses its agent, session, peer ID or permission level.
-export function attachRtcSignaling({ socket, hub, sessionId, hostId, canControl, activity, enabled }: Options) {
+export function attachRtcSignaling({ socket, hub, sessionId, hostId, canControl, allowScrcpy, activity, enabled }: Options) {
   let closed = false;
   let available = false;
   let peerId: string | null = null;
@@ -25,6 +25,7 @@ export function attachRtcSignaling({ socket, hub, sessionId, hostId, canControl,
   void hub.command(hostId, sessionId, 'rtc-capabilities', {}, 5000).then(data => {
     available = data.available === true;
     send({ type: 'rtc-capabilities', available,
+      canSelectScrcpy: allowScrcpy === true && data.canSelectScrcpy === true,
       iceServers: available && Array.isArray(data.iceServers) ? data.iceServers : [],
       ...(typeof data.reason === 'string' ? { reason: data.reason } : {}) });
   }, () => send({ type: 'rtc-capabilities', available: false, iceServers: [], reason: uiMessage('ui.95f3870528cc') }));

@@ -33,7 +33,12 @@ export function androidOps({ adb, streams, appTransfers }) {
     'app-chunk': (s, p, { sessionId }) => appTransfers.chunk(sessionId, p),
     'app-finish': (s, p, { sessionId }) => appTransfers.finish(sessionId, s.serial, p),
     'app-abort': async (s, p, { sessionId }) => { await appTransfers.abort(sessionId, p?.transferId); return { aborted: true }; },
-    'stream-start': (s, p, { sessionId }) => streams.start(sessionId, s.serial, { captureDisplay: s.captureDisplay }),
+    'stream-start': (s, p, { sessionId }) => {
+      // The session lock serializes viewer joins, rotation and stop. A
+      // reconnect or an additional viewer must not undo the owner's choice.
+      if (p?.source === 'scrcpy') s.captureDisplay = true;
+      return streams.start(sessionId, s.serial, { captureDisplay: s.captureDisplay });
+    },
     'video-keyframe': (s, p, { sessionId }) => streams.requestKeyframe(sessionId, s.serial),
     'stream-stop': async (s, p, { sessionId }) => { await streams.stop(sessionId); return { stopped: true }; },
   };

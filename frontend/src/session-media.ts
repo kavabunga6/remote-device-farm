@@ -21,6 +21,7 @@ export type StreamMessage = {
   id?: string;
   rtc?: RtcConfiguration;
   available?: boolean;
+  canSelectScrcpy?: boolean;
   iceServers?: RTCIceServer[];
   reason?: string;
   description?: RTCSessionDescriptionInit;

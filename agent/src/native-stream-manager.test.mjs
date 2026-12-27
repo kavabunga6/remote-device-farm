@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { androidOps } from './providers/android-ops.mjs';
 import { ScrcpyStream, StreamManager } from './scrcpy.mjs';
 
 const serial = 'rdf-11111111-1111-4111-8111-111111111111:5555';
@@ -40,6 +41,47 @@ test('rotating a live native screen moves existing viewers to the Android displa
   assert.equal((await f.manager.start('rotation', serial, { captureDisplay: true })).mode, 'scrcpy');
   assert.equal(f.native(), original);
   await f.manager.stop('rotation');
+});
+
+test('scrcpy selection replaces a shared native source exactly once and persists across reconnects', async () => {
+  for (let seed = 0; seed < 32; seed++) {
+    const f = fixture();
+    const sessionId = 'choice-' + seed, s = { serial };
+    const start = androidOps({ streams: f.manager })['stream-start'];
+    const join = source => start(s, { source }, { sessionId });
+    const native = await join();
+    assert.equal(native.mode, 'emulator-rtc');
+    const original = f.native();
+    let active = true, selected = false, starts = 0;
+    for (const op of [0, ...Array.from({ length: 5 }, (_, i) => (seed >> i) & 1), 1, 2, 0, 3]) {
+      if (op === 2) {
+        await f.manager.stop(sessionId);
+        active = false;
+      } else {
+        const request = op === 1;
+        if ((request && !selected) || (!active && selected)) starts++;
+        selected ||= request;
+        const result = await join(request ? 'scrcpy' : (op === 3 ? 'native' : 'invalid'));
+        active = true;
+        assert.equal(result.mode, selected ? 'scrcpy' : 'emulator-rtc');
+      }
+      assert.equal(f.manager.streams.size, Number(active));
+      assert.equal(original.closed, selected);
+      assert.equal(f.scrcpyStarts(), starts);
+      assert.equal(Boolean(s.captureDisplay), selected);
+    }
+    await f.manager.stop(sessionId);
+  }
+});
+
+test('a concurrent switch and stop cannot recreate a stream after native shutdown', async () => {
+  const f = fixture();
+  await f.manager.start('manual-stop', serial);
+  const switching = f.manager.start('manual-stop', serial, { captureDisplay: true });
+  const result = assert.rejects(switching, /cancelled/i);
+  await Promise.all([f.manager.stop('manual-stop'), result]);
+  assert.equal(f.scrcpyStarts(), 0);
+  assert.equal(f.manager.streams.size, 0);
 });
 
 test('unsupported native runtime falls back once to scrcpy and ordinary devices skip the native endpoint', async () => {

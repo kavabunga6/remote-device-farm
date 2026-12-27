@@ -3,6 +3,7 @@ import { SessionMenu } from './SessionMenu';
 import { Icon } from './icons';
 import { ActivityIndicator } from './ActivityIndicator';
 import type { ConnectionMode, SessionAudioState, StreamMetrics, StreamStatus, StreamTransport } from './useSessionStream';
+import type { TransportOption } from './session-transport';
 import './SessionMediaStatus.css';
 
 type AudioProps = {
@@ -23,7 +24,10 @@ type Props = AudioProps & {
   format: 'image' | 'video';
   transport?: StreamTransport;
   streamError?: string;
-  onModeChange?: (mode: ConnectionMode) => void;
+  rtcUnavailable?: string;
+  nativeVideo?: boolean;
+  canSelectScrcpy?: boolean;
+  onModeChange?: (mode: TransportOption) => void;
   onReconnect?: () => void;
   metrics?: StreamMetrics;
 };
@@ -85,17 +89,33 @@ function videoStatus(status: Props['status'], transport: NonNullable<StreamTrans
   }
 }
 
+function socketSourceLabel(native: boolean, transport?: StreamTransport) {
+  const socket = t('ui.2adc1280d346');
+  if (native) return t('technical.vp8') + ' · ' + socket;
+  if (transport === 'images') return t('ui.3dce224a18f5');
+  if (transport === 'mjpeg') return socket + ' · ' + transport.toUpperCase();
+  return transport ? t('technical.webSocketScrcpy') : socket;
+}
+
 /** The header reports transport and playback, and offers playback controls in tools-only mode. */
-export function SessionMediaStatus({ compact, showAudio, status, format, transport, streamError, mode = 'websocket', onModeChange, onReconnect, metrics, ...audio }: Props) {
+export function SessionMediaStatus({ compact, showAudio, status, format, transport, streamError, mode = 'websocket', rtcUnavailable, nativeVideo = false, canSelectScrcpy, onModeChange, onReconnect, metrics, ...audio }: Props) {
   const { label: videoLabel, detail } = videoStatus(status, transport ?? (format === 'video' ? 'scrcpy' : 'images'), Boolean(compact));
   const videoDetail = status !== 'live' ? streamError || detail : metrics?.fps === 0 ? t('sessionVideo.noFrames') : detail;
+  const snapshots = !nativeVideo && (transport === 'images' || transport === 'mjpeg');
+  const waiting = snapshots && status === 'live' && t('agent.webrtc.waitForStream');
   return <div className="session-media-status" role="group" aria-label={t('ui.8c04e6b7ad8e')}>
     {onModeChange ? <SessionMenu className="session-badge session-media-badge" label={t('ui.a9ce28442aea')} text={videoLabel}
       media={{ status, title: t('copy.SessionMediaStatus.26e06348', { p0: videoDetail }) }} closeOnSelect={false}>
       <div className="session-transport-popover">
         <label htmlFor="session-transport">{t('ui.bfa2b3807818')}</label>
-        <select id="session-transport" value={mode} onChange={event => onModeChange(event.target.value as ConnectionMode)}><option value="websocket">{t('ui.2adc1280d346')}</option><option value="webrtc">{t('ui.cffd062854c1')}</option></select>
-        <p role="status">{videoDetail}</p>
+        <select id="session-transport" value={mode} aria-describedby={rtcUnavailable ? 'rtc-unavailable' : undefined}
+          onChange={event => onModeChange(event.target.value as TransportOption)}>
+          {(nativeVideo || snapshots) && <option value="scrcpy" disabled={!nativeVideo || !canSelectScrcpy}>{t('technical.webSocketScrcpy')}</option>}
+          <option value="websocket">{socketSourceLabel(nativeVideo, transport)}</option>
+          <option value="webrtc" disabled={Boolean(rtcUnavailable)}>{t('ui.cffd062854c1')}</option>
+        </select>
+        {rtcUnavailable && <small id="rtc-unavailable" aria-live="polite">{rtcUnavailable}</small>}
+        <p role="status">{videoDetail}{waiting && waiting !== rtcUnavailable && <> {waiting}</>}</p>
         <dl>
           <div><dt>{t('ui.1bdef5526ac9')}</dt><dd>{metrics?.rttMs == null ? '—' : t('copy.SessionMediaStatus.74fb1d19', { p0: Math.round(metrics.rttMs) })}</dd></div>
           <div><dt>{t('ui.77986dd22b95')}</dt><dd>{metrics?.fps == null ? '—' : t('copy.SessionMediaStatus.b2a995a0', { p0: metrics.fps })}</dd></div>

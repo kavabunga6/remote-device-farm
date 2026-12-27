@@ -82,7 +82,7 @@ function mountStream({ videoConfigureError = false, renderError = false, prepari
       clearTimeout: id => timers.delete(id),
     },
   });
-  const hook = module.exports.useSessionStream(sessionId, true, 'websocket', { preparing });
+  const hook = module.exports.useSessionStream(sessionId, true, { preparing });
   hook.canvasRef.current = {
     width: 10, height: 10,
     getContext: () => ({ drawImage: () => { if (renderError) throw new Error('Canvas unavailable'); } }),
@@ -95,6 +95,48 @@ function mountStream({ videoConfigureError = false, renderError = false, prepari
     unmount: () => cleanups.forEach(cleanup => cleanup?.()),
   };
 }
+
+test('RTC selection never bypasses node, codec, browser or failed route checks across generated commands', async () => {
+  const bundle = await build({
+    entryPoints: [fileURLToPath(new URL('./src/session-transport.ts', import.meta.url))],
+    bundle: true, write: false, format: 'cjs', platform: 'browser', external: ['./i18n'],
+  });
+  const window = {}, module = { exports: {} };
+  vm.runInNewContext(bundle.outputFiles[0].text, { module, window, require: () => ({ t: key => key }) });
+  const { initialTransport, rtcUnavailable, chooseTransport } = module.exports;
+  // Enumerate all advertised policies, codec combinations and browser
+  // responses, then interleave attempted switches, failures and retries.
+  for (const available of [undefined, false, true]) for (const codec of [null, 'vp8', 'h264']) {
+    for (const local of [null, [], ['h264'], ['vp8'], ['vp8', 'h264']]) {
+      window.RTCPeerConnection = local ? class Peer {} : undefined;
+      window.RTCRtpReceiver = class Receiver {
+        static getCapabilities() { return { codecs: local.map(value => ({ mimeType: 'video/' + value.toUpperCase() })) }; }
+      };
+      const advertised = available === undefined ? null : { available };
+      const eligible = Boolean(available && codec && local?.includes(codec));
+      for (const canSelectScrcpy of [undefined, false, 'true', true]) for (const mode of ['websocket', 'webrtc']) {
+        const advertisedSource = { ...initialTransport(sessionId, mode), canSelectScrcpy, native: codec === 'vp8' };
+        const selection = chooseTransport(advertisedSource, 'scrcpy');
+        const sent = codec === 'vp8' && canSelectScrcpy === true;
+        assert.equal(selection !== advertisedSource, sent);
+        assert.equal(selection.mode, sent ? 'websocket' : mode);
+        assert.equal(chooseTransport(selection, 'scrcpy'), selection, 'a repeated switch needs fresh permission');
+      }
+      let current = initialTransport(sessionId);
+      assert.equal(chooseTransport(current, 'webrtc').mode, 'websocket');
+      let failed = false;
+      for (const action of ['advertise', 'webrtc', 'fail', 'advertise', 'webrtc', 'retry', 'webrtc', 'advertise', 'webrtc', 'websocket']) {
+        if (action === 'advertise') current = { ...current, reason: rtcUnavailable(advertised, codec) };
+        else if (action === 'fail' || action === 'retry') {
+          failed = action === 'fail';
+          current = initialTransport(sessionId, 'websocket', failed ? 'failed' : '');
+        } else current = chooseTransport(current, action);
+        const permitted = eligible && !failed && action === 'webrtc' && !current.reason;
+        assert.equal(current.mode, permitted ? 'webrtc' : 'websocket');
+      }
+    }
+  }
+});
 
 const videoConfig = { type: 'video-config', data: 'AAAAAWdCAAk=' };
 const audioConfig = { type: 'audio-config', codec: 'opus', data: 'AA==' };

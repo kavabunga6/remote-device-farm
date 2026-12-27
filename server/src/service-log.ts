@@ -33,22 +33,42 @@ export function emitServiceLog(pool: Pick<Pool, 'query'>, event: ServiceLogEvent
   const logs = liveLogs.get(pool);
   if (!logs) return;
   const context = [event.code, ...(event.hostId ? ['host=' + event.hostId] : []), ...(event.sessionId ? ['session=' + event.sessionId] : [])].join(' ');
-  try { logs.append(event.severity, context + (event.message ? ': ' + event.message : ''), event.service); }
+  try { logs.append(event.severity, context + (event.message ? ': ' + event.message.replace(/\0/g, '') : ''), event.service); }
   catch { /* Runtime logging cannot change the operation being observed. */ }
 }
 
-export async function recordServiceLog(pool: Pick<Pool, 'query'>, event: ServiceLogEvent): Promise<void> {
-  emitServiceLog(pool, event);
+async function insertServiceLogs(pool: Pick<Pool, 'query'>, events: readonly ServiceLogEvent[]): Promise<void> {
+  if (!events.length) return;
+  const values: (string | null)[] = [];
+  const rows = events.map(event => {
+    // Strip NUL before matching secret names. Redaction may truncate a surrogate
+    // pair at the column limit, so repair only unpaired code units afterwards.
+    const message = (event.message || '').replace(/\0/g, '');
+    emitServiceLog(pool, event);
+    const fields = [event.service, event.severity, event.code, event.hostId || null,
+      event.sessionId || null, redactLog(message).replace(/[\uD800-\uDFFF]/gu, '\uFFFD')];
+    return '(' + fields.map(value => '$' + values.push(value)).join(',') + ')';
+  });
+  // PostgreSQL still assigns the timestamp and sequence ID. Never trust a node-supplied clock.
   await queryDiagnostic(pool,
-    'INSERT INTO service_logs(service,severity,code,host_id,session_id,message) VALUES($1,$2,$3,$4,$5,$6)',
-    [event.service, event.severity, event.code, event.hostId || null, event.sessionId || null, redactLog(event.message || '')],
-  );
+    'INSERT INTO service_logs(service,severity,code,host_id,session_id,message) VALUES' + rows.join(','), values);
+}
+
+export function recordServiceLog(pool: Pick<Pool, 'query'>, event: ServiceLogEvent): Promise<void> {
+  return insertServiceLogs(pool, [event]);
 }
 
 /** Diagnostic writes must not change the outcome of a launch or cleanup. */
-export async function sessionLog(pool: Pick<Pool, 'query'>, hostId: string, sessionId: string,
+export async function sessionLogs(pool: Pick<Pool, 'query'>, events: readonly ServiceLogEvent[]): Promise<void> {
+  try { await insertServiceLogs(pool, events); }
+  catch (error) {
+    // A timeout may follow a committed INSERT. Never replay a batch and duplicate diagnostics.
+    console.error(diagnostic('service-log.e80075a3a8', { p0: error instanceof Error ? redactLog(error.message) : 'unknown storage error' }));
+  }
+}
+
+export function sessionLog(pool: Pick<Pool, 'query'>, hostId: string, sessionId: string,
   code: ServiceLogCode, message: string, severity: 'info' | 'warning' | 'error' = 'info',
   service: 'server' | 'agent' | 'emulator' = 'server'): Promise<void> {
-  try { await recordServiceLog(pool, { hostId, sessionId, code, message, severity, service }); }
-  catch (error) { console.error(diagnostic('service-log.e80075a3a8', { p0: (error instanceof Error ? error.message : 'unknown storage error') })); }
+  return sessionLogs(pool, [{ hostId, sessionId, code, message, severity, service }]);
 }

@@ -1,5 +1,6 @@
 import test, { after } from 'node:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
@@ -133,6 +134,47 @@ test('the helper runs only bounded SDK reads, with no devices, network, guest cr
   for (const key of ['Privileged', 'Binds', 'Mounts', 'Devices', 'DeviceRequests', 'PortBindings', 'VolumesFrom', 'CapAdd']) {
     assert.ok(!host[key], key);
   }
+});
+
+const shell = process.platform === 'win32' ? 'C:/Program Files/Git/bin/bash.exe' : '/bin/sh';
+
+test('SDK read-ahead selects at most one executable, preferring headless and skipping unsafe files', { skip: !existsSync(shell) }, async () => {
+  const { control, bodies } = fixture();
+  await control.prewarmImage(image);
+  // Exercise the real shell selection against synthetic files. Intercept head to
+  // record byte limits and paths; no emulator or SDK executable is launched.
+  const script = `exec 3>&1
+head() { echo "$2 $3" >&3; }
+for sdk in "$@"; do
+  (
+    cd "$sdk" || exit 1
+${bodies[0].Cmd.at(-1).replaceAll('/opt/android', '.')}
+  ) || exit 1
+done`;
+  const qemu = './emulator/qemu/linux-x86_64/qemu-system-x86_64';
+  const system = './system-images/platform/tag/abi/system.img';
+  const directories = [], expected = [];
+  const kinds = ['missing', 'valid', 'empty', 'directory'];
+  if (process.platform !== 'win32') kinds.push('symlink', 'nonexec');
+  for (const headless of kinds) for (const legacy of kinds) {
+    const directory = 'sdk-' + headless + '-' + legacy;
+    directories.push(directory);
+    const cwd = join(stateDir, directory);
+    mkdirSync(join(cwd, 'emulator/qemu/linux-x86_64'), { recursive: true });
+    mkdirSync(join(cwd, 'system-images/platform/tag/abi'), { recursive: true });
+    writeFileSync(join(cwd, system), 'test', { mode: 0o755 });
+    for (const [file, kind] of [[qemu + '-headless', headless], [qemu, legacy]]) {
+      const path = join(cwd, file);
+      if (kind === 'directory') mkdirSync(path);
+      else if (kind === 'symlink') symlinkSync(join(cwd, system), path);
+      else if (kind !== 'missing') writeFileSync(path, kind === 'empty' ? '' : '#!/bin/sh\nexit 1\n', { mode: kind === 'nonexec' ? 0o644 : 0o755 });
+    }
+    const selected = headless === 'valid' ? qemu + '-headless' : legacy === 'valid' ? qemu : null;
+    if (selected) expected.push('268435456 ' + selected);
+    expected.push('5368709120 ' + system);
+  }
+  const reads = execFileSync(shell, ['-c', script, 'test', ...directories], { cwd: stateDir, encoding: 'utf8', timeout: 10000 });
+  assert.deepEqual(reads.trim().split(/\r?\n/), expected);
 });
 
 test('admission preserves at least 2 GiB and 20% of host RAM, rounding fractional MiB up', async () => {

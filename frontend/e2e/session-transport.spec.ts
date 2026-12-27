@@ -24,6 +24,7 @@ async function transportFixture(page: Page, options: { rtc?: boolean; reason?: s
     const image = document.createElement('canvas'); image.width = 180; image.height = 320;
     image.getContext('2d')!.fillStyle = '#2244aa'; image.getContext('2d')!.fillRect(0, 0, 180, 320);
     const frame = { type: 'frame', mime: 'image/png', data: image.toDataURL().split(',')[1], width: 180, height: 320, nativeTouches: true };
+    state.__transport.seed = frame;
     const gather = (peer: RTCPeerConnection) => new Promise<void>(resolve => {
       if (peer.iceGatheringState === 'complete') return resolve();
       peer.addEventListener('icegatheringstatechange', () => { if (peer.iceGatheringState === 'complete') resolve(); });
@@ -32,18 +33,23 @@ async function transportFixture(page: Page, options: { rtc?: boolean; reason?: s
       mounted = Boolean(document.querySelector('.device-screen canvas'));
       readyState = 0; bufferedAmount = 0; onopen: any; onmessage: any; onclose: any; onerror: any;
       epoch = 'ws-' + (state.__transport.sockets.length + 1);
-      rtc = false; sent: any[] = []; timer: any;
+      query: string; rtc = false; sent: any[] = []; timer: any;
       constructor(url: string) {
+        this.query = new URL(url).search;
         this.rtc = url.includes('transport=webrtc'); state.__transport.sockets.push(this);
         setTimeout(() => {
           if (this.readyState !== 0) return;
           this.readyState = 1; this.onopen?.({});
           this.message({ type: 'ready', sessionId: 'session', inputEpoch: this.epoch, serverTime: serverNow(), inputMaxAgeMs: 1500 });
           if (this.rtc) {
-            this.message({ type: 'video-config', data: 'AAAAAWdCAAk=', nativeTouches: true });
+            this.message(state.__transport.native ? { type: 'video-config', codec: 'vp8' }
+              : { type: 'video-config', codec: 'h264', data: 'AAAAAWdC4B4=', nativeTouches: true });
             // Capability intentionally arrives separately, after codec metadata.
             this.message({ type: 'rtc-capabilities', available: rtcAvailable, iceServers: [], reason });
-          } else if (!state.__transport.holdFrames) {
+          } else {
+            // The broker advertises direct media on the existing WSS connection.
+            this.message({ type: 'rtc-capabilities', available: rtcAvailable, iceServers: [], reason });
+            if (state.__transport.holdFrames) return;
             this.message(frame);
             this.timer = setInterval(() => this.message(frame), 100);
           }
@@ -91,9 +97,20 @@ async function transportFixture(page: Page, options: { rtc?: boolean; reason?: s
   await expect(page.getByRole('button', { name: copy(options.language ?? 'ru', 'ui.f6e01d413ff6'), exact: true })).toBeEnabled();
   return { httpInputs };
 }
+async function sendVideoConfig(page: Page) {
+  await page.evaluate(() => {
+    const socket = (window as any).__transport.sockets.at(-1);
+    clearInterval(socket.timer);
+    // A real AVC baseline level identifier is required by Chromium's WebCodecs decoder.
+    socket.message({ type: 'video-config', codec: 'h264', data: 'AAAAAWdC4B4=', nativeTouches: true });
+  });
+}
 async function selectTransport(page: Page, mode: 'websocket' | 'webrtc') {
+  if (mode === 'webrtc') await sendVideoConfig(page);
   await page.getByLabel('Транспорт и качество соединения', { exact: true }).click();
-  await page.getByLabel('Транспорт трансляции', { exact: true }).selectOption(mode);
+  const selector = page.getByLabel('Транспорт трансляции', { exact: true });
+  await expect(selector.locator('option[value=' + mode + ']')).toBeEnabled();
+  await selector.selectOption(mode);
 }
 
 test('opening a running Android screen uses the first session response and mounts before streaming', async ({ page }) => {
@@ -367,6 +384,81 @@ test('missing pongs closes a still-open stream and resets a gesture instead of r
   expect(await page.evaluate(() => (window as any).__transport.inputs.length)).toBe(before);
 });
 
+async function nativeSeed(page: Page) {
+  await page.evaluate(() => {
+    const state = (window as any).__transport, socket = state.sockets.at(-1);
+    state.native = true;
+    clearInterval(socket.timer);
+    socket.message({ type: 'video-config', codec: 'vp8', width: 180, height: 320, nativeTouches: true });
+    socket.message(state.seed);
+  });
+}
+
+test('another viewer changes VP8 to H264 during RTC, no source writes or lost RTC eligibility', async ({ page }) => {
+  await transportFixture(page);
+  await nativeSeed(page);
+  const initial = await page.evaluate(() => (window as any).__transport.sockets.length);
+  await page.locator('[data-media=video]').click();
+  const selector = page.locator('#session-transport');
+  await selector.selectOption('webrtc');
+  await expect(page.locator('[data-media=video]')).toHaveText('WebRTC', { timeout: 20_000 });
+  await nativeSeed(page);
+  await expect(selector).toHaveValue('webrtc');
+  await sendVideoConfig(page);
+  await expect(selector).toHaveValue('websocket', { timeout: 2_000 });
+  await expect(page.locator('[data-media=video]')).toHaveText('Кадры');
+  await sendVideoConfig(page);
+  await expect(selector.locator('option:checked')).toHaveText('WebSocket · scrcpy');
+  await expect(selector.locator('option[value=webrtc]')).toBeEnabled();
+  expect(await page.evaluate(count => (window as any).__transport.sockets.slice(count).map((s: any) => s.query), initial)).toEqual(['?transport=webrtc', '']);
+});
+
+for (const direct of [false, true]) test('owner can switch native VP8 to scrcpy once, direct RTC ' + direct, async ({ page }) => {
+  await transportFixture(page, { rtc: direct });
+  const query = () => page.evaluate(() => (window as any).__transport.sockets.at(-1)?.query);
+  expect(await query()).toBe('');
+  await nativeSeed(page);
+  await page.locator('[data-media=video]').click();
+  const selector = page.locator('#session-transport');
+  const source = selector.locator('option[value=scrcpy]');
+  await expect(selector.locator('option:checked')).toHaveText('VP8 · WebSocket');
+  await expect(page.locator('.session-transport-popover')).not.toContainText('Дождитесь подключения scrcpy.');
+  await expect(source).toBeDisabled();
+  if (direct) {
+    await selector.selectOption('webrtc');
+    await expect(page.locator('[data-media=video]')).toHaveText('WebRTC', { timeout: 20_000 });
+    expect(await query()).toBe('?transport=webrtc');
+    await expect(selector.locator('option[value=websocket]')).toHaveText('VP8 · WebSocket');
+  } else {
+    await expect(selector.locator('option[value=webrtc]')).toBeDisabled();
+  }
+  const advertise = (canSelectScrcpy: boolean) => page.evaluate(({ direct, canSelectScrcpy }) => {
+    (window as any).__transport.sockets.at(-1).message({ type: 'rtc-capabilities', available: direct, canSelectScrcpy });
+  }, { direct, canSelectScrcpy });
+  await advertise(true);
+  await expect(source).toBeEnabled();
+  await advertise(false);
+  await expect(source).toBeDisabled();
+  await selector.evaluate((select: HTMLSelectElement) => {
+    select.value = 'scrcpy';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await expect(selector).toHaveValue(direct ? 'webrtc' : 'websocket');
+  expect(await query()).toBe(direct ? '?transport=webrtc' : '');
+  await advertise(true);
+  await selector.selectOption('scrcpy');
+  await expect.poll(query).toBe('?source=scrcpy');
+  await expect(selector.locator('option:checked')).toHaveText('WebSocket · снимки');
+  await expect(source).toBeDisabled();
+  await sendVideoConfig(page);
+  await expect(selector).toHaveValue('websocket');
+  await expect(selector.locator('option:checked')).toHaveText('WebSocket · scrcpy');
+  await expect(source).toHaveCount(0);
+  await page.locator('.session-transport-popover .stream-reconnect').click();
+  await expect.poll(query).toBe('');
+  expect(await page.evaluate(() => (window as any).__transport.sockets.filter((s: any) => s.query === '?source=scrcpy').length)).toBe(1);
+});
+
 test('WebRTC selection receives genuine H264 video frames and sends protected control over a real DataChannel', async ({ page }) => {
   const fixture = await transportFixture(page);
   await selectTransport(page, 'webrtc');
@@ -416,15 +508,59 @@ test('a recovered RTC link accepts touches again without opening a second stream
   expect(await page.evaluate(() => (window as any).__transport.peers.length)).toBe(1);
 });
 
-test('unsupported WebRTC is explicit and switching back restores WebSocket without HTTP input', async ({ page }) => {
+test('a disabled or forged WebRTC choice cannot interrupt the current WebSocket', async ({ page }) => {
   const fixture = await transportFixture(page, { rtc: false });
-  await selectTransport(page, 'webrtc');
-  await expect(page.locator('[data-media="video"]')).toHaveText('Видео недоступно');
-  await expect(page.locator('.stream-placeholder')).toContainText('WebRTC недоступен на узле теста.');
-  await expect(page.getByRole('button', { name: 'Домой', exact: true })).toBeDisabled();
-  await page.getByLabel('Транспорт трансляции', { exact: true }).selectOption('websocket');
+  await page.getByLabel('Транспорт и качество соединения', { exact: true }).click();
+  const selector = page.locator('#session-transport');
+  await expect(selector.locator('option[value=webrtc]')).toBeDisabled();
+  await expect(selector).toHaveAccessibleDescription('WebRTC недоступен на узле теста.');
+  await selector.evaluate((select: HTMLSelectElement) => {
+    select.value = 'webrtc';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await expect(selector).toHaveValue('websocket');
+  await expect(page.locator('[data-media="video"]')).toHaveAttribute('data-state', 'live');
   await expect(page.getByRole('button', { name: 'Домой', exact: true })).toBeEnabled();
+  expect(await page.evaluate(() => (window as any).__transport.sockets.some((s: any) => s.rtc))).toBe(false);
   expect(fixture.httpInputs).toEqual([]);
+});
+
+test('both video configuration and local WebRTC support are required before switching', async ({ page }) => {
+  await transportFixture(page);
+  await page.getByLabel('Транспорт и качество соединения', { exact: true }).click();
+  const option = page.locator('#session-transport option[value=webrtc]');
+  await expect(option).toBeDisabled();
+  await expect(page.locator('#rtc-unavailable')).toHaveText(copy('ru', 'agent.webrtc.waitForStream'));
+  await page.evaluate(() => { Object.defineProperty(window, 'RTCPeerConnection', { value: undefined }); });
+  await sendVideoConfig(page);
+  await expect(option).toBeDisabled();
+  await expect(page.locator('#rtc-unavailable')).toHaveText(copy('ru', 'ui.a29474ebec3f'));
+});
+
+test('an RTC signaling failure returns to WSS once and permits an explicit recheck', async ({ page }) => {
+  await transportFixture(page);
+  await selectTransport(page, 'webrtc');
+  const selector = page.locator('#session-transport');
+  await expect(selector).toHaveValue('webrtc');
+  await expect.poll(() => page.evaluate(() => { const socket = (window as any).__transport.sockets.at(-1); return socket.rtc && socket.readyState === 1; })).toBe(true);
+  await page.evaluate(() => {
+    const socket = (window as any).__transport.sockets.at(-1);
+    socket.message({ type: 'rtc-error', message: 'Не удалось подключить WebRTC.' });
+  });
+  await expect(selector).toHaveValue('websocket');
+  await expect(selector.locator('option[value=webrtc]')).toBeDisabled();
+  await expect(page.locator('#rtc-unavailable')).toHaveText('Не удалось подключить WebRTC.');
+  await expect(page.locator('[data-media="video"]')).toHaveText('Кадры');
+  await expect(page.getByRole('button', { name: 'Домой', exact: true })).toBeEnabled();
+  await sendVideoConfig(page);
+  await expect(selector.locator('option[value=webrtc]')).toBeDisabled();
+  const count = await page.evaluate(() => (window as any).__transport.sockets.length);
+  await page.locator('.stream-reconnect').click();
+  await expect.poll(() => page.evaluate(() => (window as any).__transport.sockets.length)).toBe(count + 1);
+  await expect(page.locator('[data-media="video"]')).toHaveText('Кадры');
+  await sendVideoConfig(page);
+  await expect(selector.locator('option[value=webrtc]')).toBeEnabled();
+  expect(await page.evaluate(() => (window as any).__transport.sockets.filter((s: any) => s.rtc).length)).toBe(1);
 });
 
 for (const language of languages) for (const theme of ['light', 'dark']) {
@@ -439,17 +575,31 @@ for (const language of languages) for (const theme of ['light', 'dark']) {
     await expect(page.locator('html')).toHaveAttribute('dir', language.direction);
     await page.getByLabel(copy(language.id, 'ui.a9ce28442aea'), { exact: true }).click();
     const selector = page.getByLabel(copy(language.id, 'ui.bfa2b3807818'), { exact: true });
-    await selector.selectOption('webrtc');
-    const placeholder = page.locator('.stream-placeholder');
-    await expect(placeholder).toContainText(copy(language.id, 'agent.connections.serverOnly'));
+    await expect(selector.locator('option[value=webrtc]')).toBeDisabled();
+    await expect(selector).toHaveValue('websocket');
+    await expect(selector).toHaveAccessibleDescription(copy(language.id, 'agent.connections.serverOnly'));
+    await expect(selector.locator('option:checked')).toHaveText(copy(language.id, 'ui.3dce224a18f5'));
+    await expect(selector.locator('option[value=scrcpy]')).toBeDisabled();
+    await expect(page.locator('.session-transport-popover')).toContainText(copy(language.id, 'agent.webrtc.waitForStream'));
+    await expect(page.locator('[data-media="video"]')).toHaveAttribute('data-state', 'live');
     expect(await page.evaluate(() => {
       const state = (window as any).__transport;
       return { peers: state.allPeers.length, offers: state.sockets.flatMap((socket: any) => socket.sent).filter((message: any) => message.type === 'rtc-offer').length };
     })).toEqual({ peers: 0, offers: 0 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
-    expect(await placeholder.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
-    if (['ru', 'en', 'ar', 'de'].includes(language.id)) await page.screenshot({ path: testInfo.outputPath('server-only.png') });
-    await selector.selectOption('websocket');
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of [1440, 420]) {
+      await page.setViewportSize({ width, height: 1000 });
+      await expect.poll(() => selector.evaluate(element => {
+        const panel = element.closest('.session-menu') as HTMLElement;
+        const bounds = panel.getBoundingClientRect();
+        const hint = panel.querySelector('#rtc-unavailable') as HTMLElement;
+        const control = element.getBoundingClientRect();
+        return Math.max(document.documentElement.scrollWidth - innerWidth, panel.scrollWidth - panel.clientWidth,
+          hint.scrollWidth - hint.clientWidth, -bounds.left, bounds.right - innerWidth,
+          Math.abs(hint.getBoundingClientRect().left - control.left), Math.abs(hint.getBoundingClientRect().right - control.right));
+      })).toBeLessThanOrEqual(1);
+      if (['ru', 'en', 'ar', 'de'].includes(language.id)) await page.screenshot({ animations: 'disabled', path: testInfo.outputPath('server-only-' + width + '.png') });
+    }
     await expect(page.getByRole('button', { name: copy(language.id, 'ui.f6e01d413ff6'), exact: true })).toBeEnabled();
   });
 }

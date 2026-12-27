@@ -63,6 +63,26 @@ test('VP8 native frames negotiate without SPS/PPS and are relayed without H264 h
   assert.equal(f.pcs[0].packets[0].packet.payload[0], 0x10);
 });
 
+test('screenshot fallback invalidates only this session until a new encoder is ready', async t => {
+  const f = fixture(t);
+  const other = '22222222-2222-3333-4444-555555555555';
+  await f.offer();
+  f.rtc.publish({ type: 'video-config', sessionId: 'other', codec: 'vp8', width: 720, height: 1280, data: null });
+  await f.rtc.offer('other', 'other:5555', { peerId: other, description: SDP, canControl: false });
+  // Not every PNG is a fallback. The emulator also sends a seed on a static screen.
+  f.rtc.publish({ type: 'frame', sessionId: 'other', mime: 'image/png', nativeTouches: true });
+  for (let i = 0; i < 3; i++) f.rtc.invalidateSessionVideo(SESSION);
+  assert.equal(f.rtc.hasPeers(SESSION), false);
+  assert.equal(f.rtc.hasPeers('other'), true);
+  await until(() => f.rtc.peers.size === 1);
+  assert.deepEqual(f.released, [[SESSION, PEER]]);
+  await assert.rejects(f.offer(), /scrcpy/);
+  f.rtc.publish({ type: 'video-config', sessionId: SESSION, codec: 'h264', data: configBytes(9).toString('base64') });
+  await f.offer();
+  assert.equal(f.rtc.hasPeers(SESSION), true);
+  assert.deepEqual(f.pcs.map(pc => pc.closed), [1, 0, 0]);
+});
+
 test('switching native VP8 to H264 closes the negotiated peer and permits reconnection', async t => {
   const f = fixture(t);
   f.rtc.publish({ type: 'video-config', sessionId: SESSION, codec: 'vp8', width: 1080, height: 2400, data: null });
