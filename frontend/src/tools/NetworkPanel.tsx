@@ -3,7 +3,7 @@ import { t } from '../i18n';
 import { Icon } from '../icons';
 import { trafficHar } from '../../../shared/traffic-har.mjs';
 import { downloadDebug, type TrafficEntry, type TrafficState } from './debug-api';
-import { filterTraffic, type TrafficFilter } from './traffic-entries';
+import { filterTraffic, trafficSelection, type TrafficFilter } from './traffic-entries';
 import { TrafficDetails, trafficSize } from './TrafficDetails';
 import { TrafficList } from './TrafficList';
 import { TrafficPopover } from './TrafficPopover';
@@ -59,13 +59,11 @@ export function NetworkPanel({ sessionId, active, running, canExport, onExpand }
   const view = frozen ?? state;
   const allEntries = view?.entries ?? [];
   const entries = useMemo(() => filterTraffic(allEntries, query, filter), [allEntries, query, filter]);
-  const latestSelected = selected && allEntries.find(entry => entry.id === selected.id && entry.captureId === selected.captureId);
-  const shownSelected = latestSelected || selected;
+  const { shownSelected, detached, retain } = useMemo(() => trafficSelection(allEntries, selected), [allEntries, selected]);
   useEffect(() => {
     if (!wide && detailOpen) workspace.current?.querySelector<HTMLButtonElement>('.traffic-back')?.focus({ preventScroll: true });
   }, [wide, detailOpen]);
-  useEffect(() => { if (latestSelected && latestSelected !== selected) setSelected(latestSelected); }, [latestSelected, selected]);
-  const detached = Boolean(selected && !latestSelected);
+  useEffect(() => { if (retain) setSelected(retain); }, [retain]);
   const selectedFiltered = Boolean(shownSelected && !detached && !entries.some(entry => entry.id === shownSelected.id));
   const recording = state?.recording === true;
   const finalizing = state?.finalizing === true;

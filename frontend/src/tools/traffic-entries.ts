@@ -2,6 +2,19 @@ import type { TrafficEntry } from './debug-api';
 
 export type TrafficFilter = 'all' | 'http' | 'tunnels' | 'errors';
 
+// Keep the last version for inspection after eviction. A deferred refresh may
+// update only the selection it observed, never a later click, clear or capture.
+export function trafficSelection(entries: readonly TrafficEntry[], selected?: TrafficEntry) {
+  const latest = selected && entries.find(entry => entry.id === selected.id && entry.captureId === selected.captureId);
+  return {
+    shownSelected: latest ?? selected,
+    detached: Boolean(selected && !latest),
+    retain: latest && latest !== selected
+      ? (current: TrafficEntry | undefined) => current === selected ? latest : current
+      : undefined,
+  };
+}
+
 export function trafficAddress(entry: TrafficEntry) {
   try {
     const url = new URL(entry.url);
