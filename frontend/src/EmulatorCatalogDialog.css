@@ -145,7 +145,8 @@
 @media(max-height:650px){.catalog-loading{min-height:15rem}}
 
 /* Build details remain within the image row; only an open log has a scroll area. */
-.catalog-build-detail{grid-column:2/-1;min-width:0;display:grid;gap:8px}
+.emulator-catalog-guidance>p{margin:0;color:var(--ui-text);font-size:.875rem;line-height:1.5;overflow-wrap:anywhere}
+.emulator-catalog-guidance,.catalog-build-detail{grid-column:2/-1;min-width:0;display:grid;gap:8px}
 .catalog-build-metrics{display:flex;flex-wrap:wrap;gap:4px 20px;color:var(--ui-subtle);font-size:.875rem;line-height:1.5;font-variant-numeric:tabular-nums}
 .catalog-build-last-line{margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font: .8125rem/1.6 var(--font-mono);color:var(--ui-subtle);text-align:start}
 .catalog-build-log{min-width:0;border-top:1px solid var(--ui-border)}
@@ -170,7 +171,7 @@
 .emulator-catalog-state[data-unconfirmed]{color:var(--catalog-build-warning)}
 .catalog-build-log-failure{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;padding-block:0 8px;font-size:.875rem;color:var(--error,#dc2626)}
 .catalog-build-log-failure>span{flex:1;min-width:min(100%,14rem)}
-@media(max-width:760px){.catalog-build-detail{grid-column:1/-1}.catalog-build-log>summary{min-height:44px}.catalog-build-metrics{gap:4px 12px}}
+@media(max-width:760px){.emulator-catalog-guidance,.catalog-build-detail{grid-column:1/-1}.catalog-build-log>summary{min-height:44px}.catalog-build-metrics{gap:4px 12px}}
 
 :is(.modal.emulator-catalog,.image-builds){--catalog-build-warning:#75501c}
 :root[data-effective-theme="dark"] :is(.modal.emulator-catalog,.image-builds){--catalog-build-warning:#f0c77d}

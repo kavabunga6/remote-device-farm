@@ -89,6 +89,38 @@ test('profile deletion option uses existing soft deletion and stale previews nev
     assert.ok((await f.db.query("SELECT removed_at FROM profiles WHERE id='profile'")).rows[0].removed_at);
   } finally { await f.close(); }
 });
+test('registry deletion with profiles permits a fresh disabled replacement only for a new digest', async () => {
+  const f = await fixture();
+  try {
+    const worker = new ImageBuildWorker(f.pool, f.hub as any);
+    const validation = { version: 1, checks: { off: { bootCompleted: true, adbSecure: true, unauthorizedAdb: true, rendererVerified: true, deviceVerified: true, resourcesVerified: true } } };
+    const profiles = [{ id: 'emu-phone', name: 'Android 16', android: { version: '16', deviceType: 'mobile', deviceModel: 'Phone' },
+      resources: { cpu: 2, memoryMb: 4096, diskGb: 8 } }];
+    const build = (id: string, digest: string, created: number) => worker.recordJobs([{
+      id, state: 'done', package: 'sdk', image: repo + ':a', digest, profiles, validation,
+      createdAt: new Date(created).toISOString(), finishedAt: new Date(created + 1000).toISOString(),
+    }], 'node');
+    assert.deepEqual(await build('initial', A, Date.now() - 60000), { initial: ['emu-phone'] });
+    const input = { scope: 'registry', action: 'delete', digests: [A], removeProfiles: true };
+    const plan = await f.manager.preview(input);
+    await f.manager.enqueue({ ...input, token: plan.token }, null);
+    await f.manager.poll();
+    await f.manager.poll();
+    const removed = (await f.db.query<{ removed_at: Date }>("SELECT removed_at FROM profiles WHERE id='emu-phone'")).rows[0]!.removed_at;
+    assert.ok(removed);
+    const after = new Date(removed).getTime() + 1000;
+    assert.deepEqual(await build('initial', A, after), {});
+    assert.deepEqual(await build('replayed', A, after), { replayed: [] });
+    assert.equal((await f.db.query('SELECT * FROM emulator_images')).rows.length, 0);
+    assert.deepEqual(await build('rebuild', B, after + 2000), { rebuild: ['emu-phone-r2'] });
+    assert.deepEqual((await f.db.query("SELECT id,enabled,image FROM profiles WHERE id LIKE 'emu-phone%' ORDER BY id")).rows, [
+      { id: 'emu-phone', enabled: false, image: repo + ':a@' + A },
+      { id: 'emu-phone-r2', enabled: false, image: repo + ':a@' + B },
+    ]);
+    assert.deepEqual((await f.db.query('SELECT digest FROM image_removals')).rows, [{ digest: A }]);
+    await f.db.query("UPDATE profiles SET enabled=true WHERE id='emu-phone-r2'");
+  } finally { await f.close(); }
+});
 test('a powered-off device retains both its pinned digest and current profile dependency', async () => {
   const f = await fixture();
   try {

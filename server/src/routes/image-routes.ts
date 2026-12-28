@@ -80,9 +80,10 @@ export function registerImageRoutes(app: Express, context: ServerContext, worker
     const result = new Map<string, Array<{ id: string; name: string; enabled: boolean; current: boolean }>>();
     for (const image of images.rows) {
       const base = `${image.repository}:${image.tag}`;
+      const pinned = `${image.repository}@${image.digest}`;
       result.set(`${image.repository}|${image.package}`, profiles.rows
-        .filter(row => String(row.image).startsWith(base + '@') || String(row.image) === base)
-        .map(row => ({ id: String(row.id), name: String(row.name), enabled: row.enabled === true, current: String(row.image) === `${base}@${image.digest}` })));
+        .filter(row => String(row.image).startsWith(base + '@') || row.image === base || row.image === pinned)
+        .map(row => ({ id: String(row.id), name: String(row.name), enabled: row.enabled === true, current: row.image === `${base}@${image.digest}` || row.image === pinned })));
     }
     return result;
   }
@@ -116,7 +117,7 @@ export function registerImageRoutes(app: Express, context: ServerContext, worker
       images: (catalog.images ?? []).map(image => {
         const row = built.find(item => item.package === image.package);
         const linked = row ? profiles.get(`${row.repository}|${row.package}`) ?? [] : [];
-        return { ...image, built: Boolean(row), digest: row?.digest ?? null, builtAt: row?.built_at ?? null, sizeMb: row?.size_mb ?? null,
+        return { ...image, tag: row?.tag ?? image.tag, built: Boolean(row), digest: row?.digest ?? null, builtAt: row?.built_at ?? null, sizeMb: row?.size_mb ?? null,
           validated:completeImageCheck(row?.validation), profiles: linked, updateAvailable: linked.some(profile => !profile.current) };
       }),
       jobs: catalog.jobs ?? [],

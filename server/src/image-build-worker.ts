@@ -4,6 +4,7 @@ import type { Pool, PoolClient } from 'pg';
 import type { AgentHub } from './agent.js';
 import { transaction } from './db.js';
 import { parseManifest, checkManifestProfile } from './profile-manifest.js';
+import { profileForm } from './profile-hardware.js';
 import { recordAuditEvent } from './audit.js';
 import { getSecretBox, sealEnv, type SecretBox } from './secrets.js';
 import { IMAGE_REPOSITORY, readRegistrySettings } from './registry.js';
@@ -19,7 +20,44 @@ export interface AgentJob {
   validation?: unknown;
 }
 
-/** Inserts the profiles of a finished build; existing ids stay as they are (an update is offered in the catalog). */
+// Removed ids still own history, team permissions and preferences. Only a
+// verified build requested after removal may supply a new, disabled profile.
+async function replacementId(client: PoolClient, job: AgentJob, repository: string,
+  profile: { id: string; deviceType: string | null; deviceModel: string | null; resolution: string | null }) {
+  const created = Date.parse(job.createdAt ?? '');
+  const finished = Date.parse(job.finishedAt ?? '');
+  if (!completeImageCheck(job.validation) || !Number.isFinite(created) || !Number.isFinite(finished) || created > finished) return;
+
+  // Generated ids are at most 64 characters. Leave space for a generation
+  // suffix within the 80-character profile id limit, even for custom manifests.
+  const prefix = profile.id.slice(0, 64) + '-r';
+  const { rows } = await client.query(
+    `SELECT id, device_type, device_model, resolution, removed_at,
+            removed_at >= $5::timestamptz AS removed_since_request,
+            (split_part(image,'@',1)=$3 OR image=$4) AS same_image
+       FROM profiles
+      WHERE id=$1 OR starts_with(id,$2) OR split_part(image,'@',1)=$3 OR image=$4`,
+    [profile.id, prefix, job.image, repository + '@' + job.digest, new Date(created)]);
+  const form = profileForm({ device_type: profile.deviceType, device_model: profile.deviceModel, resolution: profile.resolution });
+  const taken = new Set<string>();
+  for (const row of rows) {
+    taken.add(row.id);
+    // A manually supplied replacement counts as well. A phone and a tablet
+    // share one tag, and profiles on a previous digest await an explicit apply.
+    // A replacement may have been customized since generation. Keep its
+    // identity even if its model or display no longer matches the original.
+    const generation = row.id.startsWith(prefix) && /^[1-9][0-9]*$/.test(row.id.slice(prefix.length));
+    const equivalent = row.same_image && (generation ||
+      ((row.device_type ?? 'mobile') === (profile.deviceType ?? 'mobile') && profileForm(row) === form));
+    if ((row.id === profile.id || equivalent) && (!row.removed_at || row.removed_since_request)) return;
+  }
+  // At least one of the first taken.size + 1 ids is free.
+  let generation = 2;
+  while (taken.has(prefix + generation)) generation++;
+  return prefix + generation;
+}
+
+/** Existing profiles keep their settings and pinned image until an administrator applies an update. */
 async function createProfiles(client: PoolClient, box: SecretBox, job: AgentJob, repository: string): Promise<string[]> {
   const tag = job.image.slice(job.image.lastIndexOf(':') + 1);
   const manifest = { version: 2, profiles: (job.profiles ?? []).map(profile => ({ ...profile, image: { repository, tag, digest: job.digest } })) };
@@ -27,17 +65,19 @@ async function createProfiles(client: PoolClient, box: SecretBox, job: AgentJob,
   if (issues.length) throw new Error(diagnostic('image-build-worker.80bbcac800'));
   const created: string[] = [];
   for (const item of items) {
-    const existing = await client.query('SELECT id FROM profiles WHERE id=$1', [item.input.id]);
-    if (existing.rowCount) continue;
+    const existing = (await client.query('SELECT removed_at FROM profiles WHERE id=$1', [item.input.id])).rows[0];
+    if (existing && !existing.removed_at) continue;
     const checked = checkManifestProfile(item, false);
     if (!checked.parsed) throw new Error(diagnostic('image-build-worker.545ebacb6c', { p0: (checked.issue?.message ?? 'unknown') }));
     const p = checked.parsed;
+    const id = existing ? await replacementId(client, job, repository, p) : p.id;
+    if (!id) continue;
     const sealed = await sealEnv(box, p.containerEnv, {});
     await client.query(
       `INSERT INTO profiles(id,name,android_version,image,cpu,memory_mb,guest_memory_mb,guest_cores,disk_gb,emulator_params,api_level,abi,device_model,resolution,image_flavor,device_type,image_tag,recommended,container_env,disk_max_gb,sdcard_gb,sdcard_max_gb,docker_options,enabled)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,true)`,
-      [p.id, p.name, p.androidVersion, p.image, p.cpu, p.memoryMb, p.guestMemoryMb, p.guestCores, p.diskGb, p.emulatorParams, p.apiLevel, p.abi, p.deviceModel, p.resolution, p.imageFlavor, p.deviceType, p.imageTag, p.recommended, sealed, p.diskMaxGb, p.sdcardGb, p.sdcardMaxGb, p.dockerOptions]);
-    created.push(p.id);
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
+      [id, p.name, p.androidVersion, p.image, p.cpu, p.memoryMb, p.guestMemoryMb, p.guestCores, p.diskGb, p.emulatorParams, p.apiLevel, p.abi, p.deviceModel, p.resolution, p.imageFlavor, p.deviceType, p.imageTag, p.recommended, sealed, p.diskMaxGb, p.sdcardGb, p.sdcardMaxGb, p.dockerOptions, !existing]);
+    created.push(id);
   }
   return created;
 }

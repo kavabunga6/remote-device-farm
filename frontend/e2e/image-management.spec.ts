@@ -35,6 +35,79 @@ for (const language of ['ru', 'en'] as const) for (const theme of ['light', 'dar
 }
 
 
+test('the node cache explains each real dependency and registry copies a runnable image reference', async ({ page, context }, testInfo) => {
+  const repository = 'registry.example.test/rdf-emulator';
+  const tag = '36.1-google_apis_playstore-x86_64';
+  const image = repository + ':' + tag + '@' + A;
+  const pkg = 'system-images;android-36.1;google_apis_playstore;x86_64';
+  const use = (kind: string) => ({ kind, id: kind, name: kind, image });
+  const kinds = ['catalog', 'profile', 'device', 'session', 'queue', 'prewarm'];
+  const labels = ['Актуальная сборка пакета', 'Связанный профиль', 'Привязано виртуальное устройство',
+    'Активная сессия', 'Запрос в очереди', 'Скачивание'];
+  const catalog = { digest: A, package: pkg, tags: [tag], sizeBytes: 1024, uses: [use('catalog')], blockers: [] };
+  const makeCache = (refs: string[], index: number) => ({
+    id: 'sha256:' + index.toString(16).padStart(64, '0'), package: pkg, tags: [repository + ':' + tag],
+    digests: [repository + '@' + A], sizeBytes: 1024, uses: refs.map(use), blockers: ['reference'],
+  });
+  const cache = [...kinds.map(kind => [kind]), [...kinds, ...kinds], []].map(makeCache);
+  const writes: string[] = [];
+  await page.route('**/api/admin/image-management/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (route.request().method() !== 'GET') writes.push(path);
+    if (path.endsWith('/registry')) return route.fulfill({ json: { supported: true, repository, items: [catalog], maintenance: false } });
+    if (path.endsWith('/policy')) return route.fulfill({ json: { policy: {
+      registryEnabled: false, registryKeep: 3, registryDays: 30, cacheEnabled: false, cacheDays: 30, cacheMaxGb: 0, intervalHours: 24,
+    } } });
+    return route.fulfill({ json: { items: path.endsWith('/jobs') ? [] : cache } });
+  });
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.route('**/api/me/preferences', route => route.fulfill({ json: {
+    preferences: { theme: 'system', fontFamily: 'system', fontScale: 1, defaultAdbKeyId: null },
+  } }));
+  await page.goto('/#/admin/images');
+  const rows = page.locator('.image-inventory-table tbody tr');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first().getByRole('checkbox')).toBeEnabled();
+  await rows.first().locator('.image-details summary').click();
+  const copy = rows.first().getByRole('button', { name: 'Скопировать ссылку для профиля' });
+  await expect(copy).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('profile-reference.png'), animations: 'disabled' });
+  await copy.click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(image);
+  await expect(page.getByText('Скопировано', { exact: true })).toBeVisible();
+  await page.locator('.notification-close').click();
+  await page.getByRole('button', { name: 'Кэш узлов', exact: true }).click();
+  await expect(rows).toHaveCount(cache.length);
+  for (const [index, label] of labels.entries()) {
+    const row = rows.nth(index);
+    await expect(row.getByRole('checkbox')).toBeDisabled();
+    await expect(row.locator('.image-action-cell button')).toHaveAttribute('title', label);
+    await row.locator('.image-protection-details summary').click();
+    await expect(row.locator('.image-protection-list strong')).toHaveText(label);
+    await expect(row.locator('.image-protection-list li div')).not.toBeEmpty();
+  }
+  await expect(rows.first()).toContainText('опубликуйте новую версию');
+  await expect(rows.first()).not.toContainText('Нужен профилю или заданию');
+  await expect(rows.nth(2)).toContainText('Мои сессии');
+  await expect(rows.nth(kinds.length).locator('.image-protection-list li')).toHaveCount(kinds.length);
+  await expect(rows.last().locator('.image-protection-list strong')).toHaveText('Защищён от удаления');
+  await expect(page.getByRole('button', { name: 'Скопировать ссылку для профиля' })).toHaveCount(0);
+  await page.evaluate(() => document.fonts.ready);
+  for (const [width, theme, scale] of [[1440, 'dark', 1], [390, 'light', 1.25]] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    await expect(page.locator('html')).toHaveAttribute('data-effective-theme', theme);
+    await page.setViewportSize({ width, height: 900 });
+    await page.evaluate(value => document.documentElement.style.fontSize = 16 * value + 'px', scale);
+    const help = rows.first().locator('.image-protection-details');
+    await help.scrollIntoViewIfNeeded();
+    expect(await help.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+    await help.evaluate(el => el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }));
+    await page.screenshot({ path: testInfo.outputPath('protection-' + width + '.png'), animations: 'disabled' });
+  }
+  expect(writes).toEqual([]);
+});
+
 test('node cache cleanup submits only local image IDs for the selected node', async ({ page }) => {
   let submitted: any = null;
   const item = { id: B, tags: ['registry/rdf-emulator:old'], digests: ['registry/rdf-emulator@' + A], package: 'system-images;android-35;default;x86_64', sizeBytes: 1024 ** 3, firstSeenAt: '2026-01-01T00:00:00Z', lastUsedAt: null, uses: [], blockers: [] };

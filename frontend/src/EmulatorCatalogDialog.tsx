@@ -4,7 +4,7 @@ import { getLanguage, localizeText, t, type MessageKey } from './i18n';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, type Host } from './api';
 import { Icon } from './icons';
-import { activeBuild, applyBuildUpdate, buildQueue } from './build-jobs';
+import { activeBuild, applyBuildUpdate, buildQueue, catalogBuild } from './build-jobs';
 import { BuildCancelButton, BuildConnectionWarning, BuildProgress, BuildStatus } from './BuildJobControls';
 import { useBuildCancellation } from './useBuildCancellation';
 import { useAdminDialog } from './useAdminDialog';
@@ -179,12 +179,15 @@ export function EmulatorCatalogDialog({ onClose, onChanged }: { onClose: () => v
     setCatalog(previous => previous && { ...previous, jobs: applyBuildUpdate(previous.jobs, updated) });
     void load(false, true);
   });
-  const copyPackage = async (image: CatalogImage) => {
+  const copyCatalogValue = async (value: string, reference = false) => {
     const dialog = dialogRef.current;
     try {
-      await navigator.clipboard.writeText(image.package);
-      notify({ kind: 'success', title: t('ui.59f4bec35373'), key: 'image-package-copy', dialog });
-    } catch { notify({ kind: 'error', title: t('ui.f400e0b540f3'), message: t('ui.9e1443f4cd7d'), key: 'image-package-copy', dialog }); }
+      await navigator.clipboard.writeText(value);
+      notify({ kind: 'success', title: t(reference ? 'ui.d2d08c715ee6' : 'ui.59f4bec35373'), key: 'image-package-copy', dialog });
+    } catch {
+      notify({ kind: 'error', title: t(reference ? 'ui.9b5519d7c922' : 'ui.f400e0b540f3'),
+        message: reference ? undefined : t('ui.9e1443f4cd7d'), key: 'image-package-copy', dialog });
+    }
   };
   const prewarm = async () => {
     const dialog = dialogRef.current;
@@ -310,31 +313,45 @@ export function EmulatorCatalogDialog({ onClose, onChanged }: { onClose: () => v
           : !visible.length ? <div className="emulator-catalog-empty">{t('ui.1a1e4991c2e8')}</div>
           : <ul className="emulator-catalog-list" aria-label={t('ui.0627b8d2c490')}>{visible.map(image => {
             const job = jobsByPackage.get(image.package);
-            const active = job && activeBuild(job);
-            const cancelling = !!job && cancellation.pending.has(job.id);
-            const stopping = job?.state === 'cancelling';
-            const cancelled = job?.state === 'cancelled';
-            return <li key={image.package} className="emulator-catalog-item" data-state={stopping || cancelling ? 'cancelling' : active ? 'building' : cancelled ? 'cancelled' : job?.state === 'failed' ? 'failed' : image.built || job?.state === 'done' ? 'built' : 'missing'}>
+            const unconfirmed = job?.state === 'done' && !doneJobs.current?.has(job.id);
+            const checking = unconfirmed && !error;
+            const { state, active, statusJob, historyOnly, needsProfile, disabledProfiles, reference } =
+              catalogBuild(image, job, address, checking);
+            const cancelling = active && !!job && cancellation.pending.has(job.id);
+            const guidance = !unconfirmed && !image.built && historyOnly ? t('catalog.buildHistoryOnly')
+              : needsProfile ? t(reference ? 'catalog.noLinkedProfiles' : 'catalog.noLinkedProfilesFallback')
+                : disabledProfiles.length ? t('catalog.disabledProfiles') : undefined;
+            return <li key={image.package} className="emulator-catalog-item" data-state={cancelling ? 'cancelling' : state}>
               <label className="emulator-catalog-check">
-                <input type="checkbox" checked={selected.has(image.package)} disabled={!can('images.build') || busy || !ready || Boolean(active)} onChange={() => toggle(image.package)} aria-label={t('copy.EmulatorCatalogDialog.8d29790d', { p0: imageName(image) })}/>
+                <input type="checkbox" checked={selected.has(image.package)} disabled={!can('images.build') || busy || !ready || active || checking} onChange={() => toggle(image.package)} aria-label={t('copy.EmulatorCatalogDialog.8d29790d', { p0: imageName(image) })}/>
               </label>
               <div className="emulator-catalog-main">
                 <strong>{imageName(image)}</strong>
                 <div className="emulator-catalog-badges"><span><TranslatedText message="copy.EmulatorCatalogDialog.34d6a376" values={{ p0: image.api, p1: image.minor != null ? '.' + image.minor : '' }} /></span><span>{image.abi}</span><span>{DEVICES[image.device]}</span><span>{systemTag(image)}</span></div>
                 <p className="emulator-catalog-variant">{isAtd(image) ? t('ui.806d2eeecbf9') : STANDARD_TAGS.has(systemTag(image)) ? t('ui.0d67bfafc1fe') : image.description || t('ui.3cfe1c13dab7')}</p>
-                <div className="emulator-catalog-package"><code>{image.package}</code><button type="button" className="icon-button" aria-label={t('copy.EmulatorCatalogDialog.c50eab14', { p0: image.package })} onClick={() => void copyPackage(image)}><Icon name="copy" size={15}/></button></div>
-                {job && !cancelling && <BuildProgress job={job}/>}
+                <div className="emulator-catalog-package"><code>{image.package}</code><button type="button" className="icon-button" aria-label={t('copy.EmulatorCatalogDialog.c50eab14', { p0: image.package })} onClick={() => void copyCatalogValue(image.package)}><Icon name="copy" size={15}/></button></div>
+                {statusJob && !cancelling && <BuildProgress job={statusJob}/>}
                 {job?.state === 'failed' && <p className="emulator-catalog-error">{buildError(job)}</p>}
               </div>
               <div className="emulator-catalog-status">
-                <BuildStatus job={job} pending={cancelling} unconfirmed={monitor.unconfirmed} built={image.built} validated={image.validated}/>
-                {(cancelled || job?.state === 'failed') && image.built && <small>{t('ui.cb6685e38d42')}</small>}
+                {checking ? <span className="emulator-catalog-state" role="status">{t('ui.7186985a1acb')}</span>
+                  : <BuildStatus job={statusJob} pending={cancelling} unconfirmed={monitor.unconfirmed} built={image.built} validated={image.validated}/>}
+                {(job?.state === 'cancelled' || job?.state === 'failed') && image.built && <small>{t('ui.cb6685e38d42')}</small>}
                 {job && active && <BuildCancelButton job={job} name={imageName(image)} pending={cancelling}
                   disabled={busy || !catalog.builder} onCancel={() => void cancellation.cancel(job, dialogRef.current)}/>}
-                {image.updateAvailable && <button type="button" className="button outline small" disabled={busy || !can('images.build')} onClick={() => void apply(image)}>{t('ui.2a8ae5e346cb')}</button>}
+                {image.built && image.updateAvailable && <button type="button" className="button outline small" disabled={busy || !can('images.build')} onClick={() => void apply(image)}>{t('ui.2a8ae5e346cb')}</button>}
                 {image.built && <small>{image.sizeMb ? t('copy.EmulatorCatalogDialog.7351fbac', { p0: Math.round(image.sizeMb / 102.4) / 10 }) : ''}{image.profiles.length ? t('copy.EmulatorCatalogDialog.26cf8465', { p0: image.profiles.length }) : t('ui.b7b19eedd07d')}</small>}
               </div>
-              {job && catalog?.builder && <BuildJobDetails key={job.id} job={job} builderId={catalog.builder.id} now={monitor.now} unconfirmed={monitor.unconfirmed}
+              {guidance && <div className="emulator-catalog-guidance">
+                <p>{guidance}</p>
+                {disabledProfiles.map(profile => <p key={profile.id}>{profile.name} <bdi>({profile.id})</bdi></p>)}
+                {reference && <div className="emulator-catalog-package">
+                  <code dir="ltr">{reference}</code>
+                  <button type="button" className="icon-button" aria-label={t('images.copyFull')} title={t('images.copyFull')}
+                    onClick={() => void copyCatalogValue(reference, true)}><Icon name="copy" size={15}/></button>
+                </div>}
+              </div>}
+              {job && catalog?.builder && <BuildJobDetails key={job.id} job={job} historyOnly={historyOnly} builderId={catalog.builder.id} now={monitor.now} unconfirmed={monitor.unconfirmed}
                 expanded={expandedJobId === job.id} onExpanded={open => setExpandedJobId(open ? job.id : null)}
                 queuePosition={queue.positions.get(job.id) ?? 0}/>}
             </li>;

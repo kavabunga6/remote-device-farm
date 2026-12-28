@@ -11819,6 +11819,86 @@
     "ru": "Часть образов не удалена: они могли начать использоваться во время очистки.",
     "en": "Some images were not deleted: they may have started being used during cleanup."
   },
+  "catalog.buildHistoryOnly": {
+    "ru": "В журнале осталась успешная сборка. Образ отсутствует в текущем каталоге. Выберите пакет и соберите его снова.",
+    "en": "The log shows a successful build, but the image is missing from the current catalog. Select the package and build it again."
+  },
+  "catalog.noLinkedProfiles": {
+    "ru": "Профилей нет. Создайте профиль с новым ID в разделе «Профили устройств». В поле «Docker-образ» вставьте ссылку ниже.",
+    "en": "No profiles yet. In “Device profiles”, create a profile with a new ID. Paste the reference below into the “Docker image” field."
+  },
+  "catalog.disabledProfiles": {
+    "ru": "В разделе «Профили устройств» проверьте отключённые профили и включите нужные.",
+    "en": "Review the disabled profiles in “Device profiles” and enable the ones you need."
+  },
+  "images.help.catalog": {
+    "ru": "Это последняя сборка пакета. Чтобы освободить кэш, опубликуйте новую версию. Если образ больше не нужен всей ферме, сначала удалите его из реестра.",
+    "en": "This is the latest build of the package. Publish a new version to free up the cache. If nobody on the farm needs this image anymore, remove it from the registry first."
+  },
+  "images.help.profile": {
+    "ru": "Даже отключённый профиль ссылается на образ. Смените образ в профиле или удалите ненужный профиль.",
+    "en": "Even a disabled profile still references this image. Change the image in the profile or delete the profile if you no longer need it."
+  },
+  "images.help.device": {
+    "ru": "К образу привязано устройство. Если его данные больше не нужны, владелец может удалить его в разделе «Мои сессии».",
+    "en": "A device is linked to this image. If its data is no longer needed, the owner can delete the device in “My sessions”."
+  },
+  "images.help.session": {
+    "ru": "Завершите сессию и дождитесь освобождения слота.",
+    "en": "End the session and wait for the slot to become available."
+  },
+  "images.help.queue": {
+    "ru": "Отмените заявку или дождитесь её выполнения.",
+    "en": "Cancel the request or wait for it to be fulfilled."
+  },
+  "images.help.prewarm": {
+    "ru": "Дождитесь окончания загрузки образа.",
+    "en": "Wait for the image to finish downloading."
+  },
+  "images.help.container": {
+    "ru": "Контейнер использует образ. Дождитесь его штатной остановки и очистки.",
+    "en": "A container is using this image. Wait for the container to shut down normally and cleanup to finish."
+  },
+  "images.help.reference": {
+    "ru": "Ссылка на образ ещё используется. Обновите список после завершения заданий.",
+    "en": "The image reference is still in use. Refresh the list after the jobs finish."
+  },
+  "images.help.refresh": {
+    "ru": "После устранения причины обновите список.",
+    "en": "Refresh the list once the issue is resolved."
+  },
+  "images.reason.device": {
+    "ru": "Привязано виртуальное устройство",
+    "en": "Linked virtual device"
+  },
+  "images.reason.catalog": {
+    "ru": "Актуальная сборка пакета",
+    "en": "Latest package build"
+  },
+  "images.reason.profile": {
+    "ru": "Связанный профиль",
+    "en": "Linked profile"
+  },
+  "images.copyFull": {
+    "ru": "Скопировать ссылку для профиля",
+    "en": "Copy image reference for profile"
+  },
+  "catalog.noLinkedProfilesFallback": {
+    "ru": "Профилей нет. Создайте профиль с новым ID в разделе «Профили устройств».",
+    "en": "No profiles yet. In “Device profiles”, create a profile with a new ID."
+  },
+  "images.help.build": {
+    "ru": "Дождитесь окончания сборки.",
+    "en": "Wait for the build to finish."
+  },
+  "images.help.index": {
+    "ru": "Проверьте родительский образ перед удалением.",
+    "en": "Check the parent image before deleting."
+  },
+  "images.help.external": {
+    "ru": "Попросите администратора проверить ссылки других приложений.",
+    "en": "Ask an administrator to check references from other applications."
+  },
   "images.reason.session": {
     "ru": "Активная сессия",
     "en": "Active session"

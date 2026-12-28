@@ -15,23 +15,23 @@ function relative(now: number, at: string) {
   return new Intl.RelativeTimeFormat(getLocale(), { numeric: 'auto' }).format(-Math.floor(seconds / (unit === 'hour' ? 3600 : unit === 'minute' ? 60 : 1)), unit);
 }
 
-export function BuildJobDetails({ job, builderId, now, unconfirmed, expanded, onExpanded, queuePosition }: {
-  job: BuildJob; builderId: string; now: number; unconfirmed: boolean; expanded: boolean; onExpanded: (open: boolean) => void; queuePosition: number;
+export function BuildJobDetails({ job, builderId, now, unconfirmed, expanded, onExpanded, queuePosition, historyOnly = false }: {
+  job: BuildJob; builderId: string; now: number; unconfirmed: boolean; expanded: boolean; onExpanded: (open: boolean) => void; queuePosition: number; historyOnly?: boolean;
 }) {
   const active = activeBuild(job), finish = job.finishedAt ? Date.parse(job.finishedAt) : NaN, end = Number.isFinite(finish) ? finish : now;
   const runningFor = elapsed(end, job.startedAt ?? job.createdAt);
   const quiet = active && job.state !== 'queued' && !unconfirmed && (elapsed(now, job.lastLogAt ?? job.startedAt) ?? 0) >= 120_000;
   const lastLine = job.log?.at(-1);
   return <div className="catalog-build-detail" data-quiet={quiet || undefined}>
-    <div className="catalog-build-metrics" aria-live="off">
+    {!historyOnly && <div className="catalog-build-metrics" aria-live="off">
       {job.state === 'queued' && queuePosition > 0 ? <span>{t('build.queuePosition', { position: queuePosition })}</span>
         : runningFor !== null && <span>{t('catalog.elapsed', { p0: duration(runningFor) })}</span>}
       {job.lastLogAt && <span>{t('build.lastOutput', { time: relative(active ? now : end, job.lastLogAt) })}</span>}
       {job.state === 'building' && job.stage === 'building' && job.checkedAt && <span>{t('build.processChecked', { time: relative(now, job.checkedAt) })}</span>}
       {job.progress?.steps && job.stage === 'building' ? <span>{t('build.step', { step: job.progress.step, total: job.progress.steps })}</span> : null}
-    </div>
+    </div>}
     {quiet && <p className="catalog-build-warning"><Icon name="alert" size={16}/><span>{t('build.quiet')}</span></p>}
-    {!expanded && lastLine && <p className="catalog-build-last-line" dir="ltr" title={lastLine}>{lastLine}</p>}
+    {!historyOnly && !expanded && lastLine && <p className="catalog-build-last-line" dir="ltr" title={lastLine}>{lastLine}</p>}
     <details className="catalog-build-log" open={expanded} onToggle={event => {
       const open = event.currentTarget.open; if (open !== expanded) onExpanded(open);
     }}>

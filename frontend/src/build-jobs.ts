@@ -1,4 +1,4 @@
-import type { BuildJob, BuildSnapshot } from './images-api';
+import type { BuildJob, BuildSnapshot, CatalogImage } from './images-api';
 
 const cancellable = new Set<BuildJob['state']>(['queued', 'building', 'validating', 'pushing']);
 export function canCancelBuild(job: BuildJob) {
@@ -7,6 +7,22 @@ export function canCancelBuild(job: BuildJob) {
 
 export function activeBuild(job: BuildJob) {
   return job.state === 'cancelling' || canCancelBuild(job);
+}
+
+// The builder retains completed jobs across removals and registry changes.
+// Only the catalog for the selected registry can confirm an available image.
+export function catalogBuild(image: CatalogImage, job: BuildJob | undefined, address: string | null, checking: boolean) {
+  const active = !!job && activeBuild(job);
+  const completed = job?.state === 'done';
+  const state = checking && completed ? 'checking' : job?.state === 'cancelling' ? 'cancelling'
+    : active ? 'building' : job?.state === 'failed' || job?.state === 'cancelled' ? job.state
+      : image.built ? 'built' : 'missing';
+  const historyOnly = completed && (!image.built || checking || (!!job.digest && job.digest !== image.digest));
+  const needsProfile = image.built && !active && !checking && !image.profiles.length;
+  const disabledProfiles = image.built && !active && !checking ? image.profiles.filter(profile => !profile.enabled) : [];
+  const reference = needsProfile && address && image.tag && image.digest && /^sha256:[0-9a-f]{64}$/.test(image.digest)
+    ? address + '/rdf-emulator:' + image.tag + '@' + image.digest : undefined;
+  return { state, active, statusJob: completed ? undefined : job, historyOnly, needsProfile, disabledProfiles, reference };
 }
 
 // Reject incomplete responses as a whole so they cannot erase the last known queue.

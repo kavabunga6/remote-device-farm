@@ -196,6 +196,114 @@ function completedJob(id = 'background-job', digest = DIGEST_A, finishedAt = '20
     profiles: buildManifest([entry], { registry: repository }).profiles };
 }
 
+test('generated delete, replay and rebuild sequences preserve profile identities, forms and disabled replacements', async () => {
+  const f = await fixture();
+  try {
+    await f.db.query("UPDATE registry_settings SET builtin_address='farm.example.com'");
+    const validation = { version: 1, checks: { off: { bootCompleted: true, adbSecure: true, unauthorizedAdb: true,
+      rendererVerified: true, deviceVerified: true, resourcesVerified: true } } };
+    const time = (tick: number) => new Date(Date.UTC(2025, 0, 1) + tick * 1000).toISOString();
+    const job = (tick: number, created = tick - 1): AgentJob => ({
+      ...completedJob('job-' + tick, tick % 4 ? DIGEST_A : DIGEST_B, time(tick)), createdAt: time(created), validation,
+    });
+    const accept = (item: AgentJob) => f.worker.recordJobs([item], 'builder');
+    const first = job(2);
+    const [phone, tablet] = first.profiles!.map(item => String(item.id)) as [string, string];
+    assert.deepEqual(await accept(first), { 'job-2': [phone, tablet] });
+    const remove = (id: string, tick: number) => f.db.query(
+      'UPDATE profiles SET removed_at=$2, enabled=false, recommended=false WHERE id=$1', [id, time(tick)]);
+    await f.db.query("UPDATE profiles SET name='Custom', enabled=false WHERE id=$1", [phone]);
+    await remove(phone, 3);
+    // The tablet is still live. The first replacement id is already occupied
+    // by an unrelated profile, and a manual phone on the previous digest counts.
+    await f.db.query(`INSERT INTO profiles(id,name,image,android_version,cpu,memory_mb,disk_gb,device_model,enabled)
+      VALUES($1,'Unrelated','other/phone:1','14',2,4096,8,'Phone',false),
+            ('manual-phone','Handmade',$2,'14',2,4096,8,'Phone',false)`,
+      [phone + '-r2', first.image + '@' + first.digest]);
+    assert.deepEqual(await accept(job(8)), { 'job-8': [] });
+    await remove('manual-phone', 9);
+    assert.deepEqual(await accept(first), {});
+    assert.deepEqual(await accept(job(10, 9)), { 'job-10': [] }, 'same-time removal wins');
+    assert.deepEqual(await accept(job(11, 6)), { 'job-11': [] }, 'an in-flight build cannot undo a removal');
+    assert.deepEqual(await accept({ ...job(12), createdAt: undefined }), { 'job-12': [] });
+    await assert.rejects(accept({ ...job(13), validation: undefined }), /runtime validation/);
+    const legacy = job(14);
+    delete legacy.validation;
+    assert.deepEqual(await accept(legacy), { 'job-14': [] });
+    assert.deepEqual(await accept(job(16)), { 'job-16': [phone + '-r3'] });
+    await f.db.query("UPDATE profiles SET enabled=true, device_model='Tablet', resolution='2560x1600' WHERE id=$1", [phone + '-r3']);
+    assert.deepEqual(await accept(job(17)), { 'job-17': [] });
+    await f.db.query("UPDATE profiles SET device_model='Phone', resolution='1080x1920' WHERE id=$1", [phone + '-r3']);
+    const history = [first, job(16)];
+    let seed = 0x4ab7;
+    const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0);
+    const current: Array<string | null> = [phone + '-r3', tablet];
+    const generation = [3, 1];
+    const ids = [phone, tablet];
+    type Row = { id: string; name: string; image: string; enabled: boolean; removed: boolean };
+    const rows = async () => (await f.db.query<Row>(
+      'SELECT id,name,image,enabled,removed_at IS NOT NULL AS removed FROM profiles WHERE split_part(image,\'@\',1)=$1 ORDER BY id',
+      [first.image])).rows;
+    // Exercise both forms through three complete generations, then interleave
+    // removals, repeated polls of arbitrary jobs and fresh builds.
+    const actions = [0, 1, 3, 0, 1, 3, 0, 1, 3, ...Array.from({ length: 32 }, () => random() % 5)];
+    for (const [step, action] of actions.entries()) {
+      const tick = 20 + step * 3;
+      const before = await rows();
+      const added: string[] = [];
+      let deleted: string | null = null;
+      if (action < 2 && current[action]) {
+        deleted = current[action]!;
+        await remove(deleted, tick);
+        current[action] = null;
+      } else if (action === 2) {
+        assert.deepEqual(await accept(history[random() % history.length]!), {});
+      } else {
+        const next = job(tick);
+        history.push(next);
+        for (const index of [0, 1]) if (!current[index]) {
+          generation[index] = generation[index]! + 1;
+          const id = ids[index] + '-r' + generation[index];
+          current[index] = id;
+          added.push(id);
+        }
+        assert.deepEqual(await accept(next), { [next.id]: added });
+      }
+      const after = await rows();
+      assert.deepEqual(after.filter(row => !added.includes(row.id)), before.map(row =>
+        row.id === deleted ? { ...row, enabled: false, removed: true } : row));
+      assert.deepEqual(after.filter(row => !row.removed).map(row => row.id).sort(), current.filter(Boolean).sort());
+      for (const row of after.filter(row => added.includes(row.id))) {
+        assert.equal(row.enabled, false);
+        assert.equal(row.image, first.image + '@' + history.at(-1)!.digest);
+        assert.notEqual(row.name, 'Custom');
+      }
+    }
+    assert.ok(generation.every(value => value > 3));
+    assert.deepEqual((await f.db.query('SELECT name,image FROM profiles WHERE id=$1', [phone + '-r2'])).rows,
+      [{ name: 'Unrelated', image: 'other/phone:1' }]);
+  } finally { await f.close(); }
+});
+
+test('the catalog advertises the tag saved with the published digest', async () => {
+  const f = await fixture();
+  try {
+    await f.db.query("UPDATE registry_settings SET builtin_address='farm.example.com'");
+    await f.db.query("UPDATE hosts SET image_builder=true WHERE id='builder'");
+    await f.worker.recordJobs([{ ...completedJob(), image: 'farm.example.com/rdf-emulator:published' }], 'builder');
+    await f.db.query("UPDATE profiles SET image=$1 WHERE id LIKE 'emu-%'", ['farm.example.com/rdf-emulator@' + DIGEST_A]);
+    const list = await (await f.request('/admin/emulator-images')).json() as {
+      images: Array<{ package: string; tag: string; digest: string; updateAvailable: boolean; profiles: Array<{ current: boolean }> }>;
+    };
+    const image = list.images.find(item => item.package === PLAY);
+    assert.equal(image?.tag, 'published');
+    assert.equal(image?.digest, DIGEST_A);
+    assert.equal(image?.profiles.length, 2);
+    assert.ok(image?.profiles.every(profile => profile.current));
+    assert.equal(image?.updateAvailable, false);
+  } finally { await f.close(); }
+});
+
 test('background worker imports and acknowledges completed builds while no catalog is open', async () => {
   const f = await fixture();
   try {

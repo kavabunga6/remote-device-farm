@@ -270,7 +270,8 @@ test('parallel cancel responses do not revert another job or misreport a complet
   const first = new Promise<void>(resolve => { releaseFirst = resolve; });
   const heldCatalog = new Promise<void>(resolve => { releaseCatalog = resolve; });
   const results = [{ ...jobs[0], state: 'cancelled' }, { ...jobs[1], state: 'done' }];
-  await page.route(catalogRoute, async route => { await heldCatalog; await route.fulfill({ json: { ...catalog, jobs: results } }); });
+  const refreshed = { ...catalog, jobs: results, images: images.map((image, index) => ({ ...image, built: index === 1 })) };
+  await page.route(catalogRoute, async route => { await heldCatalog; await route.fulfill({ json: refreshed }); });
   await page.route('**/api/admin/emulator-images/builds/*/cancel', async route => {
     const index = route.request().url().includes('build-0/') ? 0 : 1;
     if (index === 0) await first;
@@ -280,10 +281,12 @@ test('parallel cancel responses do not revert another job or misreport a complet
     const rows = dialog.locator('.emulator-catalog-item');
     await rows.nth(0).locator('.emulator-catalog-cancel').click();
     await rows.nth(1).locator('.emulator-catalog-cancel').click();
-    await expect(rows.nth(1).locator('[role=status]')).toHaveText('Собран');
+    await expect(rows.nth(1).locator('[role=status]')).toHaveText('Проверяем образ');
     await expect(rows.nth(0).locator('[role=status]')).toHaveText('Отменяем…');
     releaseFirst();
     await expect(rows.nth(0).locator('[role=status]')).toHaveText('Сборка отменена');
+    await expect(rows.nth(1).locator('[role=status]')).toHaveText('Проверяем образ');
+    releaseCatalog();
     await expect(rows.nth(1).locator('[role=status]')).toHaveText('Собран');
   } finally { releaseFirst(); releaseCatalog(); }
 });
@@ -459,4 +462,87 @@ for (const [theme, width, fontScale, language] of [
   expect(boundaries.gap).toBeLessThanOrEqual(1); expect(boundaries.dir).toBe('ltr'); expect(boundaries.preHeight).toBeLessThanOrEqual(500 * fontScale); expect(boundaries.font).toBeGreaterThanOrEqual(14);
   expect(boundaries.buttonHeight).toBeGreaterThanOrEqual(width < 760 ? 44 : 40);
   await page.screenshot({ path: capturePath(`build-log-${theme}-${width}-${fontScale}-${language}.png`) });
+});
+
+for (const theme of ['light', 'dark']) for (const width of [390, 1440]) {
+  test(`catalog keeps historical builds separate and explains profiles: ${theme} ${width}`, async ({ page, context }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    const digest = 'sha256:' + 'e'.repeat(64);
+    const previous = { ...buildJob(0, 'done'), stage: 'building', progress: { step: 5, steps: 5, percent: 100 },
+      log: ['old build finished'], startedAt: '2026-01-02T10:00:00Z', lastLogAt: '2026-01-02T10:15:00Z' };
+    const external = theme === 'dark';
+    const registry = { ...catalog.registry, mode: external ? 'external' : 'builtin', externalAddress: 'registry.example:444/team' };
+    const linked = { id: 'my-profile', name: 'Android QA', enabled: false, current: true };
+    const current = { ...catalog, registry, jobs: [previous], images: [
+      images[0], { ...images[1], built: true, digest },
+      { ...images[2], built: true, digest, profiles: external ? [linked, { ...linked, id: 'other', name: 'Tablet', enabled: true }] : [linked] },
+      { ...images[3], built: true, digest, profiles: [{ ...linked, enabled: true }] },
+    ] };
+    await page.route('**/api/admin/emulator-images/builds/build-0?**', route => route.fulfill({ json: { jobs: [previous] } }));
+    const dialog = await setup(page, theme, 1.25, current);
+    const rows = dialog.locator('.emulator-catalog-item');
+    const missing = rows.first();
+    await expect(missing).toHaveAttribute('data-state', 'missing');
+    await expect(missing.locator('.emulator-catalog-state')).toHaveText('Не собран');
+    await expect(missing.locator('.emulator-catalog-guidance')).toContainText('Выберите пакет и соберите его снова');
+    await expect(missing.locator('.catalog-build-metrics,.catalog-build-last-line,[role=progressbar]')).toHaveCount(0);
+    await expect(missing.getByRole('checkbox')).toBeEnabled();
+    await missing.locator('.catalog-build-log summary').click();
+    await expect(missing.locator('pre')).toHaveText('old build finished');
+    await missing.locator('.catalog-build-log summary').click();
+    await missing.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: capturePath(`catalog-history-${theme}-${width}-1.25.png`) });
+    const noProfile = rows.nth(1).locator('.emulator-catalog-guidance');
+    await expect(noProfile).toContainText('Создайте профиль с новым ID');
+    const reference = (external ? registry.externalAddress : registry.builtinAddress) + '/rdf-emulator:' + images[1].tag + '@' + digest;
+    await expect(noProfile.locator('code')).toHaveText(reference);
+    await noProfile.getByRole('button', { name: 'Скопировать ссылку для профиля' }).click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(reference);
+    const disabled = rows.nth(2).locator('.emulator-catalog-guidance');
+    await expect(disabled).toContainText('Профили устройств');
+    await expect(disabled).toContainText('Android QA (my-profile)');
+    await expect(disabled).not.toContainText('Tablet');
+    await expect(rows.nth(3).locator('.emulator-catalog-guidance')).toHaveCount(0);
+    expect(await rows.evaluateAll(items => items.every(row => row.scrollWidth <= row.clientWidth + 1))).toBe(true);
+    await noProfile.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: capturePath(`catalog-profile-${theme}-${width}-1.25.png`) });
+    const filter = dialog.getByRole('combobox', { name: 'Состояние', exact: true });
+    await filter.selectOption('built');
+    await expect(rows).toHaveCount(3);
+    await filter.selectOption('missing');
+    await expect(rows).toHaveCount(1);
+    await missing.getByRole('checkbox').check();
+    await expect(dialog.locator('.emulator-catalog-build')).toBeEnabled();
+  });
+}
+
+test('rebuilding a deleted image waits for the registry after polling reports success', async ({ page }) => {
+  await page.clock.install();
+  const old = buildJob(0, 'done'), next = { ...buildJob(0, 'queued'), id: 'new-attempt' };
+  const dialog = await setup(page, 'light', 1, { ...catalog, jobs: [old] });
+  const row = dialog.locator('.emulator-catalog-item').first();
+  const complete = { ...next, state: 'done' };
+  let refreshed = false;
+  await page.route('**/api/admin/emulator-images/builds', route => route.fulfill({ status: 202, json: { jobs: [next] } }));
+  await page.route(jobsRoute, route => {
+    refreshed = true;
+    return route.fulfill({ json: { builder: catalog.builder, jobs: [complete, old] } });
+  });
+  await page.route(catalogRoute, route => route.fulfill({ json: {
+    ...catalog, jobs: [refreshed ? complete : next, old],
+    images: images.map((image, index) => ({ ...image, built: refreshed && index === 0 })),
+  } }));
+  await row.getByRole('checkbox').check();
+  await dialog.locator('.emulator-catalog-build').click();
+  await expect(row.locator('.emulator-catalog-state')).toHaveText('В очереди');
+  await expect(row.locator('.emulator-catalog-guidance')).toHaveCount(0);
+  await page.clock.runFor(4100);
+  await expect(row.locator('.emulator-catalog-state')).toHaveText('Собран');
+  await expect(row.locator('.emulator-catalog-guidance')).toContainText('Создайте профиль с новым ID');
+  await expect(row.locator('.emulator-catalog-guidance code')).toHaveCount(0);
+  await page.route(catalogRoute, route => route.fulfill({ json: { ...catalog, jobs: [complete, old] } }));
+  await dialog.getByRole('button', { name: 'Обновить список', exact: true }).click();
+  await expect(row.locator('.emulator-catalog-state')).toHaveText('Не собран');
+  await expect(row.getByRole('checkbox')).toBeEnabled();
 });
