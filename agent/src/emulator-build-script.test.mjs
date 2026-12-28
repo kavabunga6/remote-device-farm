@@ -31,3 +31,14 @@ test('local manifests contain only successful local builds; an all-failed batch 
   assert.equal(local.profiles[0].android.deviceType, 'tv');
   assert.equal(local.profiles[0].image.digest, undefined);
 });
+
+test('packed image upgrades ship every helper sourced by the new launcher before boot', () => {
+  const launcher = readFileSync(new URL('../emulator-image/rdf-emulator.sh', import.meta.url), 'utf8');
+  const helpers = [...launcher.matchAll(/^\s*source \/usr\/local\/lib\/([\w-]+\.sh)\s*$/gm)].map(match => match[1]);
+  assert.ok(helpers.includes('rdf-video.sh'));
+  for (const recipe of ['../emulator-image/Dockerfile', '../../deploy/emulator/ready.Dockerfile']) {
+    const source = readFileSync(new URL(recipe, import.meta.url), 'utf8');
+    const copied = [...source.matchAll(/^COPY (.+) \/usr\/local\/lib\/$/gm)].flatMap(match => match[1].split(/\s+/));
+    for (const helper of helpers) assert.ok(copied.includes(helper), recipe + ' is missing ' + helper);
+  }
+});
