@@ -60,6 +60,7 @@ export default defineConfig({
       ] },
       { text: 'Работа с устройствами', items: [
         { text: 'Сессии, экран и ADB', link: '/guides/sessions' },
+        { text: 'Видео на NVIDIA', link: '/guides/nvenc' },
         { text: 'Виртуальные телефоны', link: '/guides/virtual-phones' },
         { text: 'Образы и профили', link: '/guides/images' },
         { text: 'Собственный Docker-образ', link: '/emulator-images' },
