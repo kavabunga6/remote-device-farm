@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Host } from './api';
 import { t, getLocale, localizeText } from './i18n';
 import { Icon } from './icons';
 import { AdminSearch } from './AdminSearch';
 import { ActivityIndicator } from './ActivityIndicator';
 import { EmulatorCatalogDialog } from './EmulatorCatalogDialog';
+import { ImageBuildList } from './ImageBuildList';
 import { ImageRollbackDialog } from './ImageRollbackDialog';
 import { ImageInventorySummary } from './ImageInventorySummary';
 import { HeadingSlot } from './HeadingSlot';
@@ -31,6 +32,8 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
   const cleanupMenu = useDisclosureDismiss(), repositoryMenu = useDisclosureDismiss();
   const [rollback, setRollback] = useState<ManagedImage | null>(null);
   const [catalogOpen, setCatalogOpen] = useState(false);
+  const [buildRefresh, setBuildRefresh] = useState(0);
+  const inventoryRevision = useRef(0);
   const [tab, setTab] = useState<'registry' | 'cache' | 'policy' | 'history'>('registry');
   const [registry, setRegistry] = useState<{ supported: boolean; repository: string | null; items: ManagedImage[]; maintenance: boolean } | null>(null);
   const [cache, setCache] = useState<ManagedImage[]>([]), [policy, setPolicy] = useState<CleanupPolicy | null>(null), [jobs, setJobs] = useState<CleanupJob[]>([]);
@@ -44,9 +47,11 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
   const active = jobs.some(job => ['queued', 'running'].includes(job.state)) || Boolean(registry?.maintenance);
   useEffect(() => { setHostId(current => hosts.some(host => host.id === current) ? current : hosts[0]?.id ?? ''); }, [hosts]);
   const reload = async (signal?: AbortSignal) => {
+    // Cleanup polling, a published build and a node change can overlap.
+    const revision = ++inventoryRevision.current;
     setError('');
     const results = await Promise.allSettled([api.registry(signal), api.policy(signal), api.jobs(signal), tab === 'cache' && hostId ? api.cache(hostId, signal) : Promise.resolve(null)]);
-    if (signal?.aborted) return;
+    if (signal?.aborted || revision !== inventoryRevision.current) return;
     if (results[0].status === 'fulfilled') setRegistry(results[0].value);
     if (results[1].status === 'fulfilled') {
       const next = results[1].value.policy;
@@ -151,7 +156,7 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
         </div>
       </details>}
       {can('images.view') && <button type="button" className="button primary small" disabled={busy} onClick={() => setCatalogOpen(true)}><Icon name="grid" size={16}/>{t('ui.0f624ca5f08a')}</button>}
-      <button type="button" className="icon-button image-refresh" aria-label={t('images.refresh')} title={t('images.refresh')} disabled={busy || loading} onClick={() => { setLoading(true); void reload(); }}><Icon name="refresh" size={18}/></button>
+      <button type="button" className="icon-button image-refresh" aria-label={t('images.refresh')} title={t('images.refresh')} disabled={busy || loading} onClick={() => { setBuildRefresh(value => value + 1); setLoading(true); void reload(); }}><Icon name="refresh" size={18}/></button>
     </div></HeadingSlot>
     <div className="image-toolbar">
       <nav className="image-tabs" aria-label={t('images.title')}>{(['registry', 'cache', 'policy', 'history'] as const).map(value => <button type="button" key={value} aria-current={tab === value ? 'page' : undefined}
@@ -161,6 +166,8 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
         <div className="image-repository-panel"><code>{registry.repository}</code><button type="button" className="icon-button" title={t('images.copyRepository')} aria-label={t('images.copyRepository')} onClick={() => void copy(registry.repository!, true)}><Icon name="copy" size={15}/></button></div>
       </details>}
     </div>
+    {can('images.view') && <ImageBuildList paused={catalogOpen} refresh={buildRefresh}
+      onPublished={() => { void reload(); onChanged(); }}/>}
     {(active || busy) && <div className="image-process" role="status"><ActivityIndicator />{busy ? t('images.working') : t('images.active')}</div>}
     {error && <div className="inline-error" role="alert">{localizeText(error)}</div>}
     {loading ? <div className="image-loading" role="status"><ActivityIndicator />{t('images.loading')}</div> : <>

@@ -1,14 +1,5 @@
 import { apiRequest } from './api';
 
-export interface ApksimBuildStatus {
-  phase: 'idle' | 'busy' | 'building' | 'ready' | 'failed' | 'unconfigured' | 'offline' | 'unsupported' | 'unavailable';
-  builder: { id: string; name: string } | null;
-  image?: string;
-  imageId?: string;
-  stage?: string;
-  errorCode?: string;
-}
-
 export type ImageFlavor = 'aosp' | 'google_apis' | 'google_play';
 export type ImageDevice = 'phone' | 'tv' | 'automotive' | 'wear' | 'desktop';
 
@@ -84,17 +75,24 @@ export interface ImageCatalog {
   jobs: BuildJob[];
 }
 
+export interface BuildSnapshot {
+  builder: ImageCatalog['builder'];
+  observedAt: string;
+  jobs: BuildJob[];
+  recorded?: string[];
+}
+
 const json = (body: unknown) => ({ headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 export const imagesApi = {
   prewarmJobs: (signal?: AbortSignal) => apiRequest<{ items: ImagePrewarmJob[] }>('/admin/emulator-images/prewarm', { signal }),
   prewarm: () => apiRequest<{ queued: number; skipped: number }>('/admin/emulator-images/prewarm', { method: 'POST', ...json({}) }),
   catalog: (refresh = false, signal?: AbortSignal) => apiRequest<ImageCatalog>('/admin/emulator-images' + (refresh ? '?refresh=1' : ''), { signal, timeoutMs: 15 * 60_000 + 15_000 }),
-  apksimStatus: (signal?: AbortSignal) => apiRequest<ApksimBuildStatus>('/admin/emulator-images/apksim', { signal, timeoutMs: 12_000 }),
-  buildApksim: (signal?: AbortSignal) => apiRequest<ApksimBuildStatus>('/admin/emulator-images/apksim', { method: 'POST', body: JSON.stringify({ acceptedTerms: true }), signal, timeoutMs: 15_000 }),
   catalogStatus: (signal?: AbortSignal) => apiRequest<CatalogStatus>('/admin/emulator-images/catalog-status', { signal, timeoutMs: 10_000 }),
   build: (packages: string[]) => apiRequest<{ jobs: BuildJob[] }>('/admin/emulator-images/builds', { method: 'POST', ...json({ packages }) }),
-  buildJobs: (builderHostId: string, signal?: AbortSignal) => apiRequest<{ builder: { id: string; name: string }; observedAt: string; jobs: BuildJob[] }>(`/admin/emulator-images/builds?builderHostId=${encodeURIComponent(builderHostId)}`, { signal, timeoutMs: 12_000 }),
+  buildJobs: (builderHostId: string | undefined, signal?: AbortSignal) =>
+    apiRequest<BuildSnapshot>('/admin/emulator-images/builds?' + (builderHostId === undefined
+      ? 'scope=current' : 'builderHostId=' + encodeURIComponent(builderHostId)), { signal, timeoutMs: 12_000 }),
   buildJob: (jobId: string, builderHostId: string, signal?: AbortSignal) => apiRequest<{ jobs: BuildJob[] }>(`/admin/emulator-images/builds/${encodeURIComponent(jobId)}?builderHostId=${encodeURIComponent(builderHostId)}`, { signal, timeoutMs: 12_000 }),
   cancelBuild: (jobId: string, builderHostId: string) => apiRequest<{ jobs: BuildJob[] }>(`/admin/emulator-images/builds/${encodeURIComponent(jobId)}/cancel`, { method: 'POST', ...json({ builderHostId }) }),
   apply: (pkg: string) => apiRequest<{ updated: string[] }>('/admin/emulator-images/apply', { method: 'POST', ...json({ package: pkg }) }),

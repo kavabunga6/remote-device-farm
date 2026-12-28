@@ -13,7 +13,6 @@ import { EmulatorImageValidator, ImageCheckDeferred } from './emulator-image-val
 import { DockerClient } from './docker.mjs';
 import { validateProfile, validateImage, validateRegistryAuth } from './config.mjs';
 import { EmulatorImages } from './emulator-images.mjs';
-import { ApksimImageBuild } from './apksim-image-build.mjs';
 import { BoundedImageBuilder } from './bounded-image-builder.mjs';
 import { resolveGpuBackend } from './docker-options.mjs';
 import { SlotReservations } from './capacity.mjs';
@@ -58,9 +57,6 @@ export class AgentControl {
         docker, agentId: config.agentId, stateDir: config.imageBuildStateDir, diskPath: config.imageBuildDiskPath,
       }),
       verify: (image, options) => this.verifyArtifact(image, options),
-    });
-    this.apksim = new ApksimImageBuild({ docker, builder: this.images.builder,
-      blocked: () => this.cacheCleanup || this.images.jobList().some(job => ['queued', 'building', 'validating', 'pushing', 'cancelling'].includes(job.state)),
     });
   }
 
@@ -147,15 +143,10 @@ export class AgentControl {
         return this.withSessionLock(request.sessionId, () => androidSnapshots(this, request, signal));
       case 'emuConsole': return this.emuConsole(request.sessionId, request.args);
       case 'setPolicy': return this.serialPolicy(request.policy);
-      case 'apksimBuildStatus': return this.apksim.status();
-      case 'apksimBuild':
-        if (this.cacheCleanup) throw new Error('image_cache_busy');
-        return this.apksim.enqueue(request.acceptedTerms, request.proxy);
       case 'emulatorCatalogStatus': return this.images.catalogStatus();
       case 'emulatorCatalog': return this.images.catalog({ refresh: request.refresh, proxy: request.proxy });
       case 'emulatorBuild':
         if (this.cacheCleanup) throw new Error('image_cache_busy');
-        if (this.apksim.task) throw new Error('build_busy');
         return this.images.enqueue(request.packages, request.target, request.proxy);
       case 'emulatorCancel': return this.images.cancel(request.jobId);
       case 'prewarmImage': return this.prewarmImage(request.image, request.auth, { signal });

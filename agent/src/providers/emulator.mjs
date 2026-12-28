@@ -102,8 +102,6 @@ export class EmulatorProvider extends DeviceProvider {
         () => this.control.virtualDeviceDelete(params?.virtualDevice, params?.confirmId)),
       'set-policy': (params) => this.applyPolicy(params?.policy),
       // Image catalog of the image builder node: Google system images, builds and pushes to the registry.
-      'apksim-build-status': () => this.control.apksimBuildStatus(),
-      'apksim-build': params => this.control.apksimBuild(params?.acceptedTerms, params?.proxy),
       'emulator-catalog-status': () => this.control.emulatorCatalogStatus(),
       'emulator-catalog': (params) => this.control.emulatorCatalog(params?.refresh === true, params?.proxy),
       'emulator-build': (params) => this.control.emulatorBuild(params?.packages, params?.target, params?.proxy),

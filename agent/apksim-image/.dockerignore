@@ -1,6 +1,0 @@
-*
-!Dockerfile
-!service.py
-!viewer.html
-!proxy-env.sh
-!apt-proxy.sh

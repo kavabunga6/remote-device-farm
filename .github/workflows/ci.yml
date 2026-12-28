@@ -245,7 +245,7 @@ jobs:
             printf "%s\n" "$listing" | grep -q "^./emulator-image/adb-auth-gate.sh$"
             printf "%s\n" "$listing" | grep -q "^./emulator-image/secure-ramdisk.py$"
             printf "%s\n" "$listing" | grep -q "^./emulator-image/xorg.conf$"
-            for source in apksim-image/Dockerfile nvenc/Dockerfile nvenc/main.cpp emulator-image/rdf-video.sh emulator-image/build-vp9.sh emulator-image/vp9-parser.c; do
+            for source in nvenc/Dockerfile nvenc/main.cpp emulator-image/rdf-video.sh emulator-image/build-vp9.sh emulator-image/vp9-parser.c; do
               printf "%s\n" "$listing" | grep -Fxq "./$source"
             done
             if printf "%s\n" "$listing" | grep -Eq "(^|/)(\.env[^/]*|adbkey(\.pub)?|[^/]+\.(key|crt|pem))$"; then exit 1; fi

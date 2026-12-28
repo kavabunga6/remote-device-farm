@@ -44,8 +44,6 @@ test('every production HTTP route and UI API call is documented', () => {
     'POST /api/virtual-devices/{}/stop',
     'DELETE /api/virtual-devices/{}',
     'GET /api/admin/emulator-images',
-    'GET /api/admin/emulator-images/apksim',
-    'POST /api/admin/emulator-images/apksim',
   ])
     assert.ok(
       clients.some((c) => operationKey(c.method, c.path) === key),
@@ -216,12 +214,8 @@ test('real routes satisfy OpenAPI and UI wire types with cookie and bearer auth'
       '/api/admin/registry',
       '/api/admin/emulator-images',
       '/api/admin/emulator-images/prewarm',
-      '/api/admin/emulator-images/apksim',
     ])
       assert.equal((await request('GET', route, undefined, auth)).response.status, 200, route);
-    const noApksimConsent = await request('POST', '/api/admin/emulator-images/apksim', { acceptedTerms: false }, auth);
-    assert.equal(noApksimConsent.response.status, 400);
-    assert.equal(noApksimConsent.body.error.code, 'apksim_terms_required');
     const token = await request('POST', '/api/tokens', { name: 'Contract automation' }, auth);
     assert.equal(token.response.status, 201, token.body.error?.code);
     const bearer = { authorization: 'Bearer ' + token.body.token };

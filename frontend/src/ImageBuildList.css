@@ -1,0 +1,27 @@
+.image-builds{min-width:0;border:1px solid var(--ui-border);border-radius:12px;background:var(--ui-surface);overflow-wrap:anywhere}
+.image-builds>header,.image-builds h2,.image-builder,.image-builds-unavailable{display:flex;align-items:center;gap:8px;min-width:0}
+.image-builds>header{justify-content:space-between;flex-wrap:wrap;gap:8px 16px;padding:12px 16px}
+.image-builds h2{margin:0;color:var(--ui-text);font-size:1rem;line-height:1.5}
+.image-builds h2>span{padding:1px 8px;border-radius:20px;background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent);font-size:.8125rem;font-variant-numeric:tabular-nums}
+.image-builder,.image-builds-unavailable,.image-build-name>span,.image-build-status>span+span{color:var(--ui-subtle);font-size:.8125rem;line-height:1.5}
+.image-builder svg,.image-builds-unavailable svg{flex:none}
+.image-builds-unavailable{overflow-wrap:anywhere}
+.image-builds .catalog-build-connection-warning{margin:0 16px 12px}
+.image-builds>ul{display:grid;grid-template-columns:minmax(0,1fr) fit-content(38%) max-content;column-gap:20px;list-style:none;padding:0;margin:0}
+.image-builds>ul:has(>li:nth-child(4)){max-block-size:max(24rem,54vh);overflow-y:auto;scrollbar-color:var(--ui-border) transparent}
+.image-builds>ul>li{display:grid;grid-template-columns:subgrid;grid-column:1/-1;align-items:center;row-gap:8px;min-width:0;padding:12px 16px;border-top:1px solid var(--ui-border)}
+.image-build-name,.image-build-status{display:grid;justify-items:start;gap:2px;min-width:0}
+.image-build-name strong{font-size:.9375rem;line-height:1.5}
+.image-build-status .emulator-catalog-state{line-height:1.5}
+.image-builds li:not([data-state=queued],[data-state=cancelling]) .emulator-catalog-state:not([data-unconfirmed]){color:var(--catalog-build-accent)}
+.image-builds .catalog-build-detail,.image-builds .emulator-catalog-progress{grid-column:1/-1}
+.image-builds li:has(>.catalog-build-detail){padding-bottom:4px}
+.admin-workspace .image-management .image-builds .emulator-catalog-cancel{height:auto;min-width:0;white-space:normal;color:var(--danger);border-color:color-mix(in srgb,var(--danger) 32%,var(--ui-border));background:transparent}
+.admin-workspace .image-management .image-builds .emulator-catalog-cancel:not(:disabled):hover{background:var(--danger-soft);border-color:var(--danger)}
+@container (max-width:42rem){
+  .image-builds>ul{grid-template-columns:minmax(0,1fr) fit-content(48%);column-gap:12px}
+  .image-builds .image-build-name{grid-column:1/-1}
+  .image-builds>header,.image-builds>ul>li{padding-inline:12px}
+  .image-builds .catalog-build-connection-warning{margin-inline:12px}
+  .admin-workspace .image-management .image-builds .emulator-catalog-cancel{min-height:44px;padding-inline:10px}
+}

@@ -59,7 +59,13 @@ function respond(req, res, path, method, state, send, body) {
     if (method === 'PUT') { const { password, ...patch } = body; Object.assign(s.proxy, patch); if (password !== undefined) s.proxy.passwordSet = Boolean(password); }
     send(res, 200, { proxy: s.proxy }); return true;
   }
-  if (path === '/admin/emulator-images/builds' && method === 'GET') { advanceBuild(); send(res, 200, { builder: s.builder, observedAt: new Date().toISOString(), jobs: s.jobs }); return true; }
+  if (path === '/admin/emulator-images/builds' && method === 'GET') {
+    advanceBuild();
+    const jobs = s.builder ? s.jobs : [];
+    send(res, 200, { builder: s.builder, observedAt: new Date().toISOString(), jobs,
+      recorded: jobs.filter(job => job.state === 'done').map(job => job.id) });
+    return true;
+  }
   const detail = /^\/admin\/emulator-images\/builds\/([A-Za-z0-9-]+)$/.exec(path);
   if (detail && method === 'GET') { send(res, 200, { jobs: s.jobs.filter(job => job.id === detail[1]) }); return true; }
   if (path === '/admin/emulator-images/catalog-status' && method === 'GET') { send(res, 200, { builder: s.builder, phase: s.builder ? 'ready' : 'unconfigured', startedAt: null, updatedAt: null, progress: null }); return true; }

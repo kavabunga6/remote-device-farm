@@ -21,7 +21,7 @@ const flavors: Record<string, MessageKey> = {
   'android-desktop': 'images.flavor.desktop',
 };
 export const imageKey = (item: ManagedImage) => item.digest ?? item.id!;
-export function imageDisplay(item: ManagedImage) {
+export function imageDisplay(item: Pick<ManagedImage, 'package'>) {
   const match = /^system-images;android-(\d+(?:\.\d+)?)(?:-ext(\d+))?;([^;]+);([^;]+)$/.exec(item.package ?? '');
   if (!match) return { name: item.package ?? t('images.unknown'), metadata: null, versionKey: null, android: null };
   const version = versions[Number(match[1].split('.')[0])];

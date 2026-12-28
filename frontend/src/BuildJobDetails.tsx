@@ -2,8 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { getLocale, t } from './i18n';
 import { imagesApi, type BuildJob } from './images-api';
 import { Icon } from './icons';
+import { activeBuild } from './build-jobs';
 
-export const activeBuild = (job: BuildJob) => ['queued', 'building', 'validating', 'pushing', 'cancelling'].includes(job.state);
 const elapsed = (now: number, at?: string | null) => at && Number.isFinite(Date.parse(at)) ? Math.max(0, now - Date.parse(at)) : null;
 const duration = (ms: number) => {
   const seconds = Math.floor(ms / 1000);

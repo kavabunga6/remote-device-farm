@@ -18,7 +18,6 @@ COPY --from=rdf_agent_sources /src ./src
 COPY --from=rdf_agent_sources /scripts ./scripts
 COPY --from=rdf_agent_sources /licenses ./licenses
 COPY --from=rdf_agent_sources /emulator-image ./emulator-image
-COPY --from=rdf_agent_sources /apksim-image ./apksim-image
 COPY --from=rdf_agent_sources /nvenc ./nvenc
 COPY --from=rdf_node_firewall /rdf-egress-firewall.sh /rdf-egress-firewall.service ./firewall/
 COPY --from=rdf_agent_sources /src/network-policy.json ./firewall/network-policy.json

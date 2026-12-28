@@ -414,6 +414,48 @@ test('existing artifacts are preserved and not scheduled for checking',async()=>
 });
 
 
+test('current build discovery is read-only and distinguishes an agent push from server registration', async () => {
+  const f = await fixture();
+  try {
+    const path = '/admin/emulator-images/builds?scope=current';
+    const empty = await (await f.request(path)).json();
+    assert.equal(empty.builder, null);
+    assert.deepEqual(empty.jobs, []);
+    assert.deepEqual(empty.recorded, []);
+    assert.equal(f.commands.length, 0);
+    assert.equal((await f.db.query('SELECT id FROM hosts WHERE image_builder')).rows.length, 0);
+    assert.equal((await f.request('/admin/hosts/builder/image-builder', 'PUT', { enabled: true })).status, 200);
+    await f.db.query("UPDATE registry_settings SET builtin_address='farm.example.com'");
+    const job = completedJob();
+    f.setJobs([job as unknown as Record<string, unknown>]);
+    for (const invalid of ['scope=', 'scope=unknown', 'scope=current&scope=current', 'scope=current&builderHostId=other']) {
+      assert.equal((await f.request('/admin/emulator-images/builds?' + invalid)).status, 400);
+    }
+    assert.equal(f.commands.length, 0);
+    const response = await f.request(path);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    const pending = await response.json();
+    assert.equal(pending.builder.id, 'builder');
+    assert.equal(pending.jobs[0].id, job.id);
+    assert.deepEqual(pending.recorded, []);
+    assert.equal((await f.db.query('SELECT * FROM emulator_image_job_receipts')).rows.length, 0);
+    await f.worker.poll();
+    assert.deepEqual((await (await f.request(path)).json()).recorded, [job.id]);
+    assert.ok(f.commands.every(command => command.action === 'emulator-jobs'));
+    assert.equal((await f.request('/admin/hosts/other/image-builder', 'PUT', { enabled: true })).status, 200);
+    assert.equal((await f.request(path)).status, 503);
+    f.connected.add('other');
+    const other = await (await f.request(path)).json();
+    assert.equal(other.builder.id, 'other');
+    assert.deepEqual(other.recorded, [], 'receipts are scoped to the builder, even for the same job ID');
+    const reads = f.commands.length;
+    f.as(USER); assert.equal((await f.request(path)).status, 403);
+    f.as(null); assert.equal((await f.request(path)).status, 401);
+    assert.equal(f.commands.length, reads);
+  } finally { await f.close(); }
+});
+
 test('build snapshots and retained logs stay on the requested node and never load the SDK catalog', async () => {
   const f = await fixture();
   try {
