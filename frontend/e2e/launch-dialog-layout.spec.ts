@@ -117,7 +117,7 @@ for (const [name, theme, width, height, scale, language] of [
     for (const gap of controls.arrows) expect(Math.abs(gap)).toBeLessThanOrEqual(1);
     expect(controls.buttons).toHaveLength(3);
     for (const height of controls.buttons) expect(Math.abs(height - controls.buttons[0])).toBeLessThanOrEqual(1);
-    expect(controls.rows).toHaveLength(5);
+    expect(controls.rows).toHaveLength(6);
     for (const row of controls.rows) {
       expect(Math.abs(row.height - controls.rows[0].height)).toBeLessThanOrEqual(1);
       expect(Math.abs(row.rowHeight - controls.rows[0].rowHeight)).toBeLessThanOrEqual(1);
@@ -129,6 +129,14 @@ for (const [name, theme, width, height, scale, language] of [
       expect(Math.abs(row.top - previous.top - previous.rowHeight)).toBeLessThanOrEqual(1);
     });
     if (width >= 1000) expect(controls.launchWidth).toBeLessThan(controls.footerWidth / 2);
+    // A legacy profile can change stream quality without exposing unknown hardware defaults.
+    const display = dialog.locator('.create-resources-section + .create-display');
+    await expect(display).not.toHaveAttribute('open');
+    await display.locator('summary').click();
+    await expect(display.locator('#launch-stream-size')).toBeVisible();
+    await expect(display.locator('#launch-stream-size')).toHaveValue('');
+    await expect(display.locator('input[type=number]')).toHaveCount(0);
+    await display.locator('summary').click();
     await resources.click();
     await expect(dialog.locator('.create-resource-fields')).toBeVisible();
     const geometry = await dialog.evaluate(element => {

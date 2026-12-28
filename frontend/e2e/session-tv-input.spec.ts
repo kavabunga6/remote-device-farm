@@ -38,7 +38,9 @@ for (const [deviceType, shared, expected] of [['tv', false, 23], ['tv', true, 23
     await page.goto('/#/session/' + sessionId);
     await expect(page.locator('.session-media-badge[data-media=video]')).toHaveAttribute('data-state', 'live');
     const screen = page.locator('.touch-layer'); await screen.focus();
-    for (const key of ['Enter', 'NumpadEnter', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Escape', 'Backspace']) await screen.press(key);
-    await expect.poll(() => inputs.filter(x => x.kind === 'key').map(x => x.keyCode)).toEqual(expected === null ? [] : [expected, expected, 19, 20, 21, 22, 4, 4]);
+    for (const key of ['Enter', 'NumpadEnter', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Escape', 'Backspace', 'Delete']) await screen.press(key);
+    // Escape navigates back. Backspace and Delete edit text on both mobile and TV.
+    const expectedKeys = expected === null ? [] : [expected, expected, 19, 20, 21, 22, 4, 67, 112];
+    await expect.poll(() => inputs.filter(x => x.kind === 'key').map(x => x.keyCode)).toEqual(expectedKeys);
   });
 }
