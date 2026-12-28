@@ -51,10 +51,13 @@ export async function apiRequest<T>(path: string, input: RequestOptions = {}): P
         if (response.status === 401 && path !== '/login' && path !== '/me') {
           window.dispatchEvent(new Event('rdf:unauthorized'));
         }
-        const code = typeof body === 'object' && body !== null && 'error' in body && typeof body.error === 'object' && body.error !== null && 'code' in body.error
-          ? String(body.error.code) : '';
-        const message = KNOWN_ERRORS[code] ?? (typeof body === 'object' && body !== null && 'error' in body
-          ? (typeof body.error === 'object' && body.error !== null && 'message' in body.error ? String(body.error.message) : String(body.error))
+        const error = typeof body === 'object' && body !== null && 'error' in body && typeof body.error === 'object' && body.error !== null
+          ? body.error : undefined;
+        const code = error && 'code' in error ? String(error.code) : '';
+        const knownMessage = code === 'profile_in_use' && error && 'reason' in error && error.reason === 'virtual_device'
+          ? t('vd.profileLinked') : KNOWN_ERRORS[code];
+        const message = knownMessage ?? (typeof body === 'object' && body !== null && 'error' in body
+          ? (error && 'message' in error ? String(error.message) : String(body.error))
           : typeof body === 'object' && body !== null && 'message' in body
             ? String(body.message)
             : typeof body === 'string' && body.trim() && !body.trim().startsWith('<')
@@ -63,7 +66,7 @@ export async function apiRequest<T>(path: string, input: RequestOptions = {}): P
         const reason = response.status === 404 && typeof body === 'object' && body !== null && 'sessionEndReason' in body
           ? body.sessionEndReason : undefined;
         const sessionEndReason = reason === 'idle' || reason === 'max_lifetime' || reason === 'lease_expired' ? reason : undefined;
-        throw new ApiError(KNOWN_ERRORS[code] || errorMessage(response.status, message), response.status, message, sessionEndReason,
+        throw new ApiError(knownMessage || errorMessage(response.status, message), response.status, message, sessionEndReason,
           /^[a-z][a-z0-9_]{0,99}$/.test(code) ? code : undefined);
       }
 

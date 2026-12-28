@@ -143,7 +143,7 @@ export function createHttpApplication(
         message: operationalError(error, 'api'),
       }).catch(() => {});
     }
-    res.status(status).json({ error: { code, message } });
+    res.status(status).json({ error: { code, message, reason: error instanceof ApiError ? error.reason : undefined } });
   });
 
   return { app, stopAuth, stopApplicationLog, queue, stopOps };

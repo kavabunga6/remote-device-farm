@@ -144,8 +144,11 @@ export const sessionsApi = {
     apiRequest<SavedSession>('/virtual-devices/' + encodeURIComponent(id) + '/stop', {
       method: 'POST', body: jsonBody({ expectedRequestId }),
     }),
-  deleteSavedSession: (id: string, expectedRequestId: string | null) => apiRequest<{ ok: boolean }>('/virtual-devices/' + encodeURIComponent(id),
-    { method: 'DELETE', body: jsonBody({ confirmId: id, expectedRequestId }), timeoutMs: 65_000 }),
+  // An empty-card confirmation must never authorize disk deletion, even after a concurrent change.
+  deleteSavedSession: (id: string, expectedRequestId: string | null, persistent: boolean) =>
+    apiRequest<{ ok: boolean }>('/virtual-devices/' + encodeURIComponent(id), {
+      method: 'DELETE', body: jsonBody({ ...(persistent ? { confirmId: id } : {}), expectedRequestId }), timeoutMs: 65_000,
+    }),
   async sessions(): Promise<DeviceSession[]> {
     const { sessions } = await apiRequest<{ sessions: SessionPayload[] }>('/sessions');
     return sessions.map(sessionFromPayload);

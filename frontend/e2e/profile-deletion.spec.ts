@@ -5,7 +5,7 @@ const fixtures = [
   { id: 'delete-disabled', name: 'Android 10 · AOSP · Архивный профиль для автоматизации', androidVersion: '10', apiLevel: 29, enabled: false },
 ].map(profile => ({ ...profile, abi: 'x86_64', image: 'us-docker.pkg.dev/android-emulator-268719/images/30-google-x64:latest', cpu: 4, memoryMb: 4096, guestCores: 2, guestMemoryMb: 2048, diskGb: 16, gpuMode: 'software', deviceModel: 'Pixel 6', resolution: '1080x1920' }));
 
-async function mockProfiles(page: Page, inUse = false) {
+async function mockProfiles(page: Page, inUse: boolean | 'virtual_device' = false) {
   let profiles = fixtures.map(profile => ({ ...profile }));
   const mutations: string[] = [];
   let inventoryReads = 0;
@@ -21,7 +21,7 @@ async function mockProfiles(page: Page, inUse = false) {
     mutations.push(pathname);
     const id = decodeURIComponent(pathname.split('/')[4]!);
     if (pathname.endsWith('/permanent')) {
-      if (inUse) return route.fulfill({ status: 409, json: { error: { code: 'profile_in_use', message: 'Profile is used by active sessions or queued requests' } } });
+      if (inUse) return route.fulfill({ status: 409, json: { error: { code: 'profile_in_use', reason: inUse === 'virtual_device' ? inUse : undefined, message: 'Profile is used by active sessions or queued requests' } } });
       profiles = profiles.filter(profile => profile.id !== id);
     } else profiles = profiles.map(profile => profile.id === id ? { ...profile, enabled: false } : profile);
     return route.fulfill({ json: { ok: true } });
@@ -65,6 +65,18 @@ test('disable keeps the profile in the catalog and uses the existing endpoint', 
   await expect(card.getByRole('button', { name: 'Включить', exact: true })).toBeVisible();
   await expect(card.getByRole('button', { name: 'Удалить', exact: true })).toBeVisible();
   expect(state.mutations).toEqual([`/api/admin/profiles/${fixtures[0]!.id}`]);
+});
+
+test('a linked device points the owner to My sessions even when there are no active rentals', async ({ page }) => {
+  await mockProfiles(page, 'virtual_device');
+  await page.goto('/#/admin/profiles');
+  const card = cardFor(page, fixtures[0]!.name);
+  await card.getByRole('button', { name: 'Удалить', exact: true }).click();
+  const dialog = deleteDialog(page);
+  await dialog.getByRole('button', { name: 'Удалить', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Мои сессии');
+  await expect(dialog.getByRole('alert')).not.toContainText('очеред');
+  await expect(card).toHaveCount(1);
 });
 
 test('in-use deletion shows a localized explanation and leaves confirmation open', async ({ page }) => {

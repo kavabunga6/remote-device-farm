@@ -85,7 +85,16 @@ export async function startDevice(context: Context, user: User, id: string, key?
     if (!run) throw missingDevice();
     const { device, session, pending } = run;
     if (device.deleting || session?.state === 'stopping') throw busy();
-    const { options, gpuMode, choice } = savedBoot(device.launch_options, boot, Boolean(device.pinned_image));
+    // Older cards can retain snapshot capabilities after their disk was discarded.
+    // A cold start keeps the device settings but cannot reuse that disk's boot options.
+    const stored = { ...device.launch_options };
+    if (!device.pinned_image) {
+      delete stored.quickBoot;
+      delete stored.snapshots;
+      delete stored.snapshotGpuMode;
+      delete stored.snapshot;
+    }
+    const { options, gpuMode, choice } = savedBoot(stored, boot, Boolean(device.pinned_image));
     if (choice.snapshot) assertPermission(user, 'sessions.control');
     if (key) {
       const prior = (await client.query(
@@ -116,7 +125,7 @@ export async function startDevice(context: Context, user: User, id: string, key?
        VALUES($1,$2,$3,$4,$5,now()+make_interval(mins=>$6::integer),$7,$8,$9,$10,$11,$12,$13,$14)`,
       [requestId, user.id, device.profile_id, device.host_id, device.name, context.config.queueTtlMinutes,
         launch.gpuMode, adbKey, resolvedOptions, resolvedOptions.diskGb, resolvedOptions.sdCardMb / 1024, id, key ?? null, saveOnStop]);
-    await client.query('UPDATE virtual_devices SET request_id=$2,disk_usage=NULL WHERE id=$1', [id, requestId]);
+    await client.query('UPDATE virtual_devices SET request_id=$2,disk_usage=NULL,launch_options=$3 WHERE id=$1', [id, requestId, stored]);
     return requestId;
   });
 }

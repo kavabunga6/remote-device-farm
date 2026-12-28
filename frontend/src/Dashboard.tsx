@@ -135,7 +135,7 @@ export function Dashboard({
               host={hostMap.get(session.hostId)} profile={profileMap.get(session.profileId)}
               onRepeat={can(user, 'sessions.create') && !createDisabled ? () => { rememberLaunch(session.profileId, session.gpuMode === 'nvidia' ? 'nvidia' : 'software'); onCreate(); } : undefined}
               onRelease={() => onRelease(session.id)} busy={false} />)}
-          {saved.items.map(item => <SavedSessionCard key={[item.id, item.requestId, item.state].join('/')}
+          {saved.items.map(item => <SavedSessionCard key={[item.id, item.requestId, item.state, item.persistent].join('/')}
             item={item} host={item.hostId ? hostMap.get(item.hostId) : undefined} limitReached={limitReached}
             onChange={() => { void saved.refresh(); onRefresh(); }} />)}
         </div> : <div className="session-grid session-grid-empty">

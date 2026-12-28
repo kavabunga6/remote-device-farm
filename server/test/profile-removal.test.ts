@@ -14,6 +14,7 @@ import { migrate } from '../src/db.js';
 import { ApiError } from '../src/http-common.js';
 import { createServerContext } from '../src/server-context.js';
 import { registerAdminRoutes } from '../src/routes/admin-routes.js';
+import { registerVirtualDeviceRoutes } from '../src/routes/virtual-device-routes.js';
 import { registerQueueRoutes } from '../src/routes/queue-routes.js';
 import { createSession } from '../src/session-create.js';
 import { allowedProfileIds } from '../src/teams.js';
@@ -44,9 +45,11 @@ async function fixture() {
   const hub = { hasAgent: () => true, command: () => assert.fail('Profile deletion must not contact an agent') } as unknown as AgentHub;
   const context = createServerContext(pool, { maxSessionsPerUser: 3, queueTtlMinutes: 30 } as Config, auth, undefined, hub);
   const app = express(); app.use(express.json()); installAuditTrail(app, pool);
+  registerVirtualDeviceRoutes(app, context, null);
   registerAdminRoutes(app, context); registerQueueRoutes(app, context, { startDispatcher: false }); app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     if (!(error instanceof ApiError)) console.error(error);
-    res.status(error instanceof ApiError ? error.status : 500).json({ error: { code: error instanceof ApiError ? error.code : 'internal_error' } });
+    res.status(error instanceof ApiError ? error.status : 500).json({ error: { code: error instanceof ApiError ? error.code : 'internal_error',
+      reason: error instanceof ApiError ? error.reason : undefined } });
   });
   const server = createServer(app); server.listen(0, '127.0.0.1'); await once(server, 'listening');
   const address = server.address(); assert.ok(address && typeof address !== 'string');
@@ -110,6 +113,42 @@ test('removed profiles disappear and cannot be revived while history and team re
     const audit = await f.db.query<{ action: string; target_id: string }>("SELECT action,target_id FROM audit_events WHERE action='admin.profile_deleted' AND outcome='success'");
     assert.deepEqual(audit.rows, [{ action: 'admin.profile_deleted', target_id: 'alpha' }]);
     await assert.rejects(f.db.query("UPDATE profiles SET enabled=true WHERE id='alpha'"), (error: unknown) => (error as { code?: string }).code === '23514');
+  } finally { await f.close(); }
+});
+
+test('only the owner can release an empty device ID that blocks profile deletion', async () => {
+  const f = await fixture();
+  try {
+    for (const owner of [ADMIN, USER]) for (const lastRun of [null, randomUUID()]) {
+      const id = randomUUID();
+      const path = '/virtual-devices/' + id;
+      await f.db.query("INSERT INTO virtual_devices(id,owner_user_id,profile_id,name,request_id) VALUES($1,$2,'alpha','phone',$3)", [id, owner, lastRun]);
+      if (lastRun) await f.db.query(
+        "INSERT INTO queue_entries(id,user_id,profile_id,state,expires_at,resolved_at,virtual_device_id) VALUES($1,$2,'alpha','assigned',now(),now(),$3)",
+        [lastRun, owner, id]);
+      const blocked = async () => {
+        f.actor(ADMIN);
+        const response = await f.remove();
+        assert.equal(response.status, 409);
+        assert.deepEqual(await response.json(), { error: { code: 'profile_in_use', reason: 'virtual_device' } });
+        assert.deepEqual((await f.db.query("SELECT enabled,removed_at FROM profiles WHERE id='alpha'")).rows, [{ enabled: true, removed_at: null }]);
+      };
+      await blocked();
+      f.actor(owner === ADMIN ? USER : ADMIN);
+      assert.equal((await f.request(path)).status, 404);
+      // A retry by an unrelated owner is a no-op, even for an administrator.
+      assert.equal((await f.request(path, 'DELETE', { expectedRequestId: lastRun })).status, 200);
+      await blocked();
+      f.actor(owner);
+      assert.equal((await f.request(path, 'DELETE', { expectedRequestId: lastRun ? null : randomUUID() })).status, 409);
+      const card = await (await f.request(path)).json();
+      assert.equal(card.state, 'off');
+      assert.equal(card.persistent, false);
+      assert.equal((await f.request(path, 'DELETE', { expectedRequestId: lastRun })).status, 200);
+      assert.equal((await f.request(path)).status, 404);
+    }
+    f.actor(ADMIN);
+    assert.equal((await f.remove()).status, 200);
   } finally { await f.close(); }
 });
 

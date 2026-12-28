@@ -215,6 +215,32 @@ test('generated power and recovery sequences never allocate two sessions or rele
 const interactive = { profileId: phone.profileId, hostId: phone.hostId, saveOnStop: true };
 const decide = (id: string, dataAction: string) => ({ dataAction, confirmId: id });
 
+test('a diskless device can start clean without inheriting snapshot capabilities from a discarded disk', async () => {
+  const f = await fixture();
+  try {
+    for (const quickBoot of [false, true]) for (const snapshots of [false, true]) {
+      const { id } = await f.request('', 'POST', { ...phone, persistent: false }, 201);
+      const path = '/' + id;
+      const stored = { memoryMb: 4096, quickBoot, snapshots, snapshotGpuMode: 'nvidia' };
+      await f.db.query('UPDATE virtual_devices SET launch_options=$1 WHERE id=$2', [stored, id]);
+      const device = await f.request(path);
+      assert.equal(device.quickBoot, undefined);
+      assert.equal(device.snapshots, undefined);
+      for (const boot of [{ quickBoot: true }, { snapshot: 'old' }]) {
+        await f.request(path + '/start', 'POST', { ...boot, saveOnStop: true, expectedRequestId: null }, 409);
+        assert.equal((await f.request(path)).requestId, null);
+      }
+      const run = await f.request(path + '/start', 'POST', { saveOnStop: true, expectedRequestId: null }, 202);
+      assert.deepEqual((await f.db.query('SELECT launch_options FROM virtual_devices WHERE id=$1', [id])).rows[0]?.launch_options, { memoryMb: 4096 });
+      await f.request(path, 'DELETE', { expectedRequestId: null }, 409);
+      await f.request(path + '/stop', 'POST', { expectedRequestId: run.requestId }, 202);
+      await f.request(path, 'DELETE', { expectedRequestId: null }, 409);
+      await f.request(path, 'DELETE', { expectedRequestId: run.requestId });
+    }
+    assert.deepEqual(f.controls.deleted, []);
+  } finally { await f.close(); }
+});
+
 test('manual display follows permission, host support, idempotent queue and saved session replay', async () => {
   const f = await fixture();
   const { db, request, context, launches } = f;

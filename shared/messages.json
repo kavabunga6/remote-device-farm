@@ -15339,6 +15339,18 @@
     "ru": "После остановки данные удаляются",
     "en": "Data is cleared on stop"
   },
+  "vd.noSavedData": {
+    "ru": "Без сохранённых данных",
+    "en": "No saved data"
+  },
+  "vd.removeEmpty": {
+    "ru": "Удалить это устройство? Его ID больше нельзя будет использовать.",
+    "en": "Delete this device? You won’t be able to use its ID again."
+  },
+  "vd.profileLinked": {
+    "ru": "К профилю привязаны виртуальные устройства. Каждый владелец может удалить свои устройства в разделе «Мои сессии», даже если они выключены.",
+    "en": "Virtual devices are linked to this profile. Each owner can delete their devices in “My sessions” even when the devices are powered off."
+  },
   "vd.saved": {
     "ru": "Локальный диск",
     "en": "Local disk"

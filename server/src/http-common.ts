@@ -12,7 +12,7 @@ import { cleanPhysicalDevices } from './physical-devices.js';
 import { storedStartupProgress, type StartupProgress } from './startup-progress.js';
 
 export class ApiError extends Error {
-  constructor(public readonly status: number, public readonly code: string, message: string) { super(message); }
+  constructor(public readonly status: number, public readonly code: string, message: string, public readonly reason?: string) { super(message); }
 }
 
 export const route = (fn: (req: Request, res: Response) => Promise<void>): RequestHandler =>

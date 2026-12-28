@@ -9,8 +9,8 @@ import { SessionCardFrame } from './SessionCard';
 
 const isPending = (item: SavedSession) => item.state === 'queued' || item.state === 'starting';
 
-// A saved disk and its live lease share one place in the session grid.
-// A temporary API reservation without saved data isn't a stopped session.
+// A virtual device and its live lease share one place in the session grid.
+// An off device still owns its ID and blocks profile removal even without a disk.
 export function useSavedSessions(owner: string | null, sessions: DeviceSession[]) {
   const [snapshot, setSnapshot] = useState<{ owner: string; items: SavedSession[]; error?: string }>();
   const task = useRef<ReturnType<typeof createPollingTask> | null>(null);
@@ -48,7 +48,7 @@ export function useSavedSessions(owner: string | null, sessions: DeviceSession[]
   const active = new Set(live.map(session => session.id));
   const items = (current?.items ?? []).filter(item =>
     !active.has(item.requestId ?? '') && !active.has(item.sessionId ?? '') &&
-    ((item.state === 'off' && item.persistent) || item.state === 'deleting' || isPending(item)));
+    (item.state === 'off' || item.state === 'deleting' || isPending(item)));
   return { live, items, loading: !!owner && !current, error: current?.error, refresh: () => task.current?.refresh() };
 }
 
@@ -58,9 +58,10 @@ export function SavedSessionCard({ item, host, onChange, limitReached }: {
   const allowed = useAccess();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [confirm, setConfirm] = useState<{ id: string; requestId: string | null }>();
+  const [confirm, setConfirm] = useState<{ id: string; requestId: string | null; persistent: boolean }>();
   const requestId = item.requestId ?? null;
   const [boot, setBoot] = useState<{ run: string | null; mode: string; name: string }>();
+  const identity = item.state === 'off' && !item.persistent ? item.id : requestId ?? item.id;
   const pending = isPending(item);
   const canStart = item.state === 'off' && allowed('sessions.create');
   const disabled = busy || limitReached;
@@ -70,7 +71,8 @@ export function SavedSessionCard({ item, host, onChange, limitReached }: {
   const mode = selection?.mode ?? 'cold';
   const snapshot = selection?.name ?? '';
   const valid = mode === 'cold' || (mode === 'quick' && quick) || (mode === 'snapshot' && manual && validSnapshotName(snapshot));
-  const removing = !pending && confirm?.id === item.id && confirm.requestId === requestId ? confirm : undefined;
+  const removing = !pending && confirm?.id === item.id && confirm.requestId === requestId &&
+    confirm.persistent === item.persistent ? confirm : undefined;
   const failed = item.state === 'off' && (item.errorCode || item.queueState === 'expired');
 
   async function perform(action: () => Promise<unknown>) {
@@ -93,8 +95,10 @@ export function SavedSessionCard({ item, host, onChange, limitReached }: {
   return <SessionCardFrame saved recovering={item.recovering} status={pending ? 'starting' : item.state === 'deleting' ? 'stopping' : 'stopped'}
     statusLabel={item.state === 'queued' ? t('ui.b22a2454bd69') : item.state === 'deleting' ? t('vd.deleting') : undefined}
     title={item.name} meta={[item.name !== item.profileName && item.profileName, item.display ? `${item.display.width} × ${item.display.height} · ${item.display.dpi} DPI` : item.model, host?.name].filter(Boolean).join(' · ')}
-    identity={<>#{(requestId ?? item.id).slice(0, 8)}
-      {item.state === 'off' && item.persistent && <SavedSessionUsage item={item} showNames={!!manual}/>}
+    identity={<><bdi dir="ltr" title={identity}>#{identity.slice(0, 8)}</bdi>
+      {item.state === 'off' && (item.persistent
+        ? <SavedSessionUsage item={item} showNames={!!manual}/>
+        : <span className="storage-summary"><strong>{t('vd.noSavedData')}</strong></span>)}
     </>}>
     {(error || failed || removing || (canStart && (quick || manual))) && <div className="saved-boot">
       {canStart && !removing && (quick || manual) && <>
@@ -111,7 +115,7 @@ export function SavedSessionCard({ item, host, onChange, limitReached }: {
           onChange={name => { setBoot({ run: requestId, mode, name }); setError(''); }}/>}
       </>}
       {(error || failed || removing) && <span className="saved-session-notice" role="alert">
-        {error || (removing ? t('vd.confirm') : t('vd.failed'))}
+        {error || (removing ? (item.persistent ? t('vd.confirm') : t('vd.removeEmpty')) : t('vd.failed'))}
       </span>}
     </div>}
     <div className="session-card-actions">
@@ -125,8 +129,8 @@ export function SavedSessionCard({ item, host, onChange, limitReached }: {
         {removing && <button type="button" className="button outline small" disabled={busy}
           onClick={() => setConfirm(undefined)}>{t('ui.8fbe9b75cbdf')}</button>}
         <button type="button" className="button danger small" disabled={busy} onClick={() => {
-          if (removing) void perform(() => api.deleteSavedSession(removing.id, removing.requestId));
-          else { setBoot(undefined); setError(''); setConfirm({ id: item.id, requestId }); }
+          if (removing) void perform(() => api.deleteSavedSession(removing.id, removing.requestId, removing.persistent));
+          else { setBoot(undefined); setError(''); setConfirm({ id: item.id, requestId, persistent: item.persistent }); }
         }}>{t('ui.be99b1361201')}</button>
       </>}
     </div>

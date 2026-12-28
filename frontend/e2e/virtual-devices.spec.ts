@@ -29,6 +29,7 @@ for (const theme of ['light', 'dark']) {
     } } }));
 
     let current: typeof session | null = session;
+    const removals: unknown[] = [];
     const decisions: unknown[] = [];
     const starts: unknown[] = [];
     await page.route('**/api/sessions', route => route.fulfill({ json: { sessions: current ? [current] : [] } }));
@@ -44,12 +45,16 @@ for (const theme of ['light', 'dark']) {
     await page.route('**/api/virtual-devices**', route => {
       const request = route.request();
       if (request.method() === 'GET') {
-        // Fresh temporary sessions do not yet have a saved record. After discard the old
-        // REST record can remain without a disk and must not become an empty card.
-        const devices = !decisions.length ? [] : current
+        // Discarding the disk leaves a reusable device ID until explicitly removed.
+        const devices = !decisions.length || removals.length ? [] : current
           ? [{ ...saved, requestId: current.id, sessionId: current.id, state: 'running', diskMode: 'saved' }]
           : [{ ...saved, requestId: starts.length ? nextId : requestId, persistent: decisions.length === 1 }];
         return route.fulfill({ json: { devices } });
+      }
+      if (request.method() === 'DELETE') {
+        expect(request.url().endsWith('/virtual-devices/' + id)).toBe(true);
+        removals.push(request.postDataJSON());
+        return route.fulfill({ json: { ok: true } });
       }
       expect(request.method()).toBe('POST');
       expect(request.url().endsWith('/virtual-devices/' + id + '/start')).toBe(true);
@@ -127,7 +132,20 @@ for (const theme of ['light', 'dark']) {
     expect(decisions).toHaveLength(1);
     await button(dialog, 'Удалить данные').click();
     await expect(dialog).toHaveCount(0);
+    await expect(stopped).toContainText('Без сохранённых данных');
+    await expect(stopped).toContainText('#' + id.slice(0, 8));
+    await expect(stopped.locator('select')).toHaveCount(0);
+    await expect(button(stopped, 'Запустить')).toBeEnabled();
+    await checkLayout('empty', stopped);
+    await button(stopped, 'Удалить').click();
+    await expect(stopped.getByRole('alert')).toContainText('ID');
+    await checkLayout('empty-confirmation', stopped);
+    await button(stopped, 'Отмена').click();
+    expect(removals).toEqual([]);
+    await button(stopped, 'Удалить').click();
+    await button(stopped, 'Удалить').click();
     await expect(mine.locator('.session-create-card')).toBeVisible();
+    expect(removals).toEqual([{ expectedRequestId: nextId }]);
     await expect(mine.locator('.session-card:not(.session-create-card)')).toHaveCount(0);
     expect(decisions).toEqual([{ dataAction: 'save', confirmId: requestId }, { dataAction: 'discard', confirmId: nextId }]);
   });
@@ -194,7 +212,7 @@ for (const state of ['queued', 'starting']) {
   });
 }
 
-test('show the ordinary startup card once, even with a matching saved record and a discarded record', async ({ page }) => {
+test('show the startup card once alongside both a never-started device and a saved disk', async ({ page }) => {
   await page.route('**/api/sessions', route => route.fulfill({ json: {
     sessions: [{ ...session, state: 'starting', diskMode: 'saved' }],
   } }));
@@ -205,13 +223,13 @@ test('show the ordinary startup card once, even with a matching saved record and
   ] } }));
   await page.goto('/');
   const mine = grid(page);
-  await expect(savedCard(page)).toContainText('Резервная');
+  await expect(savedCard(page).filter({ hasText: 'Резервная' })).toHaveCount(1);
   const starting = mine.locator('.session-card').filter({ hasText: saved.name });
   await expect(starting).toHaveCount(1);
   await expect(starting).toContainText('Запускается');
   await expect(button(starting, 'Освободить слот')).toBeEnabled();
-  await expect(mine.locator('.session-card')).toHaveCount(2);
-  await expect(mine).not.toContainText('Пустая');
+  await expect(mine.locator('.session-card')).toHaveCount(3);
+  await expect(savedCard(page).filter({ hasText: 'Пустая' })).toContainText('Без сохранённых данных');
 });
 
 test('a start and cancellation in another tab invalidate deletion even when both polls show stopped', async ({ context, page }) => {
@@ -282,6 +300,13 @@ test('a busy session or conflict consumes the previous deletion confirmation', a
   await page.clock.fastForward(10_001);
   await expect(card).toContainText(item.name);
   await expect(cancel).toBeVisible();
+  for (const persistent of [false, true]) {
+    item.persistent = persistent;
+    await page.clock.fastForward(10_001);
+    await expect(cancel).toHaveCount(0);
+    await remove.click();
+    await expect(cancel).toBeVisible();
+  }
   for (const state of ['starting', 'off']) {
     item.state = state;
     await page.clock.fastForward(10_001);

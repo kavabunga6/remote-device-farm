@@ -3654,7 +3654,11 @@ paths:
     delete:
       operationId: deleteAdminProfilesByIdPermanent
       tags: [ Administration ]
-      summary: Delete a disabled profile
+      summary: Permanently remove a device profile
+      description: >-
+        A busy profile returns 409 with code profile_in_use. If only virtual devices
+        remain linked, error.reason is virtual_device. Owners must remove those
+        devices explicitly, including stopped devices without a saved disk.
       parameters:
         - name: id
           in: path
@@ -6079,6 +6083,9 @@ components:
               type: string
             message:
               type: string
+            reason:
+              type: string
+              description: Optional machine-readable detail for the error code.
           required: [ code, message ]
       required: [ error ]
     getMeAdbpublickeysResponseKeysItem:

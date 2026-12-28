@@ -56,8 +56,8 @@ async function devices(context: ServerContext, user: User, id?: string) {
     id: row.id, name: row.name, profileId: row.profile_id, profileName: row.profile_name, androidVersion: row.android_version,
     hostId: row.active_host ?? row.host_id, persistent: Boolean(row.pinned_image) && row.disk_mode !== 'temporary',
     ...storageFields(context, user, row),
-    ...(row.launch_options.quickBoot === true ? { quickBoot: true } : {}),
-    ...(row.launch_options.snapshots === true ? { snapshots: true } : {}),
+    ...(row.pinned_image && row.launch_options.quickBoot === true ? { quickBoot: true } : {}),
+    ...(row.pinned_image && row.launch_options.snapshots === true ? { snapshots: true } : {}),
     diskMode: diskMode(row.disk_mode), model: row.launch_options.model ?? null, display: row.launch_options.display,
     state: row.state, sessionId: row.session_id, requestId: row.request_id, queueState: row.queue_state, errorCode: row.error_code,
     ...(row.session_id && ['starting', 'running'].includes(row.state) &&

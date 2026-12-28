@@ -141,9 +141,10 @@ export function registerProfileRoutes(app: Express, context: ServerContext): voi
       const queued = await client.query(
         `SELECT 1 FROM queue_entries WHERE profile_id=$1 AND
           (state='waiting' OR (state='assigned' AND resolved_at IS NULL)) LIMIT 1`, [profileId]);
-      const linked = await client.query('SELECT 1 FROM virtual_devices WHERE profile_id=$1 LIMIT 1', [profileId]);
-      if (linked.rowCount || active.rowCount || queued.rowCount) throw new ApiError(409, 'profile_in_use',
+      if (active.rowCount || queued.rowCount) throw new ApiError(409, 'profile_in_use',
         uiMessage('ui.fb04ee6b8f6d', {}, 'en'));
+      const linked = await client.query('SELECT 1 FROM virtual_devices WHERE profile_id=$1 LIMIT 1', [profileId]);
+      if (linked.rowCount) throw new ApiError(409, 'profile_in_use', uiMessage('vd.profileLinked', {}, 'en'), 'virtual_device');
       await client.query('UPDATE profiles SET removed_at=now(),enabled=false,recommended=false WHERE id=$1', [profileId]);
     });
     res.json({ ok: true });
