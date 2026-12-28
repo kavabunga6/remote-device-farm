@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { farmRegistryPrefix, validateImage, validateProfile, validateRegistryAuth } from './config.mjs';
 import { validateControlRequest } from './control-ipc.mjs';
-import { DockerClient } from './docker.mjs';
+import { DockerClient, registryAuthHeader } from './docker.mjs';
 
 const auth = { username: 'rdf', password: 'token', serveraddress: 'farm.example.com' };
 
@@ -32,6 +32,31 @@ test('control requests accept builds with a registry target and contract profile
   assert.ok(validateControlRequest({ op: 'emulatorCatalog', refresh: false }));
   assert.ok(validateControlRequest({ op: 'start', sessionId: 'session-1', adbPublicKey: 'QUJD rdf\n',
     profile: { image: 'x', cpu: 1, memoryMb: 2048, diskGb: 8, deviceType: 'tv', resolution: '1920x1080', registryAuth: auth } }));
+});
+
+test('Docker registry headers use padded base64url and carry only the three auth fields', () => {
+  assert.deepEqual(registryAuthHeader(null), {});
+  assert.deepEqual(registryAuthHeader(undefined), {});
+  const padding = new Set();
+  for (const serveraddress of ['192.0.2.1', '198.51.100.10', 'farm.example.org:5443']) {
+    for (const length of [...Array.from({ length: 64 }, (_, i) => i + 1), 255, 1000]) {
+      const expected = { username: 'rdf', password: 'a'.repeat(length), serveraddress };
+      const headers = registryAuthHeader({ ...expected, extra: 'private' });
+      assert.deepEqual(Object.keys(headers), ['X-Registry-Auth']);
+      const value = headers['X-Registry-Auth'];
+      assert.match(value, /^[A-Za-z0-9_-]+={0,2}$/);
+      assert.equal(value.length % 4, 0, 'Docker rejects incomplete base64 quanta');
+      padding.add(value.length - value.replace(/=+$/, '').length);
+      assert.deepEqual(JSON.parse(Buffer.from(value, 'base64url').toString('utf8')), expected);
+      if (serveraddress === '198.51.100.10' && length === 43) assert.match(value, /[^=]=$/);
+    }
+  }
+  assert.deepEqual([...padding].sort(), [0, 1, 2]);
+  const special = { ...auth, password: 'ÿÿÿ>???' };
+  const encoded = registryAuthHeader(special)['X-Registry-Auth'];
+  assert.match(encoded, /[-_]/);
+  assert.doesNotMatch(encoded, /[+/]/);
+  assert.deepEqual(JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')), special);
 });
 
 test('pulling a registry image sends X-Registry-Auth', async () => {
