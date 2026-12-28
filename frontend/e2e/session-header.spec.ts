@@ -4,6 +4,52 @@ import { writeFileSync } from 'node:fs';
 
 const sessionId = 'cbd55091-aaaa-bbbb-cccc-000000000001';
 
+for (const [theme, fontScale] of [['light', 1], ['dark', 1.25]] as const) {
+  test(`startup header keeps its two rows clear and session details in view in ${theme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+    await page.route('**/api/me/preferences', route => route.fulfill({ json: { preferences: { theme, fontScale, fontFamily: 'system' } } }));
+    await page.route('**/api/me/notifications', route => route.fulfill({ json: { notifications: [] } }));
+    await page.route('**/api/sessions/' + sessionId, async route => {
+      const response = await route.fetch();
+      const data = await response.json();
+      data.session.state = 'starting';
+      data.session.startupProgress = { stage: 'booting' };
+      data.session.label = theme === 'dark' ? 'Android 11 · Pixel' : 'Android 16 · Google APIs (API 36.1) · Длинное название сессии';
+      await route.fulfill({ response, json: data });
+    });
+    await page.goto('/#/session/' + sessionId);
+    await expect(page.locator('.session-startup-progress')).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const header = page.locator('.session-heading');
+    for (const width of [1440, 1024, 390, 320]) {
+      await page.setViewportSize({ width, height: 820 });
+      const layout = await header.evaluate(el => {
+        const rect = (selector: string) => el.querySelector(selector)!.getBoundingClientRect();
+        const back = rect('.back-link');
+        const status = rect('.status-badge');
+        const details = rect('.session-metadata summary');
+        const controls = Array.from(el.querySelectorAll('.rename-button,.session-actions-toggle,.session-top-actions>.button,.session-more-actions>summary'),
+          node => node.getBoundingClientRect()).filter(box => box.width);
+        return {
+          gap: status.top - back.bottom,
+          titleOffset: Math.max(...controls.flatMap(box => [Math.abs(box.top - back.top), Math.abs(box.bottom - back.bottom)])),
+          statusOffset: Math.max(Math.abs(status.top - details.top), Math.abs(status.bottom - details.bottom)),
+        };
+      });
+      expect(layout.gap, String(width)).toBeGreaterThanOrEqual(12);
+      expect(layout.titleOffset, String(width)).toBeLessThanOrEqual(1);
+      expect(layout.statusOffset, String(width)).toBeLessThanOrEqual(1);
+      await header.locator('.session-metadata summary').click();
+      await expect(header.locator('.session-metadata-body')).toBeInViewport({ ratio: 1 });
+      await page.keyboard.press('Escape');
+    }
+    await header.locator('.rename-button').click();
+    const [save, cancel] = await header.locator('.rename-form button').evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().width));
+    expect(Math.abs(save - cancel)).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+  });
+}
+
 for (const [width, height, theme, scale] of [[1366, 768, 'light', 1], [1920, 1080, 'dark', 1], [1366, 800, 'dark', 1.25], [1920, 1080, 'light', 1.25], [390, 844, 'light', 1], [390, 844, 'dark', 1.25]] as const) {
   test(`compact session header keeps every layout within ${width}x${height} ${theme} ${scale}`, async ({ page }) => {
     await page.setViewportSize({ width, height });

@@ -5,22 +5,25 @@
 .main-content.session-main{padding-bottom:16px}
 
 /* ---------- Header: title/actions, then status/layout ---------- */
-.session-layout .session-heading{--session-control-size:32px;--session-icon-size:16px;--session-label-size:14px;container:session-heading / inline-size;position:relative;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin-bottom:12px}
-.session-layout .session-title-row{min-width:0;display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:16px;margin:0;min-height:32px}
-.session-layout .session-title-top{display:flex;flex-wrap:nowrap;flex:1;min-width:0;align-items:center;gap:8px;margin:0}
-.session-layout .session-name{display:flex;align-items:center;gap:8px;min-width:0}
-.session-layout .session-title-top h1{margin:0;min-width:0;font-size:24px;line-height:32px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ui-text)}
-.session-layout .back-link,.session-layout .rename-button{display:inline-grid;place-items:center;flex:none;width:32px;height:32px;min-height:32px;padding:0;margin:0;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--ui-subtle)}
-.session-layout .back-link{width:40px;height:40px;min-height:40px;margin:-4px 0;border-radius:12px;border-color:var(--ui-border);background:var(--ui-inset);color:var(--ui-text)}
+.session-layout .session-heading{--session-control-size:32px;--session-heading-gap:8px;--session-icon-size:16px;--session-label-size:14px;container:session-heading / inline-size;position:relative;display:grid;grid-template-columns:minmax(0,1fr);gap:var(--session-heading-gap);margin-bottom:12px}
+/* The two-row header reserves the full height of its actions above the status badges. */
+.session-layout .session-heading:not([data-compact]){--session-heading-gap:12px}
+.session-layout .session-heading:not([data-compact]) .session-title-row{--session-control-size:40px;--session-icon-size:18px}
+.session-layout .session-title-row{min-width:0;display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:16px;margin:0;min-height:var(--session-control-size)}
+.session-layout .session-title-top{display:flex;flex-wrap:nowrap;flex:1;min-width:0;align-items:center;gap:var(--session-heading-gap);margin:0}
+.session-layout .session-name{display:flex;align-items:center;gap:var(--session-heading-gap);min-width:0}
+.session-layout .session-title-top h1{margin:0;min-width:0;font-size:24px;line-height:32px;letter-spacing:-.025em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ui-text)}
+.session-layout .back-link,.session-layout .rename-button{display:inline-grid;place-items:center;flex:none;width:var(--session-control-size);height:var(--session-control-size);min-height:var(--session-control-size);padding:0;margin:0;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--ui-subtle)}
+.session-layout .back-link{border-radius:12px;border-color:var(--ui-border);background:var(--ui-inset);color:var(--ui-text)}
 .session-layout .back-link:hover,.session-layout .back-link:focus-visible{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,var(--ui-inset));color:var(--accent)}
-.session-layout .session-heading .back-link>svg{width:24px;height:24px;stroke-width:2.5}
+.session-layout .session-heading .back-link>svg{stroke-width:2.5}
 .session-layout :is(.back-link,.rename-button):hover{border-color:var(--ui-border);background:var(--ui-surface);color:var(--accent)}
-.session-layout .session-heading :is(.back-link,.rename-button,.adb-title-badge)>svg{display:block;flex:none;width:16px;height:16px}
+.session-layout .session-heading :is(.back-link,.rename-button,.adb-title-badge)>svg{display:block;flex:none;width:var(--session-icon-size);height:var(--session-icon-size)}
 .session-layout .rename-form{flex:1;min-width:0;display:flex;flex-wrap:nowrap;align-items:center;gap:8px}
-.session-layout .rename-form input{height:32px;min-height:32px;min-width:0;flex:1;padding:0 10px;font-size:14px;box-sizing:border-box}
-.session-layout .rename-form .button{height:32px;min-height:32px;padding:0 10px;box-sizing:border-box;font-size:14px}
+.session-layout .rename-form input{height:var(--session-control-size);min-height:var(--session-control-size);min-width:0;flex:1;padding:0 10px;font-size:14px;box-sizing:border-box}
+.session-layout .rename-form .button{height:var(--session-control-size);min-height:var(--session-control-size);padding:0 10px;box-sizing:border-box;font-size:14px}
 .session-layout .session-status-row{min-width:0;display:flex;align-items:center;justify-content:space-between;gap:8px 16px}
-.session-layout .session-status-items{display:flex;align-items:center;flex-wrap:wrap;min-width:0;gap:8px;font-size:14px}
+.session-layout .session-status-items{display:flex;align-items:center;flex-wrap:wrap;min-width:0;gap:var(--session-heading-gap);font-size:14px}
 .session-layout .session-status-items>.button.small{box-sizing:border-box;height:var(--session-control-size);min-height:var(--session-control-size);padding-block:0}
 .session-layout .status-badge{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;min-height:32px;padding:0 10px;box-sizing:border-box;margin:0;border-radius:8px;font-size:14px;font-weight:600;line-height:1.2}
 .session-layout .adb-title-control{display:inline-flex;align-items:center;position:relative;flex:none}
@@ -32,24 +35,27 @@
 .session-layout .adb-copy-command{display:flex;align-items:center;gap:8px;width:100%;padding:10px;margin:12px 0;border:1px solid var(--ui-border);border-radius:8px;background:var(--ui-inset);color:var(--ui-text);font-size:13px;text-align:start}
 .session-layout .adb-copy-command code{flex:1;min-width:0;overflow-wrap:anywhere}
 .session-layout .adb-copy-command svg{flex:none}
-.session-layout .session-top-actions{display:flex;flex:none;align-items:center;gap:8px;position:relative;width:auto}
-.session-layout .session-top-actions>.button,.session-layout .session-top-actions>.share-control>.share-button{height:32px;min-height:32px;padding:0 10px;border-radius:8px;box-sizing:border-box;font-size:14px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:8px;flex:none}
+.session-layout .session-top-actions{display:flex;flex:none;align-items:center;gap:var(--session-heading-gap);position:relative;width:auto}
+.session-layout .session-top-actions>.button,.session-layout .session-top-actions>.share-control>.share-button{height:var(--session-control-size);min-height:var(--session-control-size);padding:0 10px;border-radius:8px;box-sizing:border-box;font-size:14px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:8px;flex:none}
 .session-layout .session-heading .share-button .share-count{margin-inline-start:0;min-width:20px;font-size:12px;line-height:20px}
 .session-layout .session-top-actions>*{flex:none}
-.session-layout .session-top-actions>.button>svg,.session-layout .session-top-actions>.share-control>.share-button>svg,.session-layout .session-more-actions>summary>svg{width:16px;height:16px;flex:none}
+.session-layout .session-top-actions>.button>svg,.session-layout .session-top-actions>.share-control>.share-button>svg,.session-layout .session-more-actions>summary>svg{width:var(--session-icon-size);height:var(--session-icon-size);flex:none}
 .session-layout .share-control .button{width:100%}
 .session-layout .session-actions-toggle{display:none}
 .session-layout .banner-warning,.session-layout .banner-error,.session-layout .shared-banner{margin:0 0 8px;padding:8px 12px;border-radius:8px;font-size:14px}
 .session-layout .banner-warning .button,.session-layout .banner-error button{min-height:32px;flex:none}
 @container session-heading (max-width:720px){
+  .session-layout .session-title-row{--session-heading-gap:8px;gap:var(--session-heading-gap)}
   .session-layout .session-title-top h1{font-size:20px}
+  .session-layout .session-heading:not([data-compact]) :is(.session-title-row,.session-title-top):has(.rename-form){align-items:flex-start}
   .session-layout .session-status-row{flex-wrap:wrap}
-  .session-layout .session-actions-toggle{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:32px;padding:0 8px;border:1px solid var(--ui-border);border-radius:8px;background:var(--ui-surface);color:var(--ui-text);font-size:13px}
-  .session-layout .session-top-actions{display:none;position:absolute;inset-inline-end:0;top:40px;z-index:38;padding:10px;width:min(23rem,100%);box-sizing:border-box;border:1px solid var(--ui-border);border-radius:12px;background:var(--ui-surface);box-shadow:0 12px 32px rgb(0 0 0 / .2)}
+  .session-layout .session-actions-toggle{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:var(--session-control-size);padding:0 8px;border:1px solid var(--ui-border);border-radius:8px;background:var(--ui-surface);color:var(--ui-text);font-size:13px}
+  .session-layout .session-top-actions{display:none;position:absolute;inset-inline-end:0;top:calc(var(--session-control-size) + 8px);z-index:38;padding:10px;width:min(23rem,100%);box-sizing:border-box;border:1px solid var(--ui-border);border-radius:12px;background:var(--ui-surface);box-shadow:0 12px 32px rgb(0 0 0 / .2)}
   .session-layout .session-top-actions[data-expanded]{display:flex;flex-wrap:wrap}
   .session-layout .share-control .share-popover{position:fixed;top:72px;inset-inline:16px;width:auto;max-height:calc(100dvh - 88px)}
   .session-layout .rename-form{flex-wrap:wrap}
   .session-layout .rename-form input{flex-basis:100%}
+  .session-layout .session-heading:not([data-compact]) .rename-form .button{flex:1;min-width:max-content;justify-content:center}
 }
 @media(max-width:650px){.session-layout .banner-warning{flex-wrap:wrap}}
 
@@ -514,7 +520,9 @@
 /* Use the actual available header width, including the user's interface scale. */
 @container session-heading (max-width:1100px){
   .session-layout .session-status-row{column-gap:8px}
-  .session-layout .session-status-items{gap:6px}
+  .session-layout .session-status-items{gap:8px}
+  .session-layout .session-status-items .session-metadata{position:static}
+  .session-layout .session-status-items .session-metadata-body{max-width:100%}
   .session-layout .adb-title-badge{padding-inline:8px;gap:6px}
   .session-layout .workspace-mode-buttons button{padding-inline:8px;gap:4px}
   .session-layout .session-metadata>summary{width:var(--session-control-size);height:var(--session-control-size);justify-content:center;padding:0;gap:0}
