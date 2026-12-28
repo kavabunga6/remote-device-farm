@@ -11,6 +11,15 @@ only_ipv6_loopback() {
   (( found ))
 }
 
+# The UI allocates an avd-v1 volume before the user decides whether to
+# keep the device. Trust the layout check under the writer lock: a retry can
+# find an existing disk even when RDF_REQUIRE_EXISTING is still zero.
+fresh_video_boot() {
+  [[ -z ${RDF_PERSISTENCE-} ]] && return 0
+  [[ $RDF_PERSISTENCE == avd-v1 && ${RDF_REQUIRE_EXISTING-} == 0 &&
+     ${initialize_avd-} == yes && ${force_cold-} == yes ]]
+}
+
 configure_video() {
   local mode=$1 lib=$2 driver=$3 ipv6=$4 sdk=$5 preload= tested=0
   emulator_env=()
@@ -19,7 +28,7 @@ configure_video() {
   [[ $mode == nvidia && -r $lib/libnvcuvid.so && -r $driver/libnvcuvid.so.1 ]] || return 0
   # The compatibility profile changes the guest graphics API. Never apply
   # that change implicitly, to a saved disk or to an untested SDK.
-  if [[ -z ${RDF_PERSISTENCE-} && -z ${LD_PRELOAD-} && -r $lib/x11-threads.so && -r $sdk/source.properties ]] &&
+  if fresh_video_boot && [[ -z ${LD_PRELOAD-} && -r $lib/x11-threads.so && -r $sdk/source.properties ]] &&
      grep -Eq '^Pkg\.Revision[[:space:]]*=[[:space:]]*37\.2\.12[[:space:]]*$' "$sdk/source.properties"; then
     tested=1
   fi

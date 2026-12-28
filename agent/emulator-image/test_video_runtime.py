@@ -14,13 +14,17 @@ HARNESS = r"""
 set -euo pipefail
 PATH=/usr/bin:$PATH
 source ./rdf-video.sh
+source ./rdf-snapshots.sh
+extra=()
 while read -r mode opt lib driver network preload sdk state playback; do
     unset LD_PRELOAD ANDROID_EMU_MEDIA_DECODER_CUDA_VPX
     VP9_PLAYBACK=$playback
     LD_LIBRARY_PATH=/existing
     if [[ $opt != unset ]]; then ANDROID_EMU_MEDIA_DECODER_CUDA_VPX=$opt; fi
     if [[ $preload == yes ]]; then LD_PRELOAD=/custom; fi
-    RDF_PERSISTENCE=${state#temporary}
+    unset initialize_avd force_cold RDF_REQUIRE_EXISTING RDF_QUICK_BOOT RDF_SNAPSHOTS RDF_SNAPSHOT
+    IFS=: read -r RDF_PERSISTENCE initialize_avd RDF_REQUIRE_EXISTING RDF_QUICK_BOOT RDF_SNAPSHOTS <<< "${state#temporary}"
+    parse_snapshot_options
     configure_video "$mode" "$lib" "$driver" "$network" "$sdk"
     printf "%s|%s\n" "${emulator_env[*]}" "${video_args[*]}"
     [[ $LD_LIBRARY_PATH == /existing ]]
@@ -36,11 +40,13 @@ class VideoRuntime(unittest.TestCase):
         self.assertIn('"${video_args[@]}"', args)
         self.assertLess(launcher.index('configure_video "$gpu"'), launcher.index(args))
         self.assertNotIn('-Vulkan', launcher)
+        self.assertLess(launcher.index('prepare_persistent_avd /rdf-data'), launcher.index('configure_video "$gpu"'))
 
     def test_scoped_compatibility(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            shutil.copyfile(HERE / 'rdf-video.sh', root / 'rdf-video.sh')
+            for script in ('rdf-video.sh', 'rdf-snapshots.sh'):
+                shutil.copyfile(HERE / script, root / script)
             for d in ('lib', 'parser', 'driver'):
                 (root / d).mkdir()
             for f in ('lib/libnvcuvid.so', 'parser/libnvcuvid.so', 'lib/modem-loopback.so',
@@ -67,6 +73,10 @@ class VideoRuntime(unittest.TestCase):
                                   ('lib', 'parser', 'missing'), ('driver', 'absent'), ('lo', 'dual'),
                                   ('no', 'yes'), ('tested', 'other', 'absent'), ('temporary', 'avd-v1'),
                                   ('nvdec-gles', 'NVDEC-GLES', 'nvdec-gles,-verbose')))
+            # First start from the panel, interrupted creation, re-open and optional snapshots.
+            boots = [':'.join(row) for row in product(('avd-v1',), ('yes', 'no'), ('0', '1'), ('0', '1'), ('0', '1'))]
+            cases += list(product(('nvidia', 'off'), ('unset', '1', '0'), ('lib', 'parser'), ('driver',),
+                                  ('lo',), ('no', 'yes'), ('tested', 'old'), boots, ('nvdec-gles',)))
             commands = ''.join(' '.join(row) + '\n' for row in cases)
             result = subprocess.run([BASH, '-c', HARNESS], cwd=root, input=commands.encode(),
                                     capture_output=True, timeout=45, check=True)
@@ -75,7 +85,8 @@ class VideoRuntime(unittest.TestCase):
             for row, output in zip(cases, actual):
                 mode, opt, lib, driver, net, preload, sdk, state, playback = row
                 expected = []
-                compatible = (mode == 'nvidia' and sdk == 'tested' and state == 'temporary'
+                fresh = state in ('temporary', 'avd-v1:yes:0:0:0')
+                compatible = (mode == 'nvidia' and sdk == 'tested' and fresh
                               and lib == 'lib' and driver == 'driver' and preload == 'no'
                               and playback == 'nvdec-gles' and opt in ('unset', '1'))
                 if compatible:
@@ -84,7 +95,7 @@ class VideoRuntime(unittest.TestCase):
                     expected.append(f'LD_LIBRARY_PATH={lib}:/existing')
                     if lib == 'lib' and preload == 'no':
                         shims = ['lib/modem-loopback.so'] if net == 'lo' else []
-                        if sdk == 'tested' and state == 'temporary':
+                        if sdk == 'tested' and fresh:
                             shims.append('lib/x11-threads.so')
                         if shims:
                             expected.append('LD_PRELOAD=' + ':'.join(shims))
