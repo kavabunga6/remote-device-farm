@@ -25,6 +25,35 @@ async function fixture(page: Page, options: { occupied?: boolean } = {}) {
   return { state, modal: page.getByRole('dialog') };
 }
 
+test('closing scrolled launch settings keeps the GPU switch under the pointer', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const { modal } = await fixture(page);
+  await page.evaluate(() => document.fonts.ready);
+  const toggle = modal.locator('#create-settings-toggle');
+  await toggle.click();
+  const positions = await toggle.evaluate(async summary => {
+    const settings = summary.closest('details')!;
+    const body = settings.closest('.create-session-body')!;
+    const gpu = body.querySelector<HTMLInputElement>('input[name="gpu"]')!;
+    const settle = () => Promise.allSettled(settings.getAnimations({ subtree: true }).map(animation => animation.finished));
+    await settle();
+    summary.scrollIntoView({ block: 'center', behavior: 'instant' });
+    const scrolled = body.scrollTop;
+    summary.click();
+    await Promise.resolve(); // Read the first committed layout before the next animation frame.
+    const first = gpu.getBoundingClientRect().top;
+    await settle();
+    return { scrolled, first, last: gpu.getBoundingClientRect().top };
+  });
+  expect(positions.scrolled).toBeGreaterThan(0);
+  expect(Math.abs(positions.first - positions.last)).toBeLessThanOrEqual(1);
+  const gpu = modal.getByRole('switch', { name: 'Ускорение GPU' });
+  await expect(gpu).toBeChecked();
+  await gpu.uncheck();
+  await expect(gpu).not.toBeChecked();
+});
+
 test('published Docker image reports download, creation and connection without a build stage', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.route('**/api/me/preferences', route => route.fulfill({ json: { preferences: { theme: 'dark', fontFamily: 'system', fontScale: 1, defaultAdbKeyId: null } } }));

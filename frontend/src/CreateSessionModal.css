@@ -183,10 +183,12 @@
   @supports (interpolate-size:allow-keywords) and selector(details::details-content){
     .create-disclosure::details-content{interpolate-size:allow-keywords;block-size:0;overflow:clip;overflow-clip-margin:4px}
     .create-disclosure[open]::details-content{block-size:auto}
-    .create-disclosure:has(>summary:focus:not(:focus-visible))::details-content{
+    /* Shrinking the outer panel clamps scrollTop and moves the GPU switch mid-click.
+       Keep the opening animation and both directions for nested groups. */
+    .create-disclosure:where([open],:not(.create-settings)):has(>summary:focus:not(:focus-visible))::details-content{
       transition:block-size 180ms cubic-bezier(.23,1,.32,1),content-visibility 180ms allow-discrete;
     }
-    .create-settings:has(>summary:focus:not(:focus-visible))::details-content{transition-duration:240ms}
+    .create-settings[open]:has(>summary:focus:not(:focus-visible))::details-content{transition-duration:240ms}
     .create-disclosure>summary:focus:not(:focus-visible)>svg{transition:transform 180ms cubic-bezier(.23,1,.32,1)}
   }
 }
