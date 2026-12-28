@@ -3925,5 +3925,10 @@
   "display.streamNative": "মূল",
   "display.streamHint": "scrcpy ও NVENC-এর জন্য দীর্ঘতর বাহুর সীমা ঠিক করুন। ফ্রেম ছোট হলে সাড়া দ্রুত মেলে। Android স্ক্রিনের রেজোলিউশন ও DPI অপরিবর্তিত থাকে।",
   "display.streamNativeLimit": "NVENC-এ দীর্ঘতর বাহুর সীমা ২৪০০ পিক্সেল এবং প্রতি ফ্রেমের সীমা প্রায় ২.৬ মেগাপিক্সেল।",
-  "display.streamInvalid": "তালিকা থেকে স্ট্রিমের রেজোলিউশন বেছে নিন।"
+  "display.streamInvalid": "তালিকা থেকে স্ট্রিমের রেজোলিউশন বেছে নিন।",
+  "profiles.registryImages": "রেজিস্ট্রির ইমেজ",
+  "profiles.registryPlaceholder": "ইমেজ বাছুন বা ঠিকানা লিখুন",
+  "profiles.registryUnavailable": "তালিকা লোড করা যায়নি। ঠিকানা লিখুন অথবা তালিকাটি আবার খুলুন।",
+  "profiles.registryExternal": "শুধু বিল্ট-ইন রেজিস্ট্রির জন্য তালিকা পাওয়া যায়। ইমেজের ঠিকানা নিজে লিখুন।",
+  "profiles.registryNoMatch": "কোনো মিল নেই। আপনি নিজের ইমেজের ঠিকানা ব্যবহার করতে পারেন।"
 }

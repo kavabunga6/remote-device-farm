@@ -3925,5 +3925,10 @@
   "display.streamNative": "原始分辨率",
   "display.streamHint": "限制 scrcpy 和 NVENC 的画面长边像素数。画面越小，响应越快。Android 屏幕的分辨率和 DPI 保持不变。",
   "display.streamNativeLimit": "NVENC 的画面长边最多为 2400 像素，每帧最多约 260 万像素。",
-  "display.streamInvalid": "请从列表中选择串流分辨率。"
+  "display.streamInvalid": "请从列表中选择串流分辨率。",
+  "profiles.registryImages": "镜像仓库中的镜像",
+  "profiles.registryPlaceholder": "选择或输入镜像地址",
+  "profiles.registryUnavailable": "无法加载镜像列表。请输入镜像地址或重新打开列表。",
+  "profiles.registryExternal": "仅支持浏览内置镜像仓库。请手动输入镜像地址。",
+  "profiles.registryNoMatch": "没有匹配项。可以使用自己的镜像地址。"
 }

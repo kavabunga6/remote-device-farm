@@ -3925,5 +3925,10 @@
   "display.streamNative": "الدقة الأصلية",
   "display.streamHint": "يحدد الحد الأقصى للضلع الأطول في scrcpy وNVENC. كلما صغر حجم الإطار زادت سرعة الاستجابة. لا تتغير دقة شاشة Android أو كثافتها (DPI).",
   "display.streamNativeLimit": "يدعم NVENC ما يصل إلى 2400 بكسل للضلع الأطول ونحو 2.6 ميغابكسل لكل إطار.",
-  "display.streamInvalid": "اختر دقة البث من القائمة."
+  "display.streamInvalid": "اختر دقة البث من القائمة.",
+  "profiles.registryImages": "صور السجل",
+  "profiles.registryPlaceholder": "اختر صورة أو أدخل عنوانها",
+  "profiles.registryUnavailable": "تعذّر تحميل القائمة. أدخل العنوان أو افتح القائمة مجددًا.",
+  "profiles.registryExternal": "تتوفر القائمة للسجل المدمج فقط. أدخل عنوان الصورة يدويًا.",
+  "profiles.registryNoMatch": "لا توجد نتائج مطابقة. يمكنك استخدام عنوان صورة من اختيارك."
 }

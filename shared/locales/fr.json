@@ -3925,5 +3925,10 @@
   "display.streamNative": "Native",
   "display.streamHint": "Limite le côté le plus long pour scrcpy et NVENC. Une image plus petite améliore la réactivité. La résolution et les DPI de l’écran Android restent inchangés.",
   "display.streamNativeLimit": "NVENC accepte jusqu’à 2400 pixels sur le côté le plus long et environ 2,6 Mpx par image.",
-  "display.streamInvalid": "Choisissez une résolution dans la liste."
+  "display.streamInvalid": "Choisissez une résolution dans la liste.",
+  "profiles.registryImages": "Images du registre",
+  "profiles.registryPlaceholder": "Sélectionnez ou saisissez une référence",
+  "profiles.registryUnavailable": "Impossible de charger la liste. Saisissez une référence ou rouvrez la liste.",
+  "profiles.registryExternal": "Seul le registre intégré permet de parcourir les images. Saisissez la référence de l’image.",
+  "profiles.registryNoMatch": "Aucun résultat. Vous pouvez utiliser votre propre référence."
 }

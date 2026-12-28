@@ -1,8 +1,9 @@
+import { imageDisplay } from './registry-images';
 import { useState } from 'react';
 import { AdminActionConfirm } from './AdminActionConfirm';
 import { getLocale, t } from './i18n';
 import { imageManagementApi, type ManagedImage } from './image-management-api';
-import { imageDisplay, ImageProfileDisclosure } from './ManagedImageDetails';
+import { ImageProfileDisclosure } from './ManagedImageDetails';
 
 export function ImageRollbackDialog({ item, onClose, onDone }: {
   item: ManagedImage;

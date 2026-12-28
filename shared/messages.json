@@ -15706,5 +15706,25 @@
   "display.streamInvalid": {
     "ru": "Выберите разрешение трансляции из списка.",
     "en": "Choose a stream resolution from the list."
+  },
+  "profiles.registryImages": {
+    "ru": "Образы из Registry",
+    "en": "Registry images"
+  },
+  "profiles.registryPlaceholder": {
+    "ru": "Выберите или введите адрес",
+    "en": "Select or enter an image reference"
+  },
+  "profiles.registryUnavailable": {
+    "ru": "Не удалось загрузить список. Введите адрес вручную или откройте список снова.",
+    "en": "Could not load images. Enter a reference or reopen the list to retry."
+  },
+  "profiles.registryExternal": {
+    "ru": "Список доступен только для встроенного Registry. Введите адрес образа вручную.",
+    "en": "Only the built-in registry supports browsing. Enter the image reference manually."
+  },
+  "profiles.registryNoMatch": {
+    "ru": "Совпадений нет. Можно использовать свой адрес.",
+    "en": "No matches. You can use your own image reference."
   }
 }

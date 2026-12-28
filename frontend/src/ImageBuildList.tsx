@@ -1,3 +1,4 @@
+import { imageDisplay } from './registry-images';
 import { useMemo, useRef, useState } from 'react';
 import { applyBuildUpdate, buildQueue, newlyRecordedBuild } from './build-jobs';
 import { BuildCancelButton, BuildConnectionWarning, BuildProgress, BuildStatus } from './BuildJobControls';
@@ -5,7 +6,6 @@ import { BuildJobDetails } from './BuildJobDetails';
 import { Icon } from './icons';
 import { t } from './i18n';
 import type { BuildSnapshot } from './images-api';
-import { imageDisplay } from './ManagedImageDetails';
 import { useBuildCancellation } from './useBuildCancellation';
 import { useBuildMonitor } from './useBuildMonitor';
 import './ImageBuildList.css';

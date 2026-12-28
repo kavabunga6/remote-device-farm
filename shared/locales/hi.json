@@ -3925,5 +3925,10 @@
   "display.streamNative": "मूल",
   "display.streamHint": "scrcpy और NVENC के लिए लंबी भुजा की सीमा तय करें। छोटे फ़्रेम से प्रतिक्रिया तेज़ होती है। Android स्क्रीन का रिज़ॉल्यूशन और DPI नहीं बदलते।",
   "display.streamNativeLimit": "NVENC में लंबी भुजा पर अधिकतम 2400 पिक्सेल और प्रति फ़्रेम लगभग 2.6 मेगापिक्सेल की सीमा है।",
-  "display.streamInvalid": "सूची से स्ट्रीम का रिज़ॉल्यूशन चुनें।"
+  "display.streamInvalid": "सूची से स्ट्रीम का रिज़ॉल्यूशन चुनें।",
+  "profiles.registryImages": "रजिस्ट्री की इमेज",
+  "profiles.registryPlaceholder": "इमेज चुनें या पता दर्ज करें",
+  "profiles.registryUnavailable": "सूची लोड नहीं हुई। पता दर्ज करें या सूची फिर से खोलें।",
+  "profiles.registryExternal": "सूची केवल अंतर्निहित रजिस्ट्री के लिए उपलब्ध है। इमेज का पता खुद दर्ज करें।",
+  "profiles.registryNoMatch": "कोई मेल नहीं मिला। आप अपनी इमेज का पता इस्तेमाल कर सकते हैं।"
 }

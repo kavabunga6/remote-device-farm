@@ -1,3 +1,4 @@
+import { imageDisplay } from './registry-images';
 import { useEffect, useRef, useState } from 'react';
 import type { Host } from './api';
 import { t, getLocale, localizeText } from './i18n';
@@ -10,11 +11,11 @@ import { ImageRollbackDialog } from './ImageRollbackDialog';
 import { ImageInventorySummary } from './ImageInventorySummary';
 import { HeadingSlot } from './HeadingSlot';
 import { useDisclosureDismiss } from './useDisclosureDismiss';
-import { ManagedImageDetails, ManagedImageUsage, imageDisplay, imageKey, ImageProtection, protectionTitle } from './ManagedImageDetails';
+import { ManagedImageDetails, ManagedImageUsage, imageKey, ImageProtection, protectionTitle } from './ManagedImageDetails';
 import { useAccess } from './permissions';
 import { useAdminDialog } from './useAdminDialog';
 import { useNotifications } from './notifications';
-import { imageManagementApi as api, type ManagedImage, type CleanupPolicy, type CleanupPlan, type CleanupJob } from './image-management-api';
+import { imageManagementApi as api, type ManagedImage, type RegistryInventory, type CleanupPolicy, type CleanupPlan, type CleanupJob } from './image-management-api';
 import './ImageManagement.css';
 import { FormSaveActions } from './FormSaveActions';
 const msg = (key: string) => t(key as Parameters<typeof t>[0]);
@@ -34,7 +35,7 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
   const [buildRefresh, setBuildRefresh] = useState(0);
   const inventoryRevision = useRef(0);
   const [tab, setTab] = useState<'registry' | 'cache' | 'policy' | 'history'>('registry');
-  const [registry, setRegistry] = useState<{ supported: boolean; repository: string | null; items: ManagedImage[]; maintenance: boolean } | null>(null);
+  const [registry, setRegistry] = useState<RegistryInventory | null>(null);
   const [cache, setCache] = useState<ManagedImage[]>([]), [policy, setPolicy] = useState<CleanupPolicy | null>(null), [jobs, setJobs] = useState<CleanupJob[]>([]);
   const [hostId, setHostId] = useState(hosts[0]?.id ?? ''), [query, setQuery] = useState(''), [selected, setSelected] = useState<string[]>([]);
   const [usage, setUsage] = useState<'all' | 'unused' | 'protected'>('all');

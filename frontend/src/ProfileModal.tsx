@@ -4,6 +4,7 @@ import { useRef, useState } from 'react';
 import { containerEnvToText, parseContainerEnvText } from './profile-env';
 import { api, type Profile, type ProfileInput } from './api';
 import { Icon } from './icons';
+import { ProfileImageField } from './ProfileImageField';
 import { useAdminDialog } from './useAdminDialog';
 import './ProfileModal.css';
 
@@ -69,7 +70,7 @@ export function ProfileModal({ current, onClose, onSaved }: { current: Profile |
               <label><span>{t('ui.c9907645803f')}</span><input value={form.id} onChange={event => set('id', event.target.value)} disabled={Boolean(current)} pattern="[a-z][a-z0-9-]{1,79}" title={t('ui.7d66e31f17f6')} placeholder={t('ui.ff8e9e47329b')} required maxLength={80} /></label>
               <label><span>{t('ui.0918b4ba9268')}</span><input value={form.name} onChange={event => set('name', event.target.value)} placeholder={t('ui.b8f7df2d7dc6')} maxLength={120} required /></label>
               <label><span>{t('ui.7b1487ed07ac')}</span><input value={form.androidVersion} onChange={event => set('androidVersion', event.target.value)} placeholder={t('ui.e629fa6598d7')} maxLength={80} required /></label>
-              <label><span>{t('ui.157705d4fc52')}</span><input value={form.image} onChange={event => set('image', event.target.value)} placeholder={t('ui.ded7b85fb193')} maxLength={255} required /></label>
+              <ProfileImageField value={form.image} onChange={image => set('image', image)} disabled={busy} />
             </div>
           </section>
           <section className="profile-editor-section profile-editor-wide" aria-labelledby="profile-metadata-heading">

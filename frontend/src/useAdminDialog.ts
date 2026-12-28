@@ -17,6 +17,8 @@ export function useAdminDialog(open: boolean, busy: boolean, onClose: () => void
     (initial ?? focusable()[0] ?? dialog).focus();
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        // Let the focused combobox dismiss its list before the surrounding dialog.
+        if (event.target instanceof Element && event.target.matches('[role="combobox"][aria-expanded="true"]')) return;
         event.preventDefault(); event.stopPropagation();
         if (!state.current.busy) state.current.onClose();
         return;

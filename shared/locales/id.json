@@ -3925,5 +3925,10 @@
   "display.streamNative": "Asli",
   "display.streamHint": "Membatasi sisi terpanjang untuk scrcpy dan NVENC. Gambar yang lebih kecil mempercepat respons. Resolusi dan DPI layar Android tetap sama.",
   "display.streamNativeLimit": "NVENC mendukung hingga 2400 piksel pada sisi terpanjang dan sekitar 2,6 MP per bingkai.",
-  "display.streamInvalid": "Pilih resolusi streaming dari daftar."
+  "display.streamInvalid": "Pilih resolusi streaming dari daftar.",
+  "profiles.registryImages": "Image dari registri",
+  "profiles.registryPlaceholder": "Pilih atau masukkan referensi image",
+  "profiles.registryUnavailable": "Daftar gagal dimuat. Masukkan referensi atau buka kembali daftar untuk mencoba lagi.",
+  "profiles.registryExternal": "Daftar hanya tersedia untuk registri bawaan. Masukkan referensi image secara manual.",
+  "profiles.registryNoMatch": "Tidak ada kecocokan. Anda dapat menggunakan referensi sendiri."
 }

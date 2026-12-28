@@ -11,9 +11,9 @@
 .profile-editor-section h3{margin:0;font-size:1rem;line-height:1.4;color:var(--ui-text)}
 .profile-editor-wide{grid-column:1/-1}
 .profile-editor-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 24px;align-items:stretch}
-.profile-modal .profile-editor-fields>label,.profile-modal .profile-launch-field{min-width:0;gap:8px;font-size:.8125rem;font-weight:600;line-height:1.5;color:var(--ui-subtle)}
+.profile-modal .profile-editor-fields>:is(label,.profile-image-field),.profile-modal .profile-launch-field{min-width:0;gap:8px;font-size:.8125rem;font-weight:600;line-height:1.5;color:var(--ui-subtle)}
 /* Each field pair shares label, control and helper tracks. A helper or wrapped label must not move only one control. */
-.profile-modal .profile-editor-fields>label{display:grid;grid-template-rows:subgrid;grid-row:span 3}
+.profile-modal .profile-editor-fields>:is(label,.profile-image-field){display:grid;grid-template-rows:subgrid;grid-row:span 3}
 .profile-modal .profile-launch-field{display:flex;flex-direction:column}
 .profile-editor-fields>label>span{display:block;align-self:start;overflow-wrap:anywhere}
 .profile-modal .profile-editor-fields :is(input,select){margin:0;align-self:start}

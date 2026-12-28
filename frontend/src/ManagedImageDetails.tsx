@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { t, type MessageKey } from './i18n';
+import { t } from './i18n';
+import { imageDisplay, profileImageReference } from './registry-images';
 import { Icon } from './icons';
 import type { ManagedImage } from './image-management-api';
 
@@ -10,38 +11,13 @@ export function ImageProfileDisclosure({ count, open, children }: { count: numbe
   </details>;
 }
 
-// Match the catalog's published API/version data; unknown API levels stay explicit.
-const versions: Record<number, string> = { 21: '5.0', 22: '5.1', 23: '6.0', 24: '7.0', 25: '7.1', 26: '8.0', 27: '8.1', 28: '9', 29: '10', 30: '11', 31: '12', 32: '12L', 33: '13', 34: '14', 35: '15', 36: '16', 37: '17' };
-const flavors: Record<string, MessageKey> = {
-  default: 'images.flavor.aosp', google_apis: 'images.flavor.google', google_apis_playstore: 'images.flavor.play',
-  aosp_atd: 'images.flavor.aospAtd', google_atd: 'images.flavor.googleAtd',
-  'android-tv': 'images.flavor.tv', 'google-tv': 'images.flavor.googleTv',
-  'android-wear': 'images.flavor.wear', 'android-wear-signed': 'images.flavor.wearPlay',
-  'android-automotive': 'images.flavor.auto', 'android-automotive-playstore': 'images.flavor.autoPlay',
-  'android-desktop': 'images.flavor.desktop',
-};
 export const imageKey = (item: ManagedImage) => item.digest ?? item.id!;
-export function imageDisplay(item: Pick<ManagedImage, 'package'>) {
-  const match = /^system-images;android-(\d+(?:\.\d+)?)(?:-ext(\d+))?;([^;]+);([^;]+)$/.exec(item.package ?? '');
-  if (!match) return { name: item.package ?? t('images.unknown'), metadata: null, versionKey: null, android: null };
-  const version = versions[Number(match[1].split('.')[0])];
-  const android = version ? t('images.androidVersion', { p0: version }) : t('images.androidApi', { p0: match[1] });
-  const flavor = flavors[match[3]] ? t(flavors[match[3]]) : match[3];
-  return {
-    name: android + ' · ' + flavor,
-    versionKey: match[1].split('.')[0], android,
-    metadata: [t('images.apiVersion', { p0: match[1] }), match[2] ? t('images.apiExtension', { p0: match[2] }) : null, match[4]].filter(Boolean).join(' · '),
-  };
-}
 
 export function ManagedImageDetails({ item, repository, onCopy }: {
   item: ManagedImage; repository?: string | null; onCopy: (value: string, type: 'reference' | 'identifier') => void;
 }) {
   const display = imageDisplay(item), id = imageKey(item);
-  // A local Docker image ID is not a registry manifest digest. Only offer this
-  // shortcut for published manifests, retaining the catalog tag for future upgrades.
-  const current = item.uses.find(use => use.kind === 'catalog' && use.image.startsWith(repository + ':') && use.image.endsWith('@' + id));
-  const reference = repository && item.digest ? current?.image ?? repository + '@' + item.digest : null;
+  const reference = profileImageReference(repository, item);
   return <div className="image-identity">
     <div className="image-name-line"><Icon name="layers" size={17} /><strong className="image-display-name">{display.name}</strong></div>
     <div className="image-build-line"><span className="image-metadata">{display.metadata ?? t('images.metadataMissing')}</span>

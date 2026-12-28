@@ -3925,5 +3925,10 @@
   "display.streamNative": "اصل",
   "display.streamHint": "scrcpy اور NVENC کے لیے لمبے کنارے کی حد مقرر کریں۔ چھوٹے فریم سے ردعمل تیز ہوتا ہے۔ Android اسکرین کی ریزولیوشن اور DPI تبدیل نہیں ہوتے۔",
   "display.streamNativeLimit": "NVENC میں لمبے کنارے کی حد 2400 پکسل اور ہر فریم کی حد تقریباً 2.6 میگا پکسل ہے۔",
-  "display.streamInvalid": "فہرست سے اسٹریم کی ریزولیوشن منتخب کریں۔"
+  "display.streamInvalid": "فہرست سے اسٹریم کی ریزولیوشن منتخب کریں۔",
+  "profiles.registryImages": "رجسٹری کی امیجز",
+  "profiles.registryPlaceholder": "امیج منتخب کریں یا پتہ درج کریں",
+  "profiles.registryUnavailable": "فہرست لوڈ نہیں ہو سکی۔ پتہ درج کریں یا فہرست دوبارہ کھولیں۔",
+  "profiles.registryExternal": "فہرست صرف بلٹ اِن رجسٹری کے لیے دستیاب ہے۔ امیج کا پتہ خود درج کریں۔",
+  "profiles.registryNoMatch": "کوئی نتیجہ نہیں ملا۔ آپ اپنی امیج کا پتہ استعمال کر سکتے ہیں۔"
 }
