@@ -15642,5 +15642,25 @@
   "avd.snapshotFailed": {
     "ru": "Не удалось подтвердить операцию со снимком. Обновите список и проверьте состояние сессии.",
     "en": "Could not confirm the snapshot operation. Refresh the list and check the session status."
+  },
+  "display.streamSize": {
+    "ru": "Разрешение трансляции",
+    "en": "Stream resolution"
+  },
+  "display.streamNative": {
+    "ru": "Исходное",
+    "en": "Native"
+  },
+  "display.streamHint": {
+    "ru": "Лимит по длинной стороне для scrcpy и NVENC. Чем меньше размер, тем быстрее отклик. Разрешение и DPI экрана Android не меняются.",
+    "en": "Limit the longer edge for scrcpy and NVENC. Smaller frames improve responsiveness. Android screen resolution and DPI stay the same."
+  },
+  "display.streamNativeLimit": {
+    "ru": "Для NVENC максимум — 2400 пикселей по длинной стороне и около 2,6 Мп на кадр.",
+    "en": "NVENC supports up to 2400 pixels on the longer edge and about 2.6 MP per frame."
+  },
+  "display.streamInvalid": {
+    "ru": "Выберите разрешение трансляции из списка.",
+    "en": "Choose a stream resolution from the list."
   }
 }

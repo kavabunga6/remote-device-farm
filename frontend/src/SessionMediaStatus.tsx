@@ -3,7 +3,7 @@ import { SessionMenu } from './SessionMenu';
 import { Icon } from './icons';
 import { ActivityIndicator } from './ActivityIndicator';
 import type { ConnectionMode, SessionAudioState, StreamMetrics, StreamStatus, StreamTransport } from './useSessionStream';
-import type { TransportOption } from './session-transport';
+import type { NativeVideo, TransportOption } from './session-transport';
 import './SessionMediaStatus.css';
 
 type AudioProps = {
@@ -25,7 +25,7 @@ type Props = AudioProps & {
   transport?: StreamTransport;
   streamError?: string;
   rtcUnavailable?: string;
-  nativeVideo?: boolean;
+  nativeVideo?: NativeVideo;
   canSelectScrcpy?: boolean;
   onModeChange?: (mode: TransportOption) => void;
   onReconnect?: () => void;
@@ -70,6 +70,7 @@ export function SessionAudioControl({ rail = false, mode, audioTransport, audioE
 export function sessionVideoDescription({ status, transport, format }: Pick<Props, 'status' | 'transport' | 'format'>) {
   if (status !== 'live') return t('ui.bd3e94ec1557');
   if (transport === 'native') return t('sessionVideo.native');
+  if (transport === 'nvenc') return socketSourceLabel(transport);
   if (transport === 'webrtc') return t('ui.cffd062854c1');
   return format === 'video' ? t('technical.webSocketScrcpy') : t('ui.3dce224a18f5');
 }
@@ -83,14 +84,16 @@ function videoStatus(status: Props['status'], transport: NonNullable<StreamTrans
   switch (transport) {
     case 'native': return { label: compact ? t('technical.vp8') : t('sessionVideo.native'), detail: t('sessionVideo.nativeDetail') };
     case 'webrtc': return { label: t('ui.cffd062854c1'), detail: t('ui.6078d009cc30') };
+    case 'nvenc': return { label: transport.toUpperCase(), detail: socketSourceLabel(transport) };
     case 'scrcpy': return { label: transport, detail: t('ui.d2ba013e5891') };
     case 'mjpeg': return { label: transport.toUpperCase(), detail: t('ui.5dc4e9d9a2ae') };
     case 'images': return { label: t('ui.57ea1e1aa7d9'), detail: t('ui.766ed39cb87f') };
   }
 }
 
-function socketSourceLabel(native: boolean, transport?: StreamTransport) {
+function socketSourceLabel(native: NativeVideo, transport?: StreamTransport) {
   const socket = t('ui.2adc1280d346');
+  if (native === 'nvenc') return native.toUpperCase() + ' · ' + socket;
   if (native) return t('technical.vp8') + ' · ' + socket;
   if (transport === 'images') return t('ui.3dce224a18f5');
   if (transport === 'mjpeg') return socket + ' · ' + transport.toUpperCase();
@@ -98,7 +101,7 @@ function socketSourceLabel(native: boolean, transport?: StreamTransport) {
 }
 
 /** The header reports transport and playback, and offers playback controls in tools-only mode. */
-export function SessionMediaStatus({ compact, showAudio, status, format, transport, streamError, mode = 'websocket', rtcUnavailable, nativeVideo = false, canSelectScrcpy, onModeChange, onReconnect, metrics, ...audio }: Props) {
+export function SessionMediaStatus({ compact, showAudio, status, format, transport, streamError, mode = 'websocket', rtcUnavailable, nativeVideo = null, canSelectScrcpy, onModeChange, onReconnect, metrics, ...audio }: Props) {
   const { label: videoLabel, detail } = videoStatus(status, transport ?? (format === 'video' ? 'scrcpy' : 'images'), Boolean(compact));
   const videoDetail = status !== 'live' ? streamError || detail : metrics?.fps === 0 ? t('sessionVideo.noFrames') : detail;
   const snapshots = !nativeVideo && (transport === 'images' || transport === 'mjpeg');

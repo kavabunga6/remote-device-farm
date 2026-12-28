@@ -126,6 +126,7 @@ export function attachWebSocket(server: Server, context: ServerContext): () => P
       if (!context) { rejectUpgrade(socket, 401); return; }
       let session: Session;
       let hostId: string;
+      let streamMaxSize: number | undefined;
       let access: Access = 'owner';
       let grantId: string | null = null;
       let grantExpiresAt: number | null = null;
@@ -133,6 +134,7 @@ export function attachWebSocket(server: Server, context: ServerContext): () => P
         // Only the screen stream accepts share grants; the ADB tunnel stays owner/admin-only.
         if (kind === 'stream') {
           const result = await accessibleSession(context_, sessionId, context, 'view', true);
+          streamMaxSize = result.streamMaxSize;
           session = result.session; hostId = result.hostId; access = hasPermission(context.user, 'sessions.control') ? result.access : 'view'; grantId = result.grantId; grantExpiresAt = result.grantExpiresAt;
         } else { assertPermission(context.user, 'sessions.adb'); session = await ownedSession(sessionId, context, true); hostId = session.hostId; }
       } catch { rejectUpgrade(socket, 404); return; }
@@ -207,7 +209,7 @@ export function attachWebSocket(server: Server, context: ServerContext): () => P
             if (!guard.active()) return false;
             const allowScrcpy = canSelectScrcpy(access);
             const scrcpy = allowScrcpy && searchParams.get('source') === 'scrcpy';
-            hub.addViewer(session.id, hostId, ws, inputReady, scrcpy);
+            hub.addViewer(session.id, hostId, ws, inputReady, scrcpy, streamMaxSize);
             guard.attached();
             if (!guard.active()) return false;
             rtc = attachRtcSignaling({ socket: ws, hub, sessionId: session.id, hostId, canControl: access !== 'view',

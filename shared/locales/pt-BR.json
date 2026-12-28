@@ -3909,5 +3909,10 @@
   "boot.keep": "Crie até 5 snapshots. Salve a sessão ao encerrá-la para iniciá-la a partir de um snapshot mais tarde.",
   "boot.duplicate": "Já existe um snapshot com este nome.",
   "avd.bootInvalid": "Confira o modo de inicialização, o salvamento da sessão e o nome do snapshot.",
-  "avd.snapshotFailed": "Não foi possível confirmar a operação com o snapshot. Atualize a lista e confira o estado da sessão."
+  "avd.snapshotFailed": "Não foi possível confirmar a operação com o snapshot. Atualize a lista e confira o estado da sessão.",
+  "display.streamSize": "Resolução da transmissão",
+  "display.streamNative": "Nativa",
+  "display.streamHint": "Limita o lado mais longo no scrcpy e no NVENC. Imagens menores melhoram o tempo de resposta. A resolução e o DPI da tela do Android não mudam.",
+  "display.streamNativeLimit": "O NVENC aceita até 2400 pixels no lado mais longo e cerca de 2,6 MP por quadro.",
+  "display.streamInvalid": "Escolha uma resolução na lista."
 }

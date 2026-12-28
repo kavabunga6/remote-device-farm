@@ -50,11 +50,24 @@ test('the build context is a valid tar of the bundled image files', async () => 
   const images = testedImages({ docker: fakeDocker() });
   const { tar, hash } = await images.context();
   const listing = execFileSync('tar', ['-tvf', '-'], { input: tar, encoding: 'utf8' });
-  for (const name of ['Dockerfile', 'rdf-emulator.sh', 'rdf-persistent-avd.sh', 'rdf-snapshots.sh', 'adb-auth-gate.sh', 'secure-ramdisk.py', 'ramdisk.py', 'xorg.conf', 'proxy-env.sh', 'sdk-proxy.py']) assert.match(listing, new RegExp(name.replace('.', '\\.')));
+  for (const name of ['Dockerfile', 'rdf-emulator.sh', 'rdf-persistent-avd.sh', 'rdf-snapshots.sh', 'adb-auth-gate.sh', 'secure-ramdisk.py', 'ramdisk.py', 'xorg.conf', 'proxy-env.sh', 'sdk-proxy.py',
+    'apt-proxy.sh', 'rdf-video.sh', 'modem-loopback.c', 'test-modem-loopback.c',
+    'qemu-process.h', 'x11-threads.c', 'vp9-parser.c', 'test-vp9-parser.c', 'build-vp9.sh']) assert.match(listing, new RegExp(name.replace('.', '\\.')));
   assert.match(listing, /-rwxr-xr-x .* rdf-emulator\.sh/);
   assert.match(listing, /-rwxr-xr-x .* adb-auth-gate\.sh/);
   assert.match(hash, /^[0-9a-f]{12}$/);
   assert.throws(() => tarArchive([{ name: '../x', mode: 0o644, data: Buffer.alloc(0) }]));
+});
+
+test('bundled control relays forward small writes promptly without changing the bind address or ADB gate', async () => {
+  const { tar } = await testedImages({ docker: fakeDocker() }).context();
+  const script = execFileSync('tar', ['-xOf', '-', 'rdf-emulator.sh'], { input: tar, encoding: 'utf8' });
+  const commands = script.replace(/\\\n\s*/g, '').split('\n').filter(line => line.includes('TCP-LISTEN:'));
+  assert.equal(commands.length, 2);
+  for (const [index, port] of [5555, 8554].entries()) {
+    const gate = index === 0 ? '/usr/local/bin/rdf-adb-auth-gate 5557 300 -- ' : '';
+    assert.ok(commands[index].startsWith(gate + `socat "TCP-LISTEN:${port},bind=$address,reuseaddr,fork,nodelay" TCP:127.0.0.1:${index === 0 ? 5557 : 8555},nodelay &`));
+  }
 });
 
 test('Windows text line endings produce the same runnable Linux build context', async () => {

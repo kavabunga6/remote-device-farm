@@ -1,12 +1,13 @@
 import { t } from './i18n';
+import { SessionVideoPacer } from './session-video-pacer';
 import { decodeBase64, h264Codec, joinBytes, type StreamMessage } from './session-media';
 type VideoOwner = {
   closed(): boolean;
   canvas(): HTMLCanvasElement | null;
   image(): HTMLImageElement | null;
   latestImage: { current: string | null };
-  frame(format: 'image' | 'video', width?: number, height?: number, transport?: 'mjpeg' | 'images' | 'scrcpy' | 'native'): void;
-  connecting(transport?: 'scrcpy' | 'native'): void;
+  frame(format: 'image' | 'video', width?: number, height?: number, transport?: 'mjpeg' | 'images' | 'scrcpy' | 'native' | 'nvenc'): void;
+  connecting(transport?: 'scrcpy' | 'native' | 'nvenc'): void;
   fail(message: string, unsupported?: boolean): void;
   requestKeyframe(): void;
 };
@@ -35,6 +36,7 @@ export class SessionVideo {
       codec: flags & 2 ? 'vp8' : 'h264' }, bytes: new Uint8Array(packet, offset) };
   }
   private decoder: VideoDecoder | null = null;
+  private pacer: SessionVideoPacer | null = null;
   private configBytes: Uint8Array | null = null;
   private configKey: string | null = null;
   private config: VideoDecoderConfig | null = null;
@@ -43,7 +45,9 @@ export class SessionVideo {
   private pendingSince: number | null = null;
   private lastKeyframeRequestAt = -Infinity;
   constructor(private readonly owner: VideoOwner) {}
+  input(): void { this.pacer?.input(); }
   reset(): void {
+    this.pacer?.dispose(); this.pacer = null;
     this.owner.latestImage.current = null;
     if (this.decoder && this.decoder.state !== 'closed') this.decoder.close();
     this.decoder = null; this.configBytes = null; this.configKey = null; this.config = null;
@@ -66,26 +70,45 @@ export class SessionVideo {
     if (image) image.src = source;
     this.owner.frame('image', message.width, message.height, mime === 'image/jpeg' ? 'mjpeg' : 'images');
   }
-  private configure(message: StreamMessage): void {
+  private configure(message: StreamMessage, retryDefault = false): void {
     const vp8 = message.codec === 'vp8';
-    const key = JSON.stringify([message.codec, message.data, message.width, message.height]);
-    if ((!vp8 && !message.data) || (this.decoder?.state === 'configured' && this.configKey === key)) return;
-    this.reset(); this.owner.connecting(vp8 ? 'native' : 'scrcpy');
+    const nvenc = !vp8 && message.encoder === 'nvenc';
+    const key = JSON.stringify([message.codec, message.data, message.width, message.height, nvenc]);
+    if ((!vp8 && !message.data) || (!retryDefault && this.decoder?.state === 'configured' && this.configKey === key)) return;
+    this.reset(); this.owner.connecting(vp8 ? 'native' : nvenc ? 'nvenc' : 'scrcpy');
     if (!('VideoDecoder' in window)) { this.owner.fail(globalThis.isSecureContext ? t('ui.6afd1f9a6d5d') : t('ui.5857f8195393'), true); return; }
+    // Some desktop H.264 decoders buffer several frames around each IDR
+    // even with optimizeForLatency. Prefer low-delay software decoding for
+    // this bounded NVENC stream only. Retry once on hardware-only clients.
+    const preferSoftware = nvenc && !retryDefault;
     try {
       this.configBytes = vp8 ? null : decodeBase64(message.data!); this.configKey = key;
       this.config = { codec: vp8 ? 'vp8' : h264Codec(this.configBytes!), optimizeForLatency: true };
+      if (preferSoftware) this.config.hardwareAcceleration = 'prefer-software';
       let decoder: VideoDecoder;
       decoder = new VideoDecoder({
         output: frame => this.render(frame, decoder),
-        error: error => { if (this.decoder === decoder) this.owner.fail(t('ui.ed5e458d7bc8', { p0: error.message })); },
+        error: error => {
+          if (this.decoder !== decoder || this.owner.closed()) return;
+          if (preferSoftware) this.configure(message, true);
+          else this.owner.fail(t('ui.ed5e458d7bc8', { p0: error.message }));
+        },
       });
       this.decoder = decoder; decoder.configure(this.config);
-    } catch (error) { this.owner.fail(t('ui.c1302697e98f', { p0: errorText(error) }), true); }
+      if (nvenc) this.pacer = new SessionVideoPacer(frame => this.draw(frame), this.owner.requestKeyframe);
+      if (retryDefault) this.owner.requestKeyframe();
+    } catch (error) {
+      if (preferSoftware) this.configure(message, true);
+      else this.owner.fail(t('ui.c1302697e98f', { p0: errorText(error) }), true);
+    }
   }
   private render(frame: VideoFrame, decoder: VideoDecoder): void {
     if (this.owner.closed() || this.decoder !== decoder || this.dropping) { frame.close(); return; }
     this.pendingSince = null;
+    if (this.pacer) this.pacer.enqueue(frame);
+    else this.draw(frame);
+  }
+  private draw(frame: VideoFrame): void {
     try {
       const canvas = this.owner.canvas();
       if (!canvas) return;
@@ -95,7 +118,7 @@ export class SessionVideo {
       const context = canvas.getContext('2d');
       if (!context) { this.owner.fail(t('ui.6afd1f9a6d5d'), true); return; }
       context.drawImage(frame, 0, 0, width, height);
-      this.owner.frame('video', width, height, this.config?.codec === 'vp8' ? 'native' : 'scrcpy');
+      this.owner.frame('video', width, height, this.config?.codec === 'vp8' ? 'native' : this.pacer ? 'nvenc' : 'scrcpy');
     } catch (error) { this.owner.fail(t('copy.session-video.3f00f5e6', { p0: errorText(error) })); }
     finally { frame.close(); }
   }
@@ -105,6 +128,7 @@ export class SessionVideo {
       const now = performance.now();
       // Accepted chunks can leave the decode queue before the decoder produces a frame.
       if (this.decoder.decodeQueueSize >= 8 || (this.pendingSince !== null && now - this.pendingSince >= VIDEO_DECODE_STALL_MS)) {
+        this.pacer?.clear();
         this.dropping = true;
       }
       if ((this.dropping || this.waitingForKeyframe) && !message.keyframe) {

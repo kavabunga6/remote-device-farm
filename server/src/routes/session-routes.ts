@@ -2,7 +2,7 @@ import { registerSnapshotRoutes } from './snapshot-routes.js';
 import { diagnostic } from '../diagnostics.js';
 import { hasPermission } from '../permissions.js';
 import { uiMessage } from '../messages.js';
-import { mergeLaunchStorage } from '../launch-options.js';
+import { mergeLaunchStorage, streamOptions } from '../launch-options.js';
 import { parseLeaseTtlSeconds, renewSessionLease } from '../session-lease.js';
 import type { Express, Request, Response } from 'express';
 import { parseStorageRequest } from '../storage.js';
@@ -146,7 +146,7 @@ export function registerSessionRoutes(app: Express, context: ServerContext): voi
     const session = await ownedSession(req.params.id!, current(res), true);
     activity.touch(session.id);
     if (typeof req.body?.enabled !== 'boolean') throw new ApiError(400, 'invalid_audio', uiMessage('ui.1fa0375b158e', {}, 'en'));
-    await hub.command(session.hostId, session.id, 'audio', { enabled: req.body.enabled });
+    await hub.command(session.hostId, session.id, 'audio', { enabled: req.body.enabled, ...streamOptions(session.launchOptions?.streamMaxSize) });
     await pool.query('UPDATE sessions SET audio_enabled=$2 WHERE id=$1', [session.id, req.body.enabled]);
     res.json({ session: await ownedSession(session.id, current(res)) });
   }));

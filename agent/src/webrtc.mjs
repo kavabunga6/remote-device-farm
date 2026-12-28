@@ -25,7 +25,13 @@ export function rtcInputParams(value) {
   };
   if (kind === 'touch') {
     if (!['down', 'move', 'up'].includes(value.action) || value.pointerId !== 0) throw new Error(diagnostic('webrtc.ec631b525f'));
-    return { kind, action: value.action, pointerId: 0, x: coord('x'), y: coord('y') };
+    const touch = { kind, action: value.action, pointerId: 0, x: coord('x'), y: coord('y') };
+    if (value.viewportWidth === undefined && value.viewportHeight === undefined) return touch;
+    const viewportWidth = coord('viewportWidth'), viewportHeight = coord('viewportHeight');
+    if (viewportWidth < 2 || viewportHeight < 2 || touch.x >= viewportWidth || touch.y >= viewportHeight) {
+      throw new Error(diagnostic('webrtc.e92fb0e920'));
+    }
+    return { ...touch, viewportWidth, viewportHeight };
   }
   if (kind === 'key') {
     if (!Number.isInteger(value.keyCode) || value.keyCode < 1 || value.keyCode > 300) throw new Error(diagnostic('webrtc.ee172faa9c'));

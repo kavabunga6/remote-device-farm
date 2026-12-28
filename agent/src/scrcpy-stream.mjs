@@ -1,8 +1,8 @@
 import { diagnostic } from './diagnostics.mjs';
 import {
-  DEFAULT_SCRCPY_FPS, RESET_VIDEO_CONTROL_MESSAGE, scrcpyDisplayFps, scrcpyServerArgs,
+  DEFAULT_SCRCPY_FPS, RESET_VIDEO_CONTROL_MESSAGE, scrcpyDisplayInfo, scrcpyServerArgs, scrcpyControlArgs,
   SocketReader, parseMediaHeader, parseAudioCodecHeader, encodeTouchEvent, encodeKeyPress,
-  encodeTextInput, connectPort, within, connectVideoPortWithHandshake,
+  encodeLiveText, connectPort, within, connectVideoPortWithHandshake,
 } from './scrcpy-protocol.mjs';
 import { spawn } from 'node:child_process';
 import { access } from 'node:fs/promises';
@@ -11,22 +11,24 @@ import { EmulatorTouchController } from './emulator-touch.mjs';
 import { TouchGeometryCache, parseTouchGeometryChange } from './touch-geometry.mjs';
 
 const KEYFRAME_PROBE_TIMEOUT_MS = 4000;
+const PASTE_RECEIPT_BYTES = 9;
+const PASTE_TIMEOUT_MS = 800;
 export const isManagedEmulatorSerial = serial => /^rdf-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:5555$/.test(serial);
 
-async function detectScrcpyFps(adb, serial, signal) {
+async function detectScrcpyDisplay(adb, serial, signal) {
   for (const command of [['shell', 'cmd', 'display', 'get-displays'], ['shell', 'dumpsys', 'display']]) {
     signal?.throwIfAborted();
     const result = await adb.run(serial, command, { timeoutMs: 2000, maxOutputBytes: 512 * 1024, signal }).catch(() => null);
     if (result?.exitCode !== 0) continue;
-    const fps = scrcpyDisplayFps(result.stdout);
-    if (fps != null) return fps;
+    const display = scrcpyDisplayInfo(result.stdout);
+    if (display) return display;
   }
-  return DEFAULT_SCRCPY_FPS;
+  return { fps: DEFAULT_SCRCPY_FPS };
 }
 
 export class ScrcpyStream {
   constructor({ sessionId, serial, adb, serverPath, emit, canEmitVideo = () => true, rawVideo = false,
-    audioEnabled = false, audioCodec = 'opus', audioOnly = false, maxFps, onFailure, onAudioFailure, createProcess = spawn,
+    audioEnabled = false, audioCodec = 'opus', audioOnly = false, controlOnly = false, maxFps, streamMaxSize, predictSd = false, onFailure, onAudioFailure, createProcess = spawn,
     createEmulatorTouch = options => new EmulatorTouchController(options),
     maxInputAgeMs = 500, now = Date.now }) {
     this.sessionId = sessionId;
@@ -38,8 +40,12 @@ export class ScrcpyStream {
     this.canEmitVideo = canEmitVideo;
     this.audioEnabled = audioEnabled;
     this.audioCodec = audioCodec;
+    if (controlOnly && (audioOnly || audioEnabled)) throw new Error(diagnostic('native.rtc.input'));
+    this.controlOnly = controlOnly;
     this.audioOnly = audioOnly;
     this.maxFps = maxFps;
+    this.streamMaxSize = streamMaxSize;
+    this.predictSd = predictSd;
     this.createProcess = createProcess;
     this.closed = false;
     this.videoConfig = null;
@@ -71,8 +77,11 @@ export class ScrcpyStream {
   async start({ signal } = {}) {
     await access(this.serverPath);
     await this.adb.connect(this.serial, { signal });
-    if (!this.audioOnly) {
-      this.maxFps ??= await detectScrcpyFps(this.adb, this.serial, signal);
+    let display;
+    if (!this.audioOnly && !this.controlOnly) {
+      // Reuse the refresh probe. A forced 60 FPS retry must keep its FPS cap.
+      if (this.maxFps == null || this.predictSd) display = await detectScrcpyDisplay(this.adb, this.serial, signal);
+      this.maxFps ??= display.fps;
       signal?.throwIfAborted();
       void this.startNativeTouch();
     }
@@ -85,25 +94,32 @@ export class ScrcpyStream {
     const socketName = `localabstract:scrcpy_${this.scid.toString(16).padStart(8, '0')}`;
     const forwarded = await this.adb.run(this.serial, ['forward', 'tcp:0', socketName], { timeoutMs: 10000 });
     if (forwarded.exitCode !== 0) throw new Error(forwarded.stderr || diagnostic('scrcpy.ce97c9716d'));
-    this.port = Number(forwarded.stdout.trim());
-    if (!Number.isInteger(this.port) || this.port < 1 || this.port > 65535) throw new Error(diagnostic('scrcpy.7ff723e956'));
+    const port = Number(forwarded.stdout.trim());
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(diagnostic('scrcpy.7ff723e956'));
+    this.port = port;
     signal?.throwIfAborted();
-    const args = scrcpyServerArgs(this.serial, this.deviceServerPath, this.scid, this.audioCodec, this.audioOnly, this.maxFps);
+    const args = this.controlOnly ? scrcpyControlArgs(this.serial, this.deviceServerPath, this.scid) :
+      scrcpyServerArgs(this.serial, this.deviceServerPath, this.scid, this.audioCodec, this.audioOnly,
+        this.maxFps, this.streamMaxSize, this.predictSd ? display : undefined);
     this.launchServer(args);
     try {
-      const video = await connectVideoPortWithHandshake(this.port);
+      const first = await connectVideoPortWithHandshake(this.port, this.controlOnly ? 3000 : undefined);
+      if (this.controlOnly) {
+        this.bindControl(first.socket, first.reader);
+        signal?.throwIfAborted();
+        if (!this.hasControl()) throw new Error(diagnostic('scrcpy.23c4ccb179'));
+        return;
+      }
       let audioReader;
       if (this.audioOnly) {
-        this.audioSocket = video.socket;
-        audioReader = video.reader;
+        this.audioSocket = first.socket;
+        audioReader = first.reader;
       } else {
-        this.videoSocket = video.socket;
+        this.videoSocket = first.socket;
         this.audioSocket = await connectPort(this.port);
         // Forward mode accepts video, audio and control in this order.
-        this.controlSocket = await connectPort(this.port);
-        this.controlSocket.once('error', error => this.fail(error));
-        this.controlSocket.once('close', () => this.fail(new Error(diagnostic('scrcpy.385c12e8ca'))));
-        const videoReader = video.reader;
+        this.bindControl(await connectPort(this.port));
+        const videoReader = first.reader;
         audioReader = new SocketReader(this.audioSocket);
         const videoCodec = (await within(videoReader.read(4), 10000, 'scrcpy video header')).toString('ascii');
         if (videoCodec !== 'h264') throw new Error(diagnostic('scrcpy.a5c4b439f4', { p0: videoCodec }));
@@ -145,6 +161,16 @@ export class ScrcpyStream {
       await this.close();
       throw failure;
     }
+  }
+
+  bindControl(socket, reader = new SocketReader(socket)) {
+    this.controlSocket = socket;
+    // Clipboard autosync is off. Only one fixed-size receipt is expected.
+    reader.maxBufferBytes = PASTE_RECEIPT_BYTES;
+    this.controlReader = reader;
+    this.pasteSequence = 0n;
+    socket.once('error', error => this.fail(error));
+    socket.once('close', () => this.fail(new Error(diagnostic('scrcpy.385c12e8ca'))));
   }
 
   launchServer(args) {
@@ -259,9 +285,46 @@ export class ScrcpyStream {
 
   input(params, epoch = this.inputEpoch) {
     this.assertInputEpoch(epoch);
+    const pending = this.nativeTouch?.pendingTouches?.();
+    if (pending) return pending.then(() => {
+      this.assertInputEpoch(epoch);
+      if (this.now() >= params.inputDeadline) {
+        throw Object.assign(new Error(diagnostic('scrcpy.3f260c8735')), { code: 'INPUT_EXPIRED' });
+      }
+      return this.writeKeyboard(params);
+    });
+    return this.writeKeyboard(params);
+  }
+
+  writeKeyboard(params) {
     if (params?.kind === 'key') return this.writeControl(encodeKeyPress(params.keyCode));
-    if (params?.kind === 'text') return this.writeControl(encodeTextInput(params.text));
-    throw new Error(diagnostic('scrcpy.016a811270'));
+    if (params?.kind !== 'text') throw new Error(diagnostic('scrcpy.016a811270'));
+    const sequence = (this.pasteSequence ?? 0n) + 1n;
+    const message = encodeLiveText(params.text, sequence);
+    if (message[0] !== 9) return this.writeControl(message);
+    if (!this.controlReader) throw new Error(diagnostic('scrcpy.23c4ccb179'));
+    if (this.pastePending) throw new Error(diagnostic('scrcpy.9f978ba98b'));
+    this.pasteSequence = sequence;
+    this.writeControl(message);
+    return this.confirmPaste(sequence);
+  }
+
+  async confirmPaste(sequence) {
+    // The device has dispatched KEYCODE_PASTE. The app can consume the clip
+    // later, so InputText starts its guard interval only after this receipt.
+    this.pastePending = true;
+    try {
+      const ack = await within(this.controlReader.read(PASTE_RECEIPT_BYTES), PASTE_TIMEOUT_MS, 'scrcpy paste');
+      if (ack[0] !== 1 || ack.readBigUInt64BE(1) !== sequence) throw new Error(diagnostic('scrcpy.pasteAck'));
+      return { ok: true };
+    } catch (error) {
+      // Retire this socket. A late reply cannot confirm another key, and
+      // the original paste may have succeeded so it must never be replayed.
+      this.controlSocket.destroy();
+      throw error;
+    } finally {
+      this.pastePending = false;
+    }
   }
 
   observeDisplayOutput(data, channel) {
@@ -292,6 +355,13 @@ export class ScrcpyStream {
       await touch.prepare();
       const geometry = await this.touchGeometry.get();
       if (this.closed) { await touch.close(); return; }
+      // A pure touchscreen event via the existing control socket avoids
+      // triggering stylus handwriting on a virtual pen/finger digitizer.
+      if (geometry.combinedStylus) {
+        this.nativeTouch = null;
+        await touch.close();
+        return;
+      }
       touch.setGeometry(geometry);
       if (!touch.isAvailable()) throw new Error(diagnostic('scrcpy.2bdd7d7849'));
       this.nativeTouchReady = true;
@@ -342,7 +412,8 @@ export class ScrcpyStream {
   touch(params) {
     this.assertInputEpoch();
     if (!this.hasControl()) throw new Error(diagnostic('scrcpy.23c4ccb179'));
-    const { width, height } = this.videoConfig || {};
+    // Without video, scrcpy injects logical display coordinates directly.
+    const { width, height } = this.controlOnly ? params : this.videoConfig || {};
     const message = encodeTouchEvent(params, width, height);
     const pointerId = params.pointerId ?? 0;
     if (params.action === 'down' && this.activePointers.has(pointerId)) throw new Error(diagnostic('scrcpy.67df11dd32'));
@@ -396,7 +467,7 @@ export class ScrcpyStream {
 
   requestKeyframe(probe = false) {
     const now = Date.now();
-    if (this.closed || !this.controlSocket || this.controlSocket.destroyed || now - this.lastVideoResetAt < 1000) return false;
+    if (this.closed || this.controlOnly || !this.controlSocket || this.controlSocket.destroyed || now - this.lastVideoResetAt < 1000) return false;
     this.controlSocket.write(RESET_VIDEO_CONTROL_MESSAGE);
     this.lastVideoResetAt = now;
     if (probe && !this.keyframeProbe) {

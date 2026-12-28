@@ -17,8 +17,12 @@ export function canSelectScrcpy(access: Access): boolean {
 
 export type AccessNeed = 'view' | 'control';
 
-// Keep the real host ID for internal stream routing; grant holders receive only `session`.
-export type AccessResult = { session: Session; hostId: string; access: Access; grantId: string | null; grantExpiresAt: number | null };
+// Keep capture settings and the real host ID internal. Grant holders receive only `session`.
+export type AccessResult = { session: Session; hostId: string; streamMaxSize?: number; access: Access; grantId: string | null; grantExpiresAt: number | null };
+
+function captureRoute(session: Session) {
+  return { hostId: session.hostId, streamMaxSize: session.launchOptions?.streamMaxSize };
+}
 
 const sharedAccessSeen = new Map<string, number>();
 
@@ -51,7 +55,7 @@ export async function accessibleSession(
   assertPermission(auth.user, need === 'view' ? 'sessions.view' : 'sessions.control');
   try {
     const session = await server.ownedSession(id, auth, active);
-    return { session, hostId: session.hostId, access: session.ownerId === auth.user.id ? 'owner' : 'admin', grantId: null, grantExpiresAt: null };
+    return { session, ...captureRoute(session), access: session.ownerId === auth.user.id ? 'owner' : 'admin', grantId: null, grantExpiresAt: null };
   } catch (error) {
     if (!(error instanceof ApiError) || error.status !== 404) throw error;
   }
@@ -61,7 +65,7 @@ export async function accessibleSession(
       const session = withDeadlines(sessionJson(result.rows[0]), server.policy, server.hub);
       if (active) assertAndroidLease(session);
       if (shouldRecordAdminAccess(auth.user.id, id, Date.now(), sharedAccessSeen)) await recordAuditEvent(server.pool, { action: 'session.admin_access', actor: auth.user, targetType: 'session', targetId: id });
-      return { session, hostId: session.hostId, access: 'view', grantId: null, grantExpiresAt: null };
+      return { session, ...captureRoute(session), access: 'view', grantId: null, grantExpiresAt: null };
     }
   }
   const notFound = () => new ApiError(404, 'not_found', uiMessage('ui.0969eab86273', {}, 'en'));
@@ -86,7 +90,7 @@ export async function accessibleSession(
       action: 'session.shared_access', actor: auth.user, targetType: 'session', targetId: session.id,
     }).catch(() => console.error(diagnostic('session-access.57acf9a777')));
   }
-  return { session, hostId: privateSession.hostId, access, grantId: row.id, grantExpiresAt: new Date(String(row.expires_at)).getTime() };
+  return { session, ...captureRoute(privateSession), access, grantId: row.id, grantExpiresAt: new Date(String(row.expires_at)).getTime() };
 }
 
 export type StreamAction = 'keyframe' | 'input' | 'ignore' | 'reject';

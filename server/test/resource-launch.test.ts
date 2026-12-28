@@ -35,9 +35,9 @@ async function fixture() {
   for (const host of ['a-default', 'z-allowed']) for (let slot = 0; slot < 8; slot++) await db.query('INSERT INTO host_slots(host_id,slot_index) VALUES($1,$2)', [host, slot]);
   let role = 'user';
   const auth = { authenticate: async () => ({ user: { id: OWNER, username: 'qa', role }, via: 'cookie' }) } as unknown as AuthService;
-  const launches: Array<{ host: string; id: string; profile: Record<string, unknown> }> = [];
-  const hub = { hasAgent: () => true, supportsNodePolicy: () => true, onSessionClosed: () => {}, command: async (host: string, id: string, action: string, params: { profile: Record<string, unknown> }) => {
-    if (action === 'start') { launches.push({ host, id, profile: params.profile }); return new Promise(() => {}); }
+  const launches: Array<{ host: string; id: string; profile: Record<string, unknown>; streamMaxSize?: number }> = [];
+  const hub = { hasAgent: () => true, supportsNodePolicy: () => true, onSessionClosed: () => {}, command: async (host: string, id: string, action: string, params: { profile: Record<string, unknown>; streamMaxSize?: number }) => {
+    if (action === 'start') { launches.push({ host, id, ...params }); return new Promise(() => {}); }
     return {};
   } } as unknown as AgentHub;
   const config = { maxSessionsPerUser: 0, queueTtlMinutes: 30, idleTimeoutMinutes: 0, maxSessionHours: 0 } as Config;
@@ -61,12 +61,15 @@ const start = { hostId: 'a-default', profileId: 'test-profile' };
 test('session resources override actual launch limits, preserve profile defaults, and survive later profile edits', async () => {
   const f = await fixture();
   try {
-    const response = await f.request('sessions', { ...start, launchOptions: reduced });
+    const response = await f.request('sessions', { ...start, launchOptions: { ...reduced, streamMaxSize: 0 } });
     assert.equal(response.status, 202, await response.clone().text());
     const session = (await response.json()).session;
     assert.deepEqual(selected(session.launchOptions), reduced);
     assert.deepEqual(selected(f.launches[0]!.profile), reduced);
     assert.equal(session.launchMemoryMb, reduced.memoryMb);
+    assert.equal(session.launchOptions.streamMaxSize, 0);
+    assert.equal(f.launches[0]!.streamMaxSize, 0);
+    assert.ok(!('streamMaxSize' in f.launches[0]!.profile));
     const profile = (await f.db.query("SELECT cpu,memory_mb,guest_cores,guest_memory_mb FROM profiles WHERE id='test-profile'")).rows[0];
     assert.deepEqual(profile, { cpu: 4, memory_mb: 6144, guest_cores: 2, guest_memory_mb: 2048 });
     const occupied = (await f.db.query('SELECT count(*)::integer AS n FROM host_slots WHERE session_id IS NOT NULL')).rows[0]?.n;
@@ -78,6 +81,7 @@ test('session resources override actual launch limits, preserve profile defaults
       [{ guestCores: 5 }, 'resources_out_of_range', 409],
       [{ guestMemoryMb: 6144 }, 'resources_out_of_range', 409],
       [{ cpu: '2' }, 'invalid_launch_options', 400],
+      [{ streamMaxSize: '0' }, 'invalid_launch_options', 400],
     ] as const) {
       for (const path of ['sessions', 'queue']) {
         const rejected = await f.request(path, { ...start, launchOptions });
@@ -117,12 +121,15 @@ test('administrators may raise per-session limits but every launch still fits it
 test('queued resources are frozen at enqueue, including image defaults, and rechecked before allocation', async () => {
   const f = await fixture();
   try {
-    const queued = await f.request('queue', { profileId: start.profileId, launchOptions: reduced });
+    const queued = await f.request('queue', { profileId: start.profileId, launchOptions: { ...reduced, streamMaxSize: 2400 } });
     assert.equal(queued.status, 201); const entry = await queued.json();
     assert.deepEqual(selected(entry.launchOptions), reduced);
+    assert.equal(entry.launchOptions.streamMaxSize, 2400);
     await f.db.query("UPDATE profiles SET guest_cores=4,guest_memory_mb=4096 WHERE id='test-profile'");
     await f.dispatch();
     assert.equal(f.launches[0]?.id, entry.id); assert.deepEqual(selected(f.launches[0]!.profile), reduced);
+    assert.equal(f.launches[0]?.streamMaxSize, 2400);
+    assert.ok(!('streamMaxSize' in f.launches[0]!.profile));
     assert.equal(f.launches[0]?.host, 'a-default', 'admission uses the smaller selected allocation');
     await f.db.query("UPDATE profiles SET guest_cores=NULL,guest_memory_mb=NULL WHERE id='test-profile'");
     const imageQueued = await f.request('queue', { profileId: start.profileId });
@@ -131,6 +138,7 @@ test('queued resources are frozen at enqueue, including image defaults, and rech
     await f.db.query("UPDATE profiles SET guest_cores=4,guest_memory_mb=4096 WHERE id='test-profile'");
     await f.dispatch();
     assert.equal(f.launches[1]?.id, imageEntry.id);
+    assert.ok(!('streamMaxSize' in f.launches[1]!));
     assert.deepEqual(selected(f.launches[1]!.profile), { cpu: 4, memoryMb: 6144, guestCores: null, guestMemoryMb: null });
     const capped = await f.request('queue', { profileId: start.profileId, launchOptions: reduced });
     assert.equal(capped.status, 201); const cappedEntry = await capped.json();

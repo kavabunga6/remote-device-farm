@@ -5974,6 +5974,13 @@ components:
       type: string
       pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$'
       description: Restore only by explicit name on a saved session. Mutually exclusive with Quick Boot.
+    StreamMaxSize:
+      type: integer
+      enum: [ 0, 720, 960, 1280, 1600, 1920, 2400 ]
+      description: Android emulator stream limit in pixels on the longer side. Omit for automatic sizing.
+        Zero requests native resolution. The NVENC capture path caps the longer side at 2400 pixels
+        and each frame at 2592000 pixels, even for native resolution. The setting is retained for saved
+        sessions and does not change the Android display resolution or DPI.
     LaunchOptions:
       type: object
       additionalProperties: false
@@ -5996,6 +6003,8 @@ components:
             agent advertising androidHardwareModels. Omit both model and display to use the profile defaults.
         display:
           $ref: "#/components/schemas/AndroidDisplay"
+        streamMaxSize:
+          $ref: "#/components/schemas/StreamMaxSize"
         privileged:
           type: boolean
           description: Agent support for this mode is not yet implemented; the API field alone does not enable it. A
@@ -6892,6 +6901,8 @@ components:
     postSessionsByidRotateResponseSessionLaunchOptions:
       type: object
       properties:
+        streamMaxSize:
+          $ref: "#/components/schemas/StreamMaxSize"
         quickBoot: { type: boolean }
         snapshots: { type: boolean }
         snapshot:
@@ -7036,7 +7047,17 @@ components:
               pattern: '^[^\r\n\u0000]*$'
         - type: object
           required: [ kind, action, pointerId, x, y ]
+          description: Optionally send both dimensions of the video frame used for this touch.
+            The zero-based coordinates must be strictly inside that frame.
+          oneOf:
+            - required: [ viewportWidth, viewportHeight ]
+            - not:
+                anyOf:
+                  - required: [ viewportWidth ]
+                  - required: [ viewportHeight ]
           properties:
+            viewportWidth: { type: integer, minimum: 2, maximum: 8192 }
+            viewportHeight: { type: integer, minimum: 2, maximum: 8192 }
             kind:
               type: string
               enum: [ touch ]

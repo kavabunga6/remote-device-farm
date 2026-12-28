@@ -18,9 +18,9 @@ import { EnvTools } from './env-tools.mjs';
 import { AppTransfers, recoverUploadDirectories } from './app-transfer.mjs';
 import { tmpdir } from 'node:os';
 import { ManagedAppium, assertAppiumAndroid } from './managed-appium.mjs';
-import { ScrcpyStream, StreamManager } from './scrcpy.mjs';
+import { StreamManager } from './scrcpy.mjs';
 import { encodeVideoFrame, legacyVideoJson, VIDEO_PROTOCOL } from './video-wire.mjs';
-import { NativeEmulatorStream } from './emulator-native-stream.mjs';
+import { emulatorStreamFactories } from './emulator-streams.mjs';
 import { AndroidAudioStream } from './android-audio.mjs';
 import { dispatchCommand, dispatchNodeAction } from './command-dispatch.mjs';
 import { SlotReservations } from './capacity.mjs';
@@ -56,10 +56,9 @@ let closing = false;
 const streams = new StreamManager({
   adb,
   serverPath: config.scrcpyServerPath,
-  createScrcpyStream: options => new ScrcpyStream({ ...options, rawVideo: true }),
+  ...emulatorStreamFactories(config, sessionId => emulator.sessions.get(sessionId)),
   screenshotIntervalMs: config.streamIntervalMs,
   onScreenshots: sessionId => rtc?.invalidateSessionVideo(sessionId),
-  createNativeStream: config.emulatorStream === 'native' ? options => new NativeEmulatorStream({ ...options, rawVideo: true }) : null,
   createNativeAudioStream: options => new AndroidAudioStream({ ...options, adb, serverPath: config.scrcpyServerPath }),
   canEmitVideo: sessionId => rtc?.hasPeers(sessionId) || (relayMedia.get(sessionId) !== false && socket?.readyState === WebSocket.OPEN && socket.bufferedAmount < 256 * 1024),
   emit: (event) => { rtc?.publish(event); send(event); },
@@ -251,8 +250,8 @@ async function dispatchInput(message) {
   const meta = message.input || { epoch: randomUUID(), seq: 1, deadline: Date.now() + INPUT_MAX_AGE_MS };
   if (ephemeral) inputGate.open(message.sessionId, meta.epoch);
   try {
-    return await inputGate.dispatch(message.sessionId, meta, message.params, assertInputFresh => {
-      const guarded = { ...message, params: { ...message.params, inputDeadline: meta.deadline } };
+    return await inputGate.dispatch(message.sessionId, meta, message.params, (assertInputFresh, params) => {
+      const guarded = { ...message, params: { ...params, inputDeadline: meta.deadline } };
       return dispatchCommand(guarded, {
         command: () => command(guarded), withSessionLock, registry, streams, validateSessionId: validSessionId, assertInputFresh,
       });

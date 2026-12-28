@@ -1,4 +1,5 @@
 import { sameDisk } from '../virtual-disk.mjs';
+import { bindSessionVideo } from './android-ops.mjs';
 import { redactDiagnostic } from '../session-diagnostics.mjs';
 import { agentMessage } from '../messages.mjs';
 // Routes agent commands to the provider that owns the session. This is the only place that knows several
@@ -40,6 +41,7 @@ export class ProviderRegistry {
           (existing.kind === 'emulator' && !sameDisk(current.virtualDevice, params?.profile?.virtualDevice))) {
         throw Object.assign(new Error(agentMessage('agent.5c9e04a77662')), { code: 'device_session_conflict' });
       }
+      if (existing.platform === 'android') bindSessionVideo(current, params);
       return existing.describe(current);
     }
     return this.get(params?.kind ?? this.defaultKind).start(sessionId, params, options);

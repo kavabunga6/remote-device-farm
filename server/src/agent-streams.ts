@@ -1,3 +1,4 @@
+import { streamOptions } from './launch-options.js';
 import { diagnostic } from './diagnostics.js';
 import { uiMessage } from './messages.js';
 import WebSocket from 'ws';
@@ -22,14 +23,14 @@ export class AgentStreams {
   private readonly inputViewers = new WeakMap<WebSocket, { epoch: string; sequence: number; clockOffset: number; active: boolean }>();
   private readonly streamStopTimers = new Map<string, NodeJS.Timeout>();
   private readonly viewerDrainPolls = new WeakMap<WebSocket, NodeJS.Timeout>();
-  private readonly sessionHosts = new Map<string, string>();
+  private readonly capture = new Map<string, { hostId: string; streamMaxSize?: number }>();
   private stopped = false;
   constructor(private readonly transport: StreamCommands) {}
 
   setViewerTransport(viewer: WebSocket, transport: 'webrtc' | 'websocket'): void {
     this.viewerTransports.set(viewer, transport);
     for (const [sessionId, viewers] of this.viewers) if (viewers.has(viewer)) {
-      const hostId = this.sessionHosts.get(sessionId);
+      const hostId = this.capture.get(sessionId)?.hostId;
       if (hostId) this.refreshStream(sessionId, hostId);
       break;
     }
@@ -72,7 +73,7 @@ export class AgentStreams {
     }
   }
 
-  addViewer(sessionId: string, hostId: string, socket: WebSocket, inputReady?: { inputEpoch: string; serverTime: number; inputMaxAgeMs: number }, scrcpy = false): void {
+  addViewer(sessionId: string, hostId: string, socket: WebSocket, inputReady?: { inputEpoch: string; serverTime: number; inputMaxAgeMs: number }, scrcpy = false, streamMaxSize?: number): void {
     let set = this.viewers.get(sessionId);
     let viewerCount = 0;
     for (const viewers of this.viewers.values()) viewerCount += viewers.size;
@@ -85,7 +86,7 @@ export class AgentStreams {
     if (stopping) { clearTimeout(stopping); this.streamStopTimers.delete(sessionId); }
     if (!set) { set = new Set(); this.viewers.set(sessionId, set); }
     set.add(socket);
-    this.sessionHosts.set(sessionId, hostId);
+    this.capture.set(sessionId, { hostId, streamMaxSize });
     this.viewersWaitingForKeyframe.add(socket);
     socket.send(JSON.stringify({ type: 'ready', sessionId, ...inputReady }));
     this.refreshStream(sessionId, hostId, Boolean(inputReady && scrcpy));
@@ -98,7 +99,8 @@ export class AgentStreams {
         this.viewers.delete(sessionId);
         this.streamStarts.delete(sessionId);
         this.lastKeyframeRequest.delete(sessionId);
-        if (this.transport.hasAgent(hostId)) void this.transport.command(hostId, sessionId, 'stream-start', { relayMedia: false }).catch(() => {});
+        this.capture.delete(sessionId);
+        if (this.transport.hasAgent(hostId)) void this.transport.command(hostId, sessionId, 'stream-start', { relayMedia: false, ...streamOptions(streamMaxSize) }).catch(() => {});
         const timer = setTimeout(() => {
           this.streamStopTimers.delete(sessionId);
           if (!this.viewers.get(sessionId)?.size && this.transport.hasAgent(hostId)) void this.transport.command(hostId, sessionId, 'stream-stop', {}).catch(() => {});
@@ -149,7 +151,7 @@ export class AgentStreams {
     const relayMedia = sockets.some(viewer => viewer.readyState === WebSocket.OPEN && this.viewerTransports.get(viewer) !== 'webrtc');
     const binary = relayMedia && sockets.some(viewer => viewer.protocol === VIDEO_PROTOCOL && viewer.readyState === WebSocket.OPEN);
     void this.transport.command(hostId, sessionId, 'stream-start',
-      { relayMedia, ...(scrcpy ? { source: 'scrcpy' } : {}), ...(binary ? { videoTransport: VIDEO_PROTOCOL } : {}) }).catch(() => {
+      { relayMedia, ...streamOptions(this.capture.get(sessionId)?.streamMaxSize), ...(scrcpy ? { source: 'scrcpy' } : {}), ...(binary ? { videoTransport: VIDEO_PROTOCOL } : {}) }).catch(() => {
       if (this.stopped || this.streamStarts.get(sessionId) !== demand) return;
       for (const viewer of sockets) {
         if (this.streamStarts.get(sessionId) === demand && this.viewers.get(sessionId) === viewers && viewers?.has(viewer) &&
@@ -195,7 +197,7 @@ export class AgentStreams {
     this.streamStarts.delete(sessionId);
     const stopping = this.streamStopTimers.get(sessionId);
     if (stopping) { clearTimeout(stopping); this.streamStopTimers.delete(sessionId); }
-    this.sessionHosts.delete(sessionId); this.lastKeyframeRequest.delete(sessionId);
+    this.capture.delete(sessionId); this.lastKeyframeRequest.delete(sessionId);
     const viewers = this.viewers.get(sessionId); this.viewers.delete(sessionId);
     for (const viewer of viewers || []) { this.clearViewerDrainPoll(viewer); viewer.close(4001, 'session ended'); }
   }
@@ -204,7 +206,7 @@ export class AgentStreams {
     for (const timer of this.streamStopTimers.values()) clearTimeout(timer);
     this.streamStopTimers.clear();
     const sockets = [...this.viewers.values()].flatMap(viewers => [...viewers]);
-    this.viewers.clear(); this.sessionHosts.clear(); this.lastKeyframeRequest.clear();
+    this.viewers.clear(); this.capture.clear(); this.lastKeyframeRequest.clear();
     this.streamStarts.clear();
     for (const viewer of sockets) { this.clearViewerDrainPoll(viewer); viewer.terminate(); }
   }

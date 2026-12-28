@@ -238,9 +238,11 @@ if [[ "$gpu" == nvidia ]]; then start_nvidia_xorg; fi
 address=$(ip -4 -o addr show dev eth0 2>/dev/null | sed -n 's/.* inet \([0-9.]*\)\/.*/\1/p' | head -n 1)
 [[ -n "$address" ]] || fail "the management interface eth0 has no IPv4 address"
 
+source /usr/local/lib/rdf-video.sh
+configure_video "$gpu" /usr/local/lib/rdf-vp9 /usr/lib/x86_64-linux-gnu /proc/net/if_inet6 "$SDK/emulator"
 emulator_args=(
   -avd rdf -no-window -no-boot-anim -no-metrics -no-direct-adb
-  -ports 5556,5557 -grpc 8555 -gpu "$gpu_mode"
+  -ports 5556,5557 -grpc 8555 -gpu "$gpu_mode" "${video_args[@]}"
   -memory "$ram" -cores "$cores" -partition-size "$data" "${sd_args[@]}"
   -append-userspace-opt androidboot.verifiedbootstate=orange
   -append-userspace-opt "androidboot.qemu.adb.pubkey=$key"
@@ -251,12 +253,14 @@ if [[ "${RDF_PERSISTENCE:-}" == avd-v1 ]]; then prepare_snapshots; fi
 # The gate remains a supervised child while Android starts; if the emulator or
 # Xorg exits, wait -n below runs cleanup and cancels the probe immediately. After
 # a valid AUTH challenge it execs socat, so the same PID owns the transport.
+# ADB and gRPC split short messages across writes. Avoid waiting for the
+# delayed TCP acknowledgement of a header before forwarding the payload.
 /usr/local/bin/rdf-adb-auth-gate 5557 300 -- \
-  socat "TCP-LISTEN:5555,bind=$address,reuseaddr,fork" TCP:127.0.0.1:5557 & pids+=($!)
-socat "TCP-LISTEN:8554,bind=$address,reuseaddr,fork" TCP:127.0.0.1:8555 & pids+=($!)
+  socat "TCP-LISTEN:5555,bind=$address,reuseaddr,fork,nodelay" TCP:127.0.0.1:5557,nodelay & pids+=($!)
+socat "TCP-LISTEN:8554,bind=$address,reuseaddr,fork,nodelay" TCP:127.0.0.1:8555,nodelay & pids+=($!)
 
 echo "rdf-emulator: $rel as $device ${width}x${height}@${density}, ${ram} MiB, ${cores} cores, GPU $gpu"
-"$EMULATOR" "${emulator_args[@]}" "${boot_args[@]}" &
+env "${emulator_env[@]}" "$EMULATOR" "${emulator_args[@]}" "${boot_args[@]}" &
 emulator_pid=$!
 
 set +e

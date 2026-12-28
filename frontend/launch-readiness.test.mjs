@@ -65,6 +65,31 @@ test('display edits use untouched profile fields, reject invalid drafts and rese
   assert.ok(parseLaunchDraft({ model: 'phone-qhd', dpi: '320' }, defaults).error);
 });
 
+test('stream sizes are independent of Android geometry, and only explicit choices reach launch options', () => {
+  const defaults = Object.freeze({ width: 1080, height: 2400, dpi: 420 });
+  const p = Object.freeze(profile({ resolution: '1080x2400', displayDefaults: defaults }));
+  const allowed = [0, 720, 960, 1280, 1600, 1920, 2400].map(String);
+  const variants = [undefined, '', ...allowed, ...allowed.flatMap(s => [String(+s - 1), String(+s + 1), '0' + s]),
+    ' 720', '1e3', '720px', '720.0', 'NaN', 'Infinity', null, false, 0];
+  for (const streamMaxSize of variants) for (const dpi of [undefined, '440']) {
+    const draft = Object.freeze({ streamMaxSize, dpi });
+    const parsed = parseLaunchDraft(draft, defaults);
+    const auto = streamMaxSize === undefined || streamMaxSize === '';
+    assert.equal(hasLaunchDraftChanges(p, draft), !auto || dpi !== undefined);
+    if (!auto && !allowed.includes(streamMaxSize)) {
+      assert.equal(parsed.field, 'streamMaxSize');
+      assert.ok(parsed.error);
+      assert.equal(Object.hasOwn(parsed.options, 'streamMaxSize'), false);
+      continue;
+    }
+    const size = auto ? {} : { streamMaxSize: Number(streamMaxSize) };
+    const display = dpi ? { display: { ...defaults, dpi: 440 } } : {};
+    assert.deepEqual(parsed, { error: '', options: { ...size, ...display } });
+    assert.equal(effectiveLaunchProfile(p, parsed.options).resolution, p.resolution);
+    assert.deepEqual(parseLaunchDraft({ streamMaxSize }).options, size, 'profiles without Android geometry');
+  }
+});
+
 test('only custom displays require a compatible profile and a capable agent', () => {
   const p = profile({ displayDefaults: { width: 1080, height: 2400, dpi: 420 } });
   const options = { display: { width: 1440, height: 3200, dpi: 560 } };

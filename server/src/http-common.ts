@@ -240,6 +240,12 @@ export function parseProfile(input: Record<string, unknown>, options: { allowKee
   return { id, name, androidVersion, recommended, allowLaunchOverrides, image, cpu, memoryMb, guestMemoryMb, guestCores, diskGb, diskMaxGb, sdcardGb, sdcardMaxGb, emulatorParams, containerEnv, dockerOptions, imageFlavor, deviceType, imageTag, apiLevel, abi, deviceModel, resolution };
 }
 
+function validTouchAxis(coordinate: unknown, size: unknown, sized: boolean): boolean {
+  if (typeof coordinate !== 'number' || !Number.isInteger(coordinate) || coordinate < 0) return false;
+  if (!sized) return coordinate <= 8192;
+  return typeof size === 'number' && Number.isInteger(size) && size >= 2 && size <= 8192 && coordinate < size;
+}
+
 export function inputParams(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ApiError(400, 'invalid_input', uiMessage('ui.d8a2c836e52c', {}, 'en'));
   const input = value as Record<string, unknown>;
@@ -248,13 +254,16 @@ export function inputParams(value: unknown): Record<string, unknown> {
   if (kind === 'touch') {
     const action = input.action;
     const pointerId = Number(input.pointerId);
-    const x = Number(input.x), y = Number(input.y);
+    const { viewportWidth, viewportHeight } = input;
+    const sized = viewportWidth !== undefined || viewportHeight !== undefined;
+    // The viewport belongs to the displayed frame. A later resize may have
+    // changed the stream geometry before the agent processes this touch.
+    const x = sized ? input.x : Number(input.x), y = sized ? input.y : Number(input.y);
     if (!['down', 'move', 'up'].includes(String(action)) || pointerId !== 0 ||
-        !Number.isInteger(x) || x < 0 || x > 8192 ||
-        !Number.isInteger(y) || y < 0 || y > 8192) {
+        !validTouchAxis(x, viewportWidth, sized) || !validTouchAxis(y, viewportHeight, sized)) {
       throw new ApiError(400, 'invalid_input', uiMessage('ui.9dc840102f82', {}, 'en'));
     }
-    return { kind, action, pointerId, x, y };
+    return { kind, action, pointerId, x, y, ...(sized ? { viewportWidth, viewportHeight } : {}) };
   }
   if (kind === 'key') {
     const keyCode = Number(input.keyCode);

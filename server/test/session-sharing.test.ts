@@ -54,6 +54,7 @@ async function harness() {
   } } as unknown as AuthService;
   const closedListeners: Array<(id: string) => void> = [];
   const viewers: string[] = [];
+  const captureSizes: Array<number | undefined> = [];
   const hub = {
     hasAgent: (hostId: string) => { const hook = state.onHasAgent; state.onHasAgent = undefined; hook?.(); return hostId === 'host-1'; },
     openInput: async (_id: string, _host: string, socket: WebSocket) => {
@@ -63,7 +64,9 @@ async function harness() {
     addTunnel: (_id: string, _host: string, socket: WebSocket) => { assert.ok(socket.listenerCount('error') > 0); },
     input: async (_sessionId: string, hostId: string, _socket: unknown, _message: unknown, params: unknown) => { assert.equal(hostId, 'host-1'); commands.push({ action: 'input', params }); return {}; },
     setViewerTransport: () => {},
-    addViewer: (_sessionId: string, hostId: string) => { assert.equal(hostId, 'host-1'); viewers.push(hostId); },
+    addViewer: (_sessionId: string, hostId: string, _ws: WebSocket, _input: unknown, _scrcpy: boolean, streamMaxSize?: number) => {
+      assert.equal(hostId, 'host-1'); viewers.push(hostId); captureSizes.push(streamMaxSize);
+    },
     requestKeyframe: (_sessionId: string, hostId: string) => { assert.equal(hostId, 'host-1'); return true; },
     onSessionClosed: (listener: (id: string) => void) => {
       closedListeners.push(listener);
@@ -118,7 +121,7 @@ async function harness() {
     await new Promise<void>(resolve => server.close(() => resolve()));
     await pool.end();
   };
-  return { db, state, send, share, redeem, close, commands, viewers, port, closedListeners, app };
+  return { db, state, send, share, redeem, close, commands, viewers, captureSizes, port, closedListeners, app };
 }
 
 const audits = async (db: PGlite) => (await db.query('SELECT action,actor_user_id FROM audit_events ORDER BY id')).rows as Array<{ action: string; actor_user_id: string }>;
@@ -326,6 +329,26 @@ test('the session JSON hides owner data from grant holders and lists keep the se
     const list = await (await h.send('/api/sessions')).json() as { sessions: unknown[] };
     assert.equal(list.sessions.length, 0, 'the overview never lists shared sessions');
   } finally { await h.close(); }
+});
+
+test('a shared viewer cannot read or override the capture limit and audio reuses it', async () => {
+  const h = await harness();
+  let ws: WebSocket | undefined;
+  try {
+    await h.db.exec('ALTER TABLE sessions ADD COLUMN launch_options jsonb');
+    await h.db.query('UPDATE sessions SET launch_options=$1 WHERE id=$2', [{ streamMaxSize: 0 }, SID]);
+    const path = '/api/sessions/' + SID;
+    assert.equal((await h.send(path + '/audio', 'POST', { enabled: true, streamMaxSize: 720 })).status, 200);
+    assert.deepEqual(h.commands.find(c => c.action === 'audio')?.params, { enabled: true, streamMaxSize: 0 });
+    const { body } = await h.share('view');
+    h.state.actor = FRIEND;
+    assert.equal((await h.redeem(body.token)).status, 200);
+    const seen = await (await h.send(path)).json();
+    assert.ok(!('launchOptions' in seen.session) && !('streamMaxSize' in seen.session));
+    ws = new WebSocket('ws://127.0.0.1:' + h.port + path + '/stream?transport=webrtc&streamMaxSize=720');
+    await once(ws, 'message', { signal: AbortSignal.timeout(3000) });
+    assert.deepEqual(h.captureSizes, [0]);
+  } finally { ws?.terminate(); await h.close(); }
 });
 
 test('REST input needs a control grant and view-only grants are refused', async () => {

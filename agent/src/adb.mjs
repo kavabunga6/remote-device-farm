@@ -1,5 +1,6 @@
 import { diagnostic } from './diagnostics.mjs';
 import { agentMessage } from './messages.mjs';
+import { quoteDevice } from './env-tools.mjs';
 import { installApkSet } from './apk-sets.mjs';
 import { installApkFiles } from './apk-install.mjs';
 import { pushAndroidFile } from './android-upload.mjs';
@@ -221,11 +222,16 @@ export class AdbClient {
       argv = ['shell', 'input', 'keyevent', String(code)];
     } else if (kind === 'text') {
       if (typeof params.text !== 'string' || params.text.length > 1000 || /[\r\n\0]/.test(params.text)) throw new Error(diagnostic('adb.f4e60ac952'));
-      argv = ['shell', 'input', 'text', params.text.replaceAll(' ', '%s')];
+      // adb shell joins argv into a command interpreted on the device.
+      argv = ['shell', 'input', 'text', quoteDevice(params.text.replaceAll(' ', '%s'))];
     } else throw new Error(diagnostic('adb.2b3d96e2c5'));
     await this.connect(serial);
     const result = await this.run(serial, argv, { timeoutMs: 10000 });
-    if (result.exitCode !== 0) throw new Error(result.stderr || diagnostic('adb.9916c7162b'));
+    if (result.exitCode !== 0) {
+      // Android error messages sometimes contain the literal input argument.
+      if (kind === 'text') throw new Error(diagnostic('adb.9916c7162b'));
+      throw new Error(result.stderr || diagnostic('adb.9916c7162b'));
+    }
     return { ok: true };
   }
 

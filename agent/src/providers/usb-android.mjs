@@ -1,7 +1,7 @@
 import { agentMessage } from '../messages.mjs';
 import { probeAndroid, androidCapabilities } from './android-capabilities.mjs';
 import { PhysicalDeviceProvider } from './physical.mjs';
-import { androidOps } from './android-ops.mjs';
+import { androidOps, checkedStreamMaxSize } from './android-ops.mjs';
 
 // Starts with an alphanumeric: the serial reaches `adb -s` and the wipe script as an argument, and a USB device
 // chooses its own serial, so a leading '-' would be option injection.
@@ -74,6 +74,7 @@ export class UsbAndroidProvider extends PhysicalDeviceProvider {
   tunnelTarget(s) { return { deviceTcp: null, adbServer: 'shared', serial: s.serial }; }
 
   async start(sessionId, params, { signal } = {}) {
+    const streamMaxSize = checkedStreamMaxSize(params?.streamMaxSize);
     const wanted = params?.deviceSerial;
     if (wanted !== undefined && (typeof wanted !== 'string' || !SERIAL_RE.test(wanted))) throw new Error(agentMessage('agent.3d4b5f89dca1'));
     const usable = (d) => d.state === 'device' && this.deviceState(d.serial) === 'free';
@@ -84,7 +85,7 @@ export class UsbAndroidProvider extends PhysicalDeviceProvider {
     const details = await probeAndroid(this.adb, device.serial, this.capabilities, { signal });
     signal?.throwIfAborted();
     if (!await this.isPresent(device.serial)) throw new Error(agentMessage('agent.972c3683897a'));
-    await this.lease(sessionId, { serial: device.serial, model: device.model, details });
+    await this.lease(sessionId, { serial: device.serial, model: device.model, details, streamMaxSize });
     this.deviceDetails.set(device.serial, details);
     return { ...this.describe(this.sessions.get(sessionId)), model: device.model };
   }

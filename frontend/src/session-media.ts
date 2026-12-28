@@ -10,11 +10,13 @@ export type StreamMessage = {
   height?: number;
   rotation?: number;
   codec?: string;
+  encoder?: string;
   timestamp?: number;
   keyframe?: boolean;
   sampleRate?: number;
   channels?: number;
   nativeTouches?: boolean;
+  touchViewport?: boolean;
   inputEpoch?: string;
   serverTime?: number;
   inputMaxAgeMs?: number;

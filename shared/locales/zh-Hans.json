@@ -3909,5 +3909,10 @@
   "boot.keep": "最多可创建 5 个快照。停止会话时请保存会话，以便稍后从快照启动。",
   "boot.duplicate": "此快照名称已被使用。",
   "avd.bootInvalid": "请检查启动模式、会话保存设置和快照名称。",
-  "avd.snapshotFailed": "无法确认快照操作。请刷新列表并检查会话状态。"
+  "avd.snapshotFailed": "无法确认快照操作。请刷新列表并检查会话状态。",
+  "display.streamSize": "串流分辨率",
+  "display.streamNative": "原始分辨率",
+  "display.streamHint": "限制 scrcpy 和 NVENC 的画面长边像素数。画面越小，响应越快。Android 屏幕的分辨率和 DPI 保持不变。",
+  "display.streamNativeLimit": "NVENC 的画面长边最多为 2400 像素，每帧最多约 260 万像素。",
+  "display.streamInvalid": "请从列表中选择串流分辨率。"
 }

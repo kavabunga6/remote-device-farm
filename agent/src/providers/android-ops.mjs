@@ -1,6 +1,27 @@
 import { agentMessage } from '../messages.mjs';
 import { WebViews } from '../webviews.mjs';
 import { UiHierarchy } from '../ui-hierarchy.mjs';
+import { isStreamMaxSize } from '../stream-resolution.mjs';
+
+export function checkedStreamMaxSize(value) {
+  if (value !== undefined && !isStreamMaxSize(value)) throw new Error('invalid_stream_max_size');
+  return value;
+}
+
+// A fresh lease already owns its limit (including Auto). Only the first broker
+// command after process recovery re-establishes the missing in-memory setting.
+export function bindSessionVideo(session, params) {
+  const size = checkedStreamMaxSize(params?.streamMaxSize);
+  if (!Object.hasOwn(session, 'streamMaxSize')) session.streamMaxSize = size;
+  else if (size !== undefined && session.streamMaxSize !== size) {
+    throw Object.assign(new Error(agentMessage('agent.5c9e04a77662')), { code: 'device_session_conflict' });
+  }
+}
+
+function startVideo(streams, sessionId, session) {
+  return streams.start(sessionId, session.serial, { captureDisplay: session.captureDisplay, streamMaxSize: session.streamMaxSize });
+}
+
 // Android actions that only need an adb serial. Emulators and USB phones both speak adb, so both providers
 // reuse this table instead of duplicating it behind `if (kind === ...)`.
 export function androidOps({ adb, streams, appTransfers }) {
@@ -21,8 +42,9 @@ export function androidOps({ adb, streams, appTransfers }) {
     file: (s, p) => adb.file(s.serial, p),
     audio: async (s, p, { sessionId }) => {
       if (typeof p.enabled !== 'boolean') throw new Error(agentMessage('agent.1fa0375b158e'));
+      if (p.enabled) bindSessionVideo(s, p);
       const newlyStarted = p.enabled && !streams.streams.has(sessionId);
-      if (newlyStarted) await streams.start(sessionId, s.serial, { captureDisplay: s.captureDisplay });
+      if (newlyStarted) await startVideo(streams, sessionId, s);
       try { return await streams.setAudio(sessionId, p.enabled); }
       catch (error) {
         if (newlyStarted) await streams.stop(sessionId);
@@ -36,8 +58,9 @@ export function androidOps({ adb, streams, appTransfers }) {
     'stream-start': (s, p, { sessionId }) => {
       // The session lock serializes viewer joins, rotation and stop. A
       // reconnect or an additional viewer must not undo the owner's choice.
+      bindSessionVideo(s, p);
       if (p?.source === 'scrcpy') s.captureDisplay = true;
-      return streams.start(sessionId, s.serial, { captureDisplay: s.captureDisplay });
+      return startVideo(streams, sessionId, s);
     },
     'video-keyframe': (s, p, { sessionId }) => streams.requestKeyframe(sessionId, s.serial),
     'stream-stop': async (s, p, { sessionId }) => { await streams.stop(sessionId); return { stopped: true }; },

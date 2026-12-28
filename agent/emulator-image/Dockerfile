@@ -57,6 +57,20 @@ RUN python3 /tmp/secure-ramdisk.py "$(find /opt/android/system-images -name ramd
     && bash /tmp/rdf-emulator.sh --check-image \
     && rm /tmp/secure-ramdisk.py /tmp/ramdisk.py /tmp/rdf-emulator.sh
 
+# Linux NVIDIA compatibility layer. Build and test on CPU. The final image
+# carries neither the compiler nor the test driver. Keep this independent of
+# the SDK download so parser fixes don't invalidate multi-gigabyte layers.
+FROM ${BASE_IMAGE} AS nvdec
+WORKDIR /build
+COPY vp9-parser.c test-vp9-parser.c modem-loopback.c test-modem-loopback.c qemu-process.h x11-threads.c build-vp9.sh ./
+RUN --mount=type=bind,from=apt-proxy-files,source=/usr/local/lib/rdf-sdk,target=/usr/local/lib/rdf-sdk \
+    --mount=type=secret,id=rdf_proxy --mount=type=secret,id=rdf_proxy_ca,mode=0444 --mount=type=secret,id=rdf_no_proxy \
+    --mount=type=tmpfs,target=/var/lib/apt/lists,size=256m --mount=type=tmpfs,target=/var/cache/apt,size=128m \
+    --mount=type=tmpfs,target=/tmp,size=512m \
+    . /usr/local/lib/rdf-sdk/proxy-env.sh && rdf_apt_get update \
+    && rdf_apt_get install --download-only -y --no-install-recommends gcc libc6-dev libffmpeg-nvenc-dev \
+    && sh build-vp9.sh --unpack
+
 # ---- Stage 3: runtime. Official emulator/platform-tools, system image and launcher ----
 FROM ${BASE_IMAGE}
 ARG SYSTEM_IMAGE
@@ -72,8 +86,9 @@ RUN --mount=type=bind,from=apt-proxy-files,source=/usr/local/lib/rdf-sdk,target=
        xserver-xorg-core xauth mesa-utils \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
+COPY --from=nvdec /build/libnvcuvid.so /build/modem-loopback.so /build/x11-threads.so /usr/local/lib/rdf-vp9/
 COPY rdf-emulator.sh /usr/local/bin/rdf-emulator
-COPY rdf-persistent-avd.sh rdf-snapshots.sh /usr/local/lib/
+COPY rdf-persistent-avd.sh rdf-snapshots.sh rdf-video.sh /usr/local/lib/
 COPY adb-auth-gate.sh /usr/local/bin/rdf-adb-auth-gate
 COPY xorg.conf /etc/X11/xorg-rdf.conf
 RUN chmod 0755 /usr/local/bin/rdf-emulator /usr/local/bin/rdf-adb-auth-gate

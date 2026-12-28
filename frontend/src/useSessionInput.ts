@@ -1,17 +1,22 @@
-import { useCallback, useEffect, useRef, type KeyboardEvent, type PointerEvent } from 'react';
+import { useCallback, useEffect, useRef, type PointerEvent } from 'react';
+import { sessionKeyboard } from './session-keyboard';
 import type { DeviceSession } from './api';
 import type { useSessionStream } from './useSessionStream';
 import type { useTouchIndicator } from './useTouchIndicator';
 
-type InputStream = Pick<ReturnType<typeof useSessionStream>, 'send' | 'size' | 'format' | 'nativeTouches' | 'connectionGeneration' | 'mode'>;
-type Point = { x: number; y: number };
-type PointerStart = Point & { time: number; pointerId: number; live: boolean; lastMoveAt: number; lastX: number; lastY: number;
+type InputStream = Pick<ReturnType<typeof useSessionStream>, 'send' | 'size' | 'format' | 'nativeTouches' | 'touchViewport' | 'transport' | 'nativeVideo' | 'connectionGeneration' | 'mode'>;
+type Point = { x: number; y: number; viewportWidth?: number; viewportHeight?: number };
+type PointerStart = Point & { time: number; pointerId: number; live: boolean; lastMoveAt: number; last: Point;
   pending?: Point; timer?: number };
 // Spend a few moves up front for short flicks, then pace long drags below
 // the WebSocket (60/s) or DataChannel (90/s) limit. Keep credit across gestures.
 const FAST_MOVE_MS = 8;
 const MOVE_BURST = 5;
 const LONG_PRESS_MS = 500;
+
+function samePoint(a: Point, b: Point) {
+  return a.x === b.x && a.y === b.y && a.viewportWidth === b.viewportWidth && a.viewportHeight === b.viewportHeight;
+}
 
 function cancelMove(start: PointerStart) {
   if (start.timer !== undefined) window.clearTimeout(start.timer);
@@ -46,29 +51,28 @@ export function useSessionInput({ sessionId, canControl, pointerReady = canContr
     return canControl && stream.send(payload);
   };
   const navKey = (keyCode: number) => sendInput({ kind: 'key', keyCode });
-  const deviceKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (!canControl || (deskActive && event.key === 'Escape')) return;
-    const navigationKeys: Partial<Record<string, number>> = {
-      Escape: 4, Backspace: 4, ArrowUp: 19, ArrowDown: 20, ArrowLeft: 21, ArrowRight: 22,
-    };
-    const keyCode = event.key === 'Enter' ? (deviceType === 'tv' ? 23 : 66) : navigationKeys[event.key];
-    if (typeof keyCode !== 'number') return;
-    event.preventDefault();
-    navKey(keyCode);
-  };
+  const keyboard = sessionKeyboard(sendInput, canControl && pointerReady, deskActive, deviceType === 'tv');
   useEffect(() => {
     if (pointerReady) return;
     const start = pointerStartRef.current;
     resetPointer();
     // The current stream can remain connected across minimization/rotation.
-    if (start?.live) sendInput({ kind: 'touch', action: 'up', pointerId: 0, x: start.lastX, y: start.lastY });
+    if (start?.live) sendInput({ kind: 'touch', action: 'up', pointerId: 0, ...start.last });
   }, [pointerReady, resetPointer]);
   const point = (event: PointerEvent<HTMLDivElement>, rect: DOMRect) => {
     if (rect.width <= 0 || rect.height <= 0) return null;
-    return {
-      x: Math.max(0, Math.min(stream.size.width - 1, Math.round((event.clientX - rect.left) / rect.width * stream.size.width))),
-      y: Math.max(0, Math.min(stream.size.height - 1, Math.round((event.clientY - rect.top) / rect.height * stream.size.height))),
+    const { width, height } = stream.size;
+    const position: Point = {
+      x: Math.max(0, Math.min(width - 1, Math.round((event.clientX - rect.left) / rect.width * width))),
+      y: Math.max(0, Math.min(height - 1, Math.round((event.clientY - rect.top) / rect.height * height))),
     };
+    // NVENC can resize between capture and delivery. Keep the coordinate
+    // space with the sampled point, including delayed moves and releases.
+    if ((stream.nativeTouches || stream.touchViewport) && stream.format === 'video' && (stream.transport === 'nvenc' || stream.nativeVideo === 'nvenc')) {
+      position.viewportWidth = width;
+      position.viewportHeight = height;
+    }
+    return position;
   };
   const pointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (!canControl || !pointerReady || !event.isPrimary || event.button !== 0 || pointerStartRef.current) return;
@@ -80,15 +84,15 @@ export function useSessionInput({ sessionId, canControl, pointerReady = canContr
     // Never replay a rejected live down as a fallback tap on a later frame.
     if (live && !sendInput({ kind: 'touch', action: 'down', pointerId: 0, ...position })) return;
     touchIndicator.down(event, rect);
-    pointerStartRef.current = { ...position, time: performance.now(), pointerId: event.pointerId, live, lastMoveAt: -Infinity, lastX: position.x, lastY: position.y };
+    pointerStartRef.current = { ...position, time: performance.now(), pointerId: event.pointerId, live, lastMoveAt: -Infinity, last: position };
     event.currentTarget.focus({ preventScroll: true });
   };
   const flushMove = (start: PointerStart) => {
     const position = start.pending;
     cancelMove(start);
-    if (pointerStartRef.current !== start || !position || (position.x === start.lastX && position.y === start.lastY)) return;
+    if (pointerStartRef.current !== start || !position || samePoint(position, start.last)) return;
     if (sendInput({ kind: 'touch', action: 'move', pointerId: 0, ...position })) {
-      start.lastMoveAt = performance.now(); start.lastX = position.x; start.lastY = position.y;
+      start.lastMoveAt = performance.now(); start.last = position;
       moveClock.current = Math.max(start.lastMoveAt, moveClock.current) + moveInterval;
     }
   };
@@ -115,8 +119,8 @@ export function useSessionInput({ sessionId, canControl, pointerReady = canContr
     pointerStartRef.current = null;
     if (!canControl) return;
     if (start.live) {
-      if (end && (end.x !== start.lastX || end.y !== start.lastY)) sendInput({ kind: 'touch', action: 'move', pointerId: 0, ...end });
-      sendInput({ kind: 'touch', action: 'up', pointerId: 0, x: end?.x ?? start.lastX, y: end?.y ?? start.lastY });
+      if (end && !samePoint(end, start.last)) sendInput({ kind: 'touch', action: 'move', pointerId: 0, ...end });
+      sendInput({ kind: 'touch', action: 'up', pointerId: 0, ...(end ?? start.last) });
     } else if (end) {
       const distance = Math.hypot(end.x - start.x, end.y - start.y);
       const durationMs = Math.max(80, Math.min(3000, Math.round(performance.now() - start.time)));
@@ -131,8 +135,8 @@ export function useSessionInput({ sessionId, canControl, pointerReady = canContr
     if (start?.pointerId === event.pointerId) {
       cancelMove(start);
       pointerStartRef.current = null;
-      if (start.live) sendInput({ kind: 'touch', action: 'up', pointerId: 0, x: start.lastX, y: start.lastY });
+      if (start.live) sendInput({ kind: 'touch', action: 'up', pointerId: 0, ...start.last });
     }
   };
-  return { sendInput, navKey, deviceKeyDown, pointerDown, pointerMove, pointerUp, pointerCancel, resetPointer };
+  return { sendInput, navKey, ...keyboard, pointerDown, pointerMove, pointerUp, pointerCancel, resetPointer };
 }

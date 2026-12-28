@@ -7,6 +7,8 @@ export interface SessionLaunchOptions {
   /** Applied only to an explicit start from a saved disk. */
   snapshot?: string;
   display?: AndroidDisplay;
+  /** Long edge in pixels. Omitted uses automatic sizing, zero requests native video. */
+  streamMaxSize?: number;
   /** Legacy preset used by existing launch snapshots. */
   model?: string;
   /** Container limits for this launch; omitted inherits the profile. */

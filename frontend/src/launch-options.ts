@@ -11,7 +11,7 @@ export const LAUNCH_RESOURCE_LIMITS = {
 export type LaunchResourceField = keyof typeof LAUNCH_RESOURCE_LIMITS;
 const RESOURCE_FIELDS = Object.keys(LAUNCH_RESOURCE_LIMITS) as LaunchResourceField[];
 export type DisplayField = keyof AndroidDisplay;
-export type LaunchDraft = Partial<Record<DisplayField, string>> & { quickBoot?: boolean; snapshots?: boolean; model?: string; diskGb?: string; sdCardMb?: string; emulatorParams?: string; privileged?: boolean;
+export type LaunchDraft = Partial<Record<DisplayField | 'streamMaxSize', string>> & { quickBoot?: boolean; snapshots?: boolean; model?: string; diskGb?: string; sdCardMb?: string; emulatorParams?: string; privileged?: boolean;
   cpu?: string; memoryMb?: string; guestCores?: string | null; guestMemoryMb?: string | null };
 function resourceValueError(field: LaunchResourceField, value: unknown): string {
   const { min, max, label } = LAUNCH_RESOURCE_LIMITS[field];
@@ -78,7 +78,12 @@ export function snapshotConflict(profile: Profile | undefined, draft: LaunchDraf
 
 const normalizeEmulatorParams = (value: string) => value.trim().replace(/\s+/g, ' ');
 
+export const STREAM_MAX_SIZES = [0, 720, 960, 1280, 1600, 1920, 2400] as const;
 export const DISPLAY_FIELDS = ['width', 'height', 'dpi'] as const;
+
+export function streamSizeChanged(draft: LaunchDraft): boolean {
+  return draft.streamMaxSize !== undefined && draft.streamMaxSize !== '';
+}
 
 export function displayChanged(defaults: AndroidDisplay | undefined, draft: LaunchDraft): boolean {
   return DISPLAY_FIELDS.some(field => draft[field] !== undefined && (!/^\d+$/.test(draft[field]) || Number(draft[field]) !== defaults?.[field]));
@@ -93,7 +98,7 @@ export function hasLaunchDraftChanges(profile: Profile | undefined, draft: Launc
     const baseline = profile[field] ?? null;
     return raw === null || raw === '' ? baseline !== null : Number(raw) !== baseline;
   });
-  return draft.quickBoot === true || draft.snapshots === true || resourcesChanged || displayChanged(profile.displayDefaults, draft) || draft.model !== undefined || draft.privileged === true || (draft.emulatorParams !== undefined &&
+  return draft.quickBoot === true || draft.snapshots === true || resourcesChanged || streamSizeChanged(draft) || displayChanged(profile.displayDefaults, draft) || draft.model !== undefined || draft.privileged === true || (draft.emulatorParams !== undefined &&
     normalizeEmulatorParams(draft.emulatorParams) !== normalizeEmulatorParams(profile.emulatorParams ?? ''));
 }
 
@@ -114,6 +119,11 @@ export function parseLaunchDraft(draft: LaunchDraft, defaults?: AndroidDisplay):
       display[field] = Number(raw);
     }
     options.display = display;
+  }
+  if (streamSizeChanged(draft)) {
+    const size = STREAM_MAX_SIZES.find(value => String(value) === draft.streamMaxSize);
+    if (size === undefined) return { options, field: 'streamMaxSize', error: t('display.streamInvalid') };
+    options.streamMaxSize = size;
   }
   if (draft.model) options.model = draft.model;
   if (draft.privileged !== undefined) options.privileged = draft.privileged;

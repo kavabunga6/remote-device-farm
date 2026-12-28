@@ -308,3 +308,66 @@ test('native volume mute uses the exact Android keycode fallback instead of a di
     assert.deepEqual(calls, [[f.stream.serial, input]]);
   } finally { await f.stream.close(); }
 });
+
+test('printable key presses bypass the Android clipboard and Unicode uses a single ordered paste', async () => {
+  const f = fixture(); const opening = f.stream.start(); await f.answered; f.frame(); await opening;
+  const texts = ['Привет, Ёж!', 'Ы', 'ё', '123', '👍', '😀'.repeat(500), ...Array.from({ length: 95 }, (_, i) => String.fromCharCode(i + 32))];
+  for (const text of texts) {
+    f.rpc.length = 0;
+    await f.stream.input({ kind: 'text', text });
+    if (/^[ -~]$/.test(text)) {
+      assert.deepEqual(f.rpc.map(r => r.method), ['sendKey']);
+      assert.equal(protoFields(f.rpc[0].bytes).get(4).toString(), text);
+    } else {
+      assert.deepEqual(f.rpc.map(r => r.method), ['setClipboard', 'sendKey', 'sendKey', 'sendKey']);
+      assert.equal(protoFields(f.rpc[0].bytes).get(1).toString(), text);
+      assert.deepEqual(f.rpc.slice(1).map(r => protoFields(r.bytes).get(4).toString()), ['Control', 'v', 'Control']);
+      assert.deepEqual(f.rpc.slice(1).map(r => protoFields(r.bytes).get(2)), [0, 2, 1]);
+      assert.equal(f.stream.controlHeld, false);
+    }
+  }
+  for (const [keyCode, key] of [[67, 'Backspace'], [112, 'Delete'], [66, 'Enter']]) {
+    assert.equal(f.stream.canInput({ kind: 'key', keyCode }), true);
+    await f.stream.input({ kind: 'key', keyCode });
+    assert.equal(protoFields(f.rpc.at(-1).bytes).get(4).toString(), key);
+  }
+  const count = f.rpc.length;
+  await assert.rejects(f.stream.input({ kind: 'text', text: 'Б', inputDeadline: 0 }));
+  await f.stream.close();
+  await assert.rejects(f.stream.input({ kind: 'text', text: 'ё' }));
+  assert.equal(f.rpc.length, count);
+});
+
+test('a clipboard update finishing after its deadline cannot press paste or hold Ctrl', async () => {
+  let now = 10;
+  const f = fixture({ now: () => now });
+  const opening = f.stream.start(); await f.answered; f.frame(); await opening;
+  f.rpc.length = 0;
+  const rpc = f.control.rpc;
+  f.control.rpc = async (method, bytes) => {
+    if (method === 'setClipboard') now = 100;
+    return rpc(method, bytes);
+  };
+  await assert.rejects(f.stream.input({ kind: 'text', text: 'Ю', inputDeadline: 100 }));
+  assert.deepEqual(f.rpc.map(x => x.method), ['setClipboard']);
+  assert.ok(!f.stream.controlHeld);
+  await f.stream.close();
+});
+
+test('expiry while pressing Ctrl skips V and still releases the modifier', async () => {
+  let now = 50;
+  const f = fixture({ now: () => now });
+  const opening = f.stream.start(); await f.answered; f.frame(); await opening;
+  f.rpc.length = 0;
+  const rpc = f.control.rpc;
+  f.control.rpc = async (method, bytes) => {
+    if (method === 'sendKey') now = 100;
+    return rpc(method, bytes);
+  };
+  await assert.rejects(f.stream.input({ kind: 'text', text: 'Ю', inputDeadline: 100 }));
+  assert.deepEqual(f.rpc.map(x => x.method), ['setClipboard', 'sendKey', 'sendKey']);
+  assert.deepEqual(f.rpc.slice(1).map(x => protoFields(x.bytes).get(4).toString()), ['Control', 'Control']);
+  assert.deepEqual(f.rpc.slice(1).map(x => protoFields(x.bytes).get(2)), [0, 1]);
+  assert.equal(f.stream.controlHeld, false);
+  await f.stream.close();
+});

@@ -118,6 +118,7 @@ export class ImageManagement {
       || !Number.isFinite(Date.parse(item.firstSeenAt)) || (item.lastUsedAt !== null && !Number.isFinite(Date.parse(item.lastUsedAt)))
       || [item.blockers, item.tags, item.digests, item.containers].some(values => !Array.isArray(values) || values.length > 1000 || values.some(value => typeof value !== 'string' || value.length > 512))
       || (item.package !== null && (typeof item.package !== 'string' || item.package.length > 512)))) throw fail('unavailable', 503);
+    if (new Set(items.map(item => item.id)).size !== items.length) throw fail('unavailable', 503);
     for (const item of items) {
       item.uses = refs.filter(ref => item.tags.includes(ref.image) || item.digests.includes(ref.image) || ref.image.includes('@') && item.digests.some(digest => digest.split('@')[1] === ref.image.split('@')[1])).sort((a, b) => (a.kind + a.id).localeCompare(b.kind + b.id));
       if (item.uses.length && !item.blockers.includes('reference')) item.blockers.push('reference');
@@ -151,7 +152,10 @@ export class ImageManagement {
     }
     if (action === 'gc' || typeof input.hostId !== 'string' || input.hostId.length > 200) throw fail('invalid', 400);
     const data = await this.cache(input.hostId, db);
-    const candidates = data.items.filter(item => !item.blockers.length);
+    // Docker can reorder equally old images between preview, enqueue and execution.
+    // Break ties before applying retention limits and include all safety inputs in the token.
+    const inventory = data.items.slice().sort((a, b) => a.id.localeCompare(b.id));
+    const candidates = inventory.filter(item => !item.blockers.length);
     let ids: string[];
     if (action === 'delete') {
       if (!Array.isArray(input.ids) || !input.ids.length || input.ids.length > 100 || input.ids.some(value => !validDigest(value))) throw fail('invalid', 400);
@@ -166,7 +170,10 @@ export class ImageManagement {
       }
       ids = [...selected].slice(0, 100).sort();
     }
-    const items = data.items.filter(item => ids.includes(item.id));
+    const items = inventory.filter(item => ids.includes(item.id)).map(item => ({
+      ...item, tags: [...item.tags].sort(), digests: [...item.digests].sort(),
+      containers: [...item.containers].sort(), blockers: [...item.blockers].sort(),
+    }));
     if (items.length !== ids.length) throw fail('not_found', 404);
     return { scope, action, hostId: input.hostId, ids, token: planToken(scope, { hostId: input.hostId, ids, items }), items, blocked: items.some(item => item.blockers.length > 0) };
   }

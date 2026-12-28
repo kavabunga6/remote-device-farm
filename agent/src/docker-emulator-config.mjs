@@ -84,6 +84,10 @@ function usesContract(image, profile) {
   return contract;
 }
 
+// Expose video libraries only. Keep VP9 opt-in in the image/profile so older
+// images without the timestamp adapter do not stall on hidden VP9 frames.
+export const CONTRACT_NVIDIA_ENV = 'NVIDIA_DRIVER_CAPABILITIES=' + [...DEFAULT_NVIDIA_CAPABILITIES, 'video'].join(',');
+
 function launchEnvironment(profile, options, image, contract, adbPublicKey, { accelerated, kind }, sdCardMb) {
   // Flags the farm adds itself; an image that already passes some of them lists only the rest in farmFlags.
   const farm = new Set(options.farmFlags ?? FARM_FLAGS);
@@ -118,15 +122,17 @@ function launchEnvironment(profile, options, image, contract, adbPublicKey, { ac
   const gpuFlags = !imageControlsGpu && (accelerated || farm.has('gpu')) ? ['-gpu', accelerated ? 'host' : 'swiftshader_indirect'] : [];
   const params = [launchParams, ...gpuFlags].filter(Boolean).join(' ');
   const env = Object.entries(containerEnv).map(([name, value]) => `${name}=${value}`);
-  const nvidia = accelerated && kind === 'nvidia'
-    ? `NVIDIA_DRIVER_CAPABILITIES=${DEFAULT_NVIDIA_CAPABILITIES.join(',')}` : 'NVIDIA_VISIBLE_DEVICES=void';
-  if (contract) return [...env, ...contractEnv(profile, adbPublicKey, accelerated ? kind : 'off'), nvidia];
+  const nvidia = accelerated && kind === 'nvidia';
+  if (contract) return [
+    ...env, ...contractEnv(profile, adbPublicKey, accelerated ? kind : 'off'),
+    nvidia ? CONTRACT_NVIDIA_ENV : 'NVIDIA_VISIBLE_DEVICES=void',
+  ];
   return [
     ...env,
     `${options.adbKeyEnv ?? 'ADBKEY_PUB'}=${adbPublicKey.trim()}`,
     `${options.emulatorParamsEnv ?? 'EMULATOR_PARAMS'}=${params}`,
     `AVD_CONFIG=${avdConfig.join('\n')}`,
-    nvidia,
+    nvidia ? 'NVIDIA_DRIVER_CAPABILITIES=' + DEFAULT_NVIDIA_CAPABILITIES.join(',') : 'NVIDIA_VISIBLE_DEVICES=void',
     ...(imageControlsGpu ? [`GPU_ACCELERATED=${accelerated ? 'true' : 'false'}`] : []),
   ];
 }

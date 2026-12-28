@@ -38,7 +38,13 @@ export async function readTouchGeometry(adb, serial, signal) {
     { timeoutMs: 1500, maxOutputBytes: 512 * 1024, signal });
   signal?.throwIfAborted();
   if (result.exitCode !== 0) throw new Error(diagnostic('touch-geometry.b3f17d966c'));
-  return parseTouchGeometry(result.stdout);
+  const geometry = parseTouchGeometry(result.stdout);
+  // A single hybrid digitizer can classify even a finger as handwriting at
+  // IME focus time. Separate mouse/stylus devices are not affected.
+  if (/^[ \t]*Sources:[^\r\n]*\bTOUCHSCREEN\b[^\r\n]*\bSTYLUS\b/m.test(result.stdout)) {
+    geometry.combinedStylus = true;
+  }
+  return geometry;
 }
 
 // scrcpy DisplayMonitor observes real DisplayInfo size AND rotation, including

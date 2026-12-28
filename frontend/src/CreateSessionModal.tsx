@@ -66,10 +66,10 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
   const revealReadiness = useRef(false);
   const selectedProfile = profiles.find(profile => profile.id === profileId);
   const canEditLaunch = canConfigureContainer || selectedProfile?.launchOverridesAllowed === true;
-  const displayDefaults = canEditLaunch && (canConfigureContainer || can('sessions.launchOptions'))
-    ? selectedProfile?.displayDefaults : undefined;
-  const bootAllowed = canEditLaunch && (canConfigureContainer || can('sessions.launchOptions')) &&
-    selectedProfile && !selectedProfile.id.startsWith('device-') && (!selectedProfile.deviceType || selectedProfile.deviceType === 'mobile');
+  const canEditScreen = canEditLaunch && (canConfigureContainer || can('sessions.launchOptions')) &&
+    selectedProfile && !selectedProfile.id.startsWith('device-');
+  const displayDefaults = canEditScreen ? selectedProfile.displayDefaults : undefined;
+  const bootAllowed = canEditScreen && (!selectedProfile.deviceType || selectedProfile.deviceType === 'mobile');
   const bootEnabled = Boolean(draft.quickBoot || draft.snapshots);
   const showBoot = bootAllowed && (bootEnabled || hosts.some(host => host.androidSnapshots));
   const bootUnavailable = !hosts.some(host => (!hostId || host.id === hostId) && host.androidSnapshots);
@@ -308,10 +308,10 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
                 <p className="create-field-hint">{t('ui.e902c734b6f5')}{!canConfigureContainer && (' ' + t('ui.2904bb387496'))}</p>
               </div>
             </details>}
-            {displayDefaults && <LaunchDisplayFields defaults={displayDefaults} draft={draft} disabled={busy}
+            {canEditScreen && <LaunchDisplayFields defaults={displayDefaults} draft={draft} disabled={busy}
               invalidField={invalidField} onChange={setLaunchField}
               onReset={() => {
-                setDraft(current => ({ ...current, width: undefined, height: undefined, dpi: undefined }));
+                setDraft(current => ({ ...current, width: undefined, height: undefined, dpi: undefined, streamMaxSize: undefined }));
                 setError('');
               }}/>}
             {canEditLaunch && showStorage && <details className="create-setting-group create-storage-section create-disclosure"><summary><span id="create-storage-title">{t('ui.f8f37144a47b')}</span><Icon name="arrowDown" size={16}/></summary><div className="create-settings-section"><div className="create-storage-fields">

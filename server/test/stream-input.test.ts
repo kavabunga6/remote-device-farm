@@ -6,6 +6,7 @@ import type { Pool } from 'pg';
 import { canSelectScrcpy } from '../src/session-access.js';
 import { attachRtcSignaling } from '../src/rtc-signaling.js';
 import { AgentHub } from '../src/agent.js';
+import { inputParams } from '../src/http-common.js';
 import { AgentStreams } from '../src/agent-streams.js';
 import { encodeVideoFrame, decodeVideoFrame, VIDEO_PROTOCOL } from '../../agent/src/video-wire.mjs';
 import { readInputMetadata, streamHeartbeat } from '../src/stream-input.js';
@@ -57,6 +58,72 @@ function hubFixture() {
   hub.hasAgent = () => true;
   return { hub, commands };
 }
+
+test('stream limits survive viewer churn, transport switches and agent recovery without leaking across sessions', async () => {
+  const { hub, commands } = hubFixture();
+  try {
+    for (const streamMaxSize of [undefined, 0, 720, 960, 1280, 1600, 1920, 2400]) {
+      const expected = streamMaxSize === undefined ? {} : { streamMaxSize };
+      const a = new Socket(), b = new Socket();
+      const checkpoint = commands.length;
+      hub.addViewer('s', 'h', a.ws, undefined, false, streamMaxSize);
+      hub.setViewerTransport(a.ws, 'webrtc');
+      hub.addViewer('s', 'h', b.ws, undefined, false, streamMaxSize);
+      a.close();
+      hub.refreshStream('s', 'h');
+      b.close();
+      const starts = commands.slice(checkpoint).filter(c => c.action === 'stream-start');
+      assert.equal(starts.length, 6);
+      for (const { params } of starts) {
+        const { relayMedia, ...options } = params;
+        assert.deepEqual(options, expected);
+      }
+    }
+  } finally { await hub.dispose(); }
+});
+
+test('touch viewport requires two bounded dimensions and strictly interior coordinates', () => {
+  const touch = { kind: 'touch', action: 'move', pointerId: 0, x: 0, y: 0 };
+  const reject = (fields: object) => assert.throws(() => inputParams({ ...touch, ...fields }), { status: 400, code: 'invalid_input' });
+  assert.deepEqual(inputParams({ ...touch, x: 8192 }), { ...touch, x: 8192 });
+  for (const width of [2, 720, 1080, 2400, 8192]) {
+    const viewport = { viewportWidth: width, viewportHeight: 8194 - width };
+    const corner = { ...touch, ...viewport, x: width - 1, y: viewport.viewportHeight - 1 };
+    assert.deepEqual(inputParams(corner), corner);
+    reject({ viewportWidth: width });
+    reject({ viewportHeight: width });
+    reject({ ...viewport, x: width });
+    reject({ ...viewport, y: viewport.viewportHeight });
+    for (const invalid of [-1, 0, 1, 2.5, 8193, null, false, '1080', [1080], Infinity, NaN]) {
+      reject({ ...viewport, viewportWidth: invalid });
+      reject({ ...viewport, viewportHeight: invalid });
+    }
+    for (const invalid of [-1, 1.5, '1', null, false]) {
+      reject({ ...viewport, x: invalid });
+      reject({ ...viewport, y: invalid });
+    }
+  }
+});
+
+test('each streamed touch keeps its source frame dimensions through resizing and rotation', async () => {
+  const { hub, commands } = hubFixture();
+  const socket = new Socket();
+  try {
+    const { inputEpoch } = await hub.openInput('s', 'h', socket.ws);
+    let seq = 0;
+    for (const [action, viewportWidth, viewportHeight] of [
+      ['down', 1080, 2400], ['move', 576, 1280], ['move', 1280, 576], ['up', 2400, 1080],
+    ] as const) {
+      const touch = { kind: 'touch', action, pointerId: 0, x: viewportWidth - 1, y: viewportHeight - 1, viewportWidth, viewportHeight };
+      const message = { type: 'input', epoch: inputEpoch, seq: ++seq, deadline: Date.now() + 1000, ...touch };
+      await hub.input('s', 'h', socket.ws, message, inputParams(message));
+      const sent = commands.at(-1)!;
+      assert.equal(sent.action, 'input');
+      assert.deepEqual(sent.params, touch);
+      assert.equal(sent.input?.seq, seq);
+    }
+  } finally { socket.close(); await hub.dispose(); }
+});
 
 test('disconnect releases only its input epoch even with a remaining spectator', async () => {
   const { hub, commands } = hubFixture();

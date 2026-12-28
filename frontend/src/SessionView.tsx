@@ -71,7 +71,7 @@ export function SessionView({ sessionId, initialSession, user, profiles, onBack,
     if (isRunning && stream.status === 'disconnected') void refresh();
   }, [isRunning, stream.status, refresh]);
   const canControl = isRunning && !readOnly && stream.inputReady;
-  const pointerReady = canControl && stream.status === 'live' && screenShown && tabVisible;
+  const pointerReady = canControl && busy !== 'rotate' && stream.status === 'live' && screenShown && tabVisible;
   const landscape = stream.size.width > stream.size.height;
   const profile = profiles.find(candidate => candidate.id === session?.profileId);
   const deviceType = session?.deviceType ?? profile?.deviceType;
@@ -98,7 +98,7 @@ export function SessionView({ sessionId, initialSession, user, profiles, onBack,
     invalidateTouchPreference();
     touchIndicator.setEnabled(enabled);
   }, [invalidateTouchPreference, touchIndicator.setEnabled]);
-  const { sendInput, navKey, deviceKeyDown, pointerDown, pointerMove, pointerUp, pointerCancel, resetPointer } =
+  const { sendInput, navKey, deviceKeyDown, devicePaste, pointerDown, pointerMove, pointerUp, pointerCancel, resetPointer } =
     useSessionInput({ sessionId, canControl, pointerReady, deskActive, deviceType: session?.deviceType, stream, touchIndicator });
   const capture = useSessionCapture({ sessionId, status: stream.status, format: stream.format, imageRef: stream.imageRef, canvasRef: stream.canvasRef, getTouchIndicator: touchIndicator.getSnapshot });
   const captureReady = stream.status === 'live' && (stream.format === 'video'
@@ -196,7 +196,7 @@ export function SessionView({ sessionId, initialSession, user, profiles, onBack,
               onLoad={event => stream.onImageResult(event.currentTarget)} onError={event => stream.onImageResult(event.currentTarget)} />
             <canvas ref={stream.canvasRef} className={stream.format === 'video' ? 'active-frame' : ''} />
             <div className="touch-layer" style={{ pointerEvents: pointerReady ? undefined : 'none' }}
-              role="application" aria-label={t('ui.684de2e969ef')} tabIndex={canControl ? 0 : -1} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerCancel} onLostPointerCapture={pointerCancel} onKeyDown={deviceKeyDown}><span ref={touchIndicator.markerRef} className="session-touch-marker" aria-hidden="true" hidden /></div>
+              role="application" aria-label={t('ui.684de2e969ef')} tabIndex={canControl ? 0 : -1} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerCancel} onLostPointerCapture={pointerCancel} onKeyDown={deviceKeyDown} onPaste={devicePaste}><span ref={touchIndicator.markerRef} className="session-touch-marker" aria-hidden="true" hidden /></div>
             <AndroidStreamPlaceholder session={session} status={stream.status} error={stream.streamError} reconnect={stream.reconnect} />
             {dragging && <div className="drop-overlay"><Icon name="upload" size={34} /><strong>{t('ui.9c12eed10791')}</strong><span>{t('ui.4b2f4b989bf1')}</span></div>}
           </div>

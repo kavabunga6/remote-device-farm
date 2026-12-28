@@ -3909,5 +3909,10 @@
   "boot.keep": "Puedes crear hasta 5 instantáneas. Guarda la sesión al detenerla para iniciarla más tarde desde una instantánea.",
   "boot.duplicate": "Ya hay una instantánea con este nombre.",
   "avd.bootInvalid": "Comprueba el modo de inicio, el guardado de la sesión y el nombre de la instantánea.",
-  "avd.snapshotFailed": "No se pudo confirmar la operación con la instantánea. Actualiza la lista y comprueba el estado de la sesión."
+  "avd.snapshotFailed": "No se pudo confirmar la operación con la instantánea. Actualiza la lista y comprueba el estado de la sesión.",
+  "display.streamSize": "Resolución de la transmisión",
+  "display.streamNative": "Nativa",
+  "display.streamHint": "Limita el lado más largo en scrcpy y NVENC. Una imagen más pequeña mejora la respuesta. La resolución y los DPI de Android no cambian.",
+  "display.streamNativeLimit": "NVENC admite hasta 2400 píxeles en el lado más largo y unos 2,6 MP por fotograma.",
+  "display.streamInvalid": "Elige una resolución de la lista."
 }

@@ -1,6 +1,6 @@
 import { diagnostic } from './diagnostics.mjs';
 import { mobileForm } from './generated/android-hardware.mjs';
-import { CONTRACT_ADB_OPTIONS } from './docker.mjs';
+import { CONTRACT_ADB_OPTIONS, CONTRACT_NVIDIA_ENV } from './docker-emulator-config.mjs';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -98,7 +98,7 @@ export class EmulatorImageValidator {
     if (mode === 'nvidia') {
       body.HostConfig.Runtime = 'nvidia';
       body.HostConfig.DeviceRequests = [{ Driver: 'nvidia', Count: 1, Capabilities: [['gpu']] }];
-      body.Env.push('NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics,display,video');
+      body.Env.push(CONTRACT_NVIDIA_ENV);
       if (this.nvidiaXorgModuleDir) body.HostConfig.Binds = [this.nvidiaXorgModuleDir + ':/opt/nvidia-xorg:ro'];
     } else if (mode === 'dri') {
       if (!this.driDevice) throw new Error(diagnostic('emulator-image-validation.9f84211fea'));

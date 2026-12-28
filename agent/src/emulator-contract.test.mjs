@@ -151,3 +151,26 @@ test('farm headless launches disable SDK helper ADB without injecting any privat
   const generic = await create({}, { Env: [] });
   assert(!generic.Env.some(value => value.includes('-adb-path')), 'Other image entrypoints retain their declared launch behavior');
 });
+
+test('NVIDIA contract exposes video libraries without forcing VPX decoding or overwriting explicit settings', async () => {
+  const flag = 'ANDROID_EMU_MEDIA_DECODER_CUDA_VPX';
+  for (const backend of ['software', 'gpu', 'cuda']) for (const contract of [false, true]) {
+    for (const profileSetting of [undefined, '0', '1']) for (const imageSetting of [undefined, '0', '1']) {
+      const body = await create({
+        gpuMode: backend === 'software' ? 'software' : 'nvidia',
+        gpuBackend: backend === 'software' ? null : backend,
+        containerEnv: profileSetting === undefined ? {} : { [flag]: profileSetting },
+      }, { ...(contract ? CONTRACT : {}), Env: imageSetting === undefined ? [] : [flag + '=' + imageSetting] },
+      { driDevice: '/dev/dri/renderD128' });
+      const hardware = contract && backend === 'cuda';
+      assert.deepEqual(body.Env.filter(v => v.startsWith(flag + '=')), profileSetting === undefined ? [] : [flag + '=' + profileSetting]);
+      const caps = body.Env.filter(v => v.startsWith('NVIDIA_DRIVER_CAPABILITIES='));
+      assert.equal(caps.length, Number(backend === 'cuda'));
+      assert.equal(caps.some(v => v.split(',').includes('video')), hardware);
+      assert.deepEqual(body.HostConfig.CapDrop, ['ALL']);
+      assert.deepEqual(body.HostConfig.SecurityOpt, ['no-new-privileges:true']);
+      assert.equal(body.HostConfig.Privileged, undefined);
+      assert.equal(body.HostConfig.MemorySwap, body.HostConfig.Memory);
+    }
+  }
+});

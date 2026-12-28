@@ -1,0 +1,25 @@
+# Optional overlay. Apply after compose.agent.yaml and compose.agent.nvidia.yaml.
+# Both agent images must be built from the same revision. See docs/guides/nvenc.md.
+services:
+  agent-control:
+    environment:
+      AGENT_NVENC_MMAP: "1"
+    volumes:
+      - agent_frames:/run/rdf-frames
+  agent:
+    build: !reset null
+    image: ${RDF_NVENC_IMAGE:-rdf-agent:nvenc}
+    environment:
+      AGENT_EMULATOR_STREAM: nvenc
+      NVIDIA_DRIVER_CAPABILITIES: compute,video,utility
+    volumes:
+      - agent_frames:/run/rdf-frames:ro
+volumes:
+  agent_frames:
+    driver: local
+    labels:
+      remote-device-farm.frames: v1
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=128m,mode=0755,noexec,nodev,nosuid"

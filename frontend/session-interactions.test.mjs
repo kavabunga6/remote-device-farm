@@ -10,7 +10,7 @@ async function hookHarness(name, imports = {}, globals = {}) {
       entryPoints: [fileURLToPath(new URL(`./src/${name}.ts`, import.meta.url))],
       bundle: true, write: false, format: 'cjs', platform: 'node',
       plugins: [{ name: 'hook-boundary', setup(build) {
-        build.onResolve({ filter: /.*/ }, args => args.importer ? { path: args.path, external: true } : undefined);
+        build.onResolve({ filter: /.*/ }, args => args.importer && args.path !== './session-keyboard' ? { path: args.path, external: true } : undefined);
       } }],
     });
     bundles.set(name, result.outputFiles[0].text);
@@ -93,7 +93,7 @@ test('input preserves TV Enter, mobile Enter, navigation and Desk Escape ownersh
   const h = await inputHarness();
   for (const [deviceType, enter] of [['tv', 23], ['mobile', 66], [undefined, 66]]) {
     const input = h.hook.render({ ...h.props, deviceType });
-    for (const [key, code] of [['Enter', enter], ['ArrowUp', 19], ['ArrowDown', 20], ['ArrowLeft', 21], ['ArrowRight', 22], ['Escape', 4], ['Backspace', 4]]) {
+    for (const [key, code] of [['Enter', enter], ['ArrowUp', 19], ['ArrowDown', 20], ['ArrowLeft', 21], ['ArrowRight', 22], ['Escape', 4], ['Backspace', 67], ['Delete', 112]]) {
       let prevented = false;
       input.deviceKeyDown({ key, preventDefault: () => { prevented = true; } });
       assert.equal(prevented, true);
@@ -178,6 +178,57 @@ test('short swipes follow 60 Hz samples immediately while long swipes reserve tr
     input.pointerUp(h.event(100));
     assert.equal(h.sent.at(-1).action, 'up');
     assert.equal(h.timers.size, 0);
+  }
+});
+
+test('NVENC sends the sampled viewport on every touch across resize, trailing moves and release paths', async () => {
+  for (const transport of ['nvenc', 'webrtc']) for (const nativeTouches of [false, true]) for (const end of ['up', 'cancel', 'hide', 'collapsed', 'same-pixel']) {
+    const h = await inputHarness();
+    const render = (width, height, pointerReady = true) => h.hook.render({ ...h.props, pointerReady,
+      stream: { ...h.props.stream, nativeTouches, touchViewport: !nativeTouches, transport, nativeVideo: transport === 'webrtc' ? 'nvenc' : null, size: { width, height } },
+    });
+    const check = (action, x, y, viewportWidth, viewportHeight) =>
+      assert.deepEqual(h.sent.at(-1), { kind: 'touch', pointerId: 0, action, x, y, viewportWidth, viewportHeight });
+    let input = render(720, 1280);
+    input.pointerDown(h.event());
+    check('down', 360, 640, 720, 1280);
+    input.pointerMove(h.event(110, 220));
+    check('move', 719, 1279, 720, 1280);
+    input.pointerMove(h.event(10, 20));
+    assert.equal(h.timers.size, 1);
+    input = render(1280, 720);
+    h.tick(8);
+    check('move', 0, 0, 720, 1280);
+    input.pointerMove(h.event(60, 120));
+    input = render(1080, 2400);
+    if (end === 'cancel') input.pointerCancel(h.event());
+    if (end === 'hide') render(1080, 2400, false);
+    if (end === 'collapsed') input.pointerUp(h.event(60, 120, { currentTarget: { getBoundingClientRect: () => ({ width: 0, height: 0 }) } }));
+    if (end === 'up') input.pointerUp(h.event());
+    if (end === 'same-pixel') {
+      input.pointerMove(h.event(10, 20));
+      h.tick(8);
+      check('move', 0, 0, 1080, 2400);
+      input.pointerCancel(h.event());
+    }
+    if (end === 'up') check('up', 540, 1200, 1080, 2400);
+    else if (end === 'collapsed') check('up', 640, 360, 1280, 720);
+    else if (end === 'same-pixel') check('up', 0, 0, 1080, 2400);
+    else check('up', 0, 0, 720, 1280);
+    assert.equal(h.timers.size, 0);
+    h.hook.unmount();
+  }
+});
+
+test('other sources and NVENC without native touch support preserve the original touch payload', async () => {
+  for (const [transport, nativeTouches, format] of [['nvenc', false, 'video'], ['scrcpy', true, 'video'],
+    ['native', true, 'video'], ['images', true, 'image']]) {
+    const h = await inputHarness();
+    const input = h.hook.render({ ...h.props, stream: { ...h.props.stream, transport, nativeTouches, format } });
+    input.pointerDown(h.event());
+    input.pointerUp(h.event());
+    assert.deepEqual(h.sent, ['down', 'up'].map(action => ({ kind: 'touch', action, pointerId: 0, x: 500, y: 1000 })));
+    h.hook.unmount();
   }
 });
 
@@ -570,4 +621,63 @@ test('recreation always drops snapshot choices while retaining the original reso
     await pending;
     h.hook.unmount();
   }
+});
+
+test('generated typing, paste and ownership changes forward exactly the focused device input in order', async () => {
+  const h = await inputHarness();
+  const expected = [];
+  let seed = 0x461cafe;
+  const rand = n => ((seed = Math.imul(seed, 1664525) + 1013904223 >>> 0) >>> 8) % n;
+  const alphabet = Array.from('Привет Ёж!Чики-1z?$@💫');
+  let connected = true;
+  let canControl = true, pointerReady = true;
+  const stream = { ...h.props.stream, send: msg => {
+    if (connected) h.sent.push(msg);
+    return connected;
+  } };
+  for (let i = 0; i < 450; i++) {
+    const change = rand(12);
+    if (!change) canControl = !canControl;
+    if (change === 1) pointerReady = !pointerReady;
+    if (change === 2) { connected = !connected; stream.connectionGeneration++; }
+    const input = h.hook.render({ ...h.props, canControl, pointerReady, stream });
+    const text = alphabet[rand(alphabet.length)];
+    let prevented = false;
+    const preventDefault = () => { prevented = true; };
+    const mode = rand(8);
+    if (mode === 0) {
+      input.devicePaste({ preventDefault, clipboardData: { getData: type => {
+        assert.equal(type, 'text/plain'); return text;
+      } } });
+    } else if (mode <= 2) {
+      input.deviceKeyDown({ key: text, preventDefault, shiftKey: mode === 2 });
+    } else {
+      const flags = [{ ctrlKey: true }, { altKey: true }, { metaKey: true }, { nativeEvent: { isComposing: true } }, { keyCode: 229 }];
+      input.deviceKeyDown({ key: text, preventDefault, ...flags[mode - 3] });
+    }
+    const accepted = canControl && pointerReady && mode <= 2;
+    assert.equal(prevented, accepted);
+    if (accepted && connected) expected.push({ kind: 'text', text });
+    assert.deepEqual(h.sent, expected);
+  }
+  h.hook.unmount();
+});
+
+test('direct input keeps local commands, text composition and unsupported paste local', async () => {
+  const h = await inputHarness();
+  const input = h.hook.render(h.props);
+  for (const key of ['Tab', 'Dead', 'Process', 'Shift', 'Home', 'Control', 'Meta', 'F1', 'Unidentified', '', '\t', '\ud800']) {
+    input.deviceKeyDown({ key, preventDefault: assert.fail });
+  }
+  for (const text of ['', 'x'.repeat(1001), 'я\r\n', 'п\0', '\udc00']) {
+    input.devicePaste({ clipboardData: { getData: () => text }, preventDefault: assert.fail });
+  }
+  input.deviceKeyDown({ key: 'я', defaultPrevented: true, preventDefault: assert.fail });
+  input.devicePaste({ defaultPrevented: true, preventDefault: assert.fail });
+  assert.deepEqual(h.sent, []);
+  input.deviceKeyDown({ key: '@', ctrlKey: true, altKey: true,
+    getModifierState: key => key === 'AltGraph', preventDefault() {} });
+  input.devicePaste({ clipboardData: { getData: () => 'Я'.repeat(1000) }, preventDefault() {} });
+  assert.deepEqual(h.sent, [{ kind: 'text', text: '@' }, { kind: 'text', text: 'Я'.repeat(1000) }]);
+  h.hook.unmount();
 });

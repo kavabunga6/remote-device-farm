@@ -9,7 +9,7 @@ import { chooseTransport, initialTransport, rtcUnavailable, type ConnectionMode,
 import { createSessionRtc, type RtcConfiguration } from './session-rtc';
 
 export type StreamStatus = 'connecting' | 'live' | 'disconnected' | 'unsupported';
-export type StreamTransport = 'scrcpy' | 'native' | 'mjpeg' | 'images' | 'webrtc' | null;
+export type StreamTransport = 'scrcpy' | 'native' | 'nvenc' | 'mjpeg' | 'images' | 'webrtc' | null;
 export type { ConnectionMode } from './session-transport';
 export type StreamMetrics = { rttMs: number | null; fps: number | null; iceRttMs: number | null; packetsLost: number | null };
 export type SessionAudioState = 'disabled' | 'connecting' | 'waiting' | 'unlock' | 'receiving' | 'silent' | 'unavailable';
@@ -74,6 +74,7 @@ export function useSessionStream(id: string, audioEnabled: boolean, { preparing 
   const [format, setFormat] = useState<'image' | 'video'>('image');
   const [transport, setTransport] = useState<StreamTransport>(null);
   const [nativeTouches, setNativeTouches] = useState(false);
+  const [touchViewport, setTouchViewport] = useState(false);
   const [streamError, setStreamError] = useState('');
   const [connected, setConnected] = useState(false);
   const [audioUnavailableCount, setAudioUnavailableCount] = useState(0);
@@ -180,6 +181,7 @@ export function useSessionStream(id: string, audioEnabled: boolean, { preparing 
     let rtcConfiguration: RtcConfiguration | null = null;
     let rtcCodec: RtcCodec | null = null;
     let negotiatedCodec: RtcCodec | null = null;
+    let nvenc = false;
     let canSelectScrcpy = false;
     const query = mode === 'webrtc' ? '?transport=webrtc' : switchSource ? '?source=scrcpy' : '';
     const socket = new WebSocket(sessionSocketUrl(id) + query, SessionVideo.protocol);
@@ -197,6 +199,8 @@ export function useSessionStream(id: string, audioEnabled: boolean, { preparing 
       startupTimer = window.setTimeout(() => {
         startupTimer = undefined;
         if (closed || disconnected || hasFrame) return;
+        // A hidden tab suspends rAF. Its NVENC pacer will request a keyframe on return.
+        if (nvenc && !rtc && document.hidden) return;
         const message = t(mode === 'webrtc' ? 'ui.2770d99cb256' : 'ui.5bd5372ebf55');
         setStreamError(message);
         finishConnection(message);
@@ -240,7 +244,7 @@ export function useSessionStream(id: string, audioEnabled: boolean, { preparing 
     rtcRef.current = rtc;
     const updateRtc = () => {
       const reason = rtcUnavailable(rtcConfiguration, rtcCodec);
-      const native = rtcCodec === 'vp8';
+      const native = rtcCodec === 'vp8' ? 'vp8' : rtcCodec === 'h264' && nvenc ? 'nvenc' : null;
       setSelection(current => {
         if (current.sessionId !== id || current.mode !== mode) return current;
         if (current.reason === reason && current.native === native && current.canSelectScrcpy === canSelectScrcpy) return current;
@@ -283,10 +287,10 @@ export function useSessionStream(id: string, audioEnabled: boolean, { preparing 
       }
       const message = control.input(payload, performance.now());
       if (!message) return false;
-      try { socket.send(JSON.stringify(message)); return true; } catch { return false; }
+      try { socket.send(JSON.stringify(message)); video.input(); return true; } catch { return false; }
     };
     socketRef.current = socket;
-    setStreamError(''); setConnected(false); setTransport(null); setNativeTouches(false);
+    setStreamError(''); setConnected(false); setTransport(null); setNativeTouches(false); setTouchViewport(false);
     resetAudioPlayback(); setAudioNeedsGesture(false); setAudioNotice('');
     socket.onopen = () => { setConnected(true); openedAt = performance.now(); sendPing(); };
 
@@ -326,7 +330,11 @@ export function useSessionStream(id: string, audioEnabled: boolean, { preparing 
         setFormat(format); if (transport) setTransport(transport);
       },
       connecting: (transport = 'scrcpy') => { setTransport(transport); waitForFrame('video'); }, fail: failVideo,
-      requestKeyframe: () => socket.send(JSON.stringify({ type: 'request-keyframe' })),
+      requestKeyframe: () => {
+        if (closed || disconnected || socket.readyState !== WebSocket.OPEN) return;
+        if (nvenc && !rtc && !document.hidden && !hasFrame) waitForFrame('video');
+        socket.send(JSON.stringify({ type: 'request-keyframe' }));
+      },
     });
 
     const audio = new SessionAudio({
@@ -377,13 +385,18 @@ export function useSessionStream(id: string, audioEnabled: boolean, { preparing 
         finishConnection(); return;
       }
       // Transport capability can change without a new codec configuration (including identical SPS/PPS).
-      if (message.type === 'frame' || message.type === 'video-config') setNativeTouches(message.nativeTouches === true);
+      if (message.type === 'frame' || message.type === 'video-config') {
+        setNativeTouches(message.nativeTouches === true);
+        setTouchViewport(message.touchViewport === true);
+      }
 
       if (message.type === 'video-config') {
         const codec = message.codec === 'vp8' ? 'vp8' : !message.codec || message.codec === 'h264' ? 'h264' : null;
         // A different viewer can switch the shared source. A negotiated
         // peer cannot restart in-place, even if its heartbeat is still live.
-        if (negotiatedCodec && negotiatedCodec !== codec) { finishConnection(null); return; }
+        const nextNvenc = codec === 'h264' && message.encoder === 'nvenc';
+        if (negotiatedCodec && (negotiatedCodec !== codec || nvenc !== nextNvenc)) { finishConnection(null); return; }
+        nvenc = nextNvenc;
         rtcCodec = codec === 'h264' && !message.data ? null : codec;
         updateRtc();
       } else if (message.type === 'frame' && rtcCodec) {
@@ -488,7 +501,7 @@ export function useSessionStream(id: string, audioEnabled: boolean, { preparing 
   };
   unlockAudioRef.current = unlockAudio;
   return {
-    imageRef, canvasRef, status, size, format, transport, nativeTouches, streamError: localizeText(streamError), connected, inputReady, connectionGeneration, metrics, audioTransport, mode, audioUnavailableCount, audioNotice, audioState,
+    imageRef, canvasRef, status, size, format, transport, nativeTouches, touchViewport, streamError: localizeText(streamError), connected, inputReady, connectionGeneration, metrics, audioTransport, mode, audioUnavailableCount, audioNotice, audioState,
     rtcUnavailable: mode === 'webrtc' ? '' : localizeText(choice.failure || choice.reason),
     nativeVideo: choice.native, canSelectScrcpy: choice.canSelectScrcpy, changeMode,
     reconnect,

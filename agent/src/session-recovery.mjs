@@ -60,6 +60,8 @@ export function recoveredEntry(sessionId, container, detail, cleanupPending = fa
   return {
     sessionId, containerId: container.Id, name, serial: name + ':5555',
     ...containerResources(detail),
+    // Retain the software hint only. Container environment never grants GPU access.
+    ...(Array.isArray(detail?.Config?.Env) && detail.Config.Env.includes('RDF_GPU=off') ? { gpuBackend: null } : {}),
     networkEnabled: Boolean(detail?.NetworkSettings?.Networks?.[sessionNetworks(sessionId).egress]),
     cleanupPending,
   };

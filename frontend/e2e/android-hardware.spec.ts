@@ -14,6 +14,7 @@ const phone = {
 const tablet = { ...phone, id: 'tablet', name: 'Планшет', resolution: '2560x1600', deviceModel: 'Tablet', hardwareModels: [],
   displayDefaults: { width: 2560, height: 1600, dpi: 320 } };
 const legacy = { ...phone, id: 'legacy', name: 'Legacy', displayDefaults: undefined };
+const physical = { ...phone, id: 'device-real', name: 'Физический телефон' };
 
 for (const theme of ['light', 'dark']) for (const width of [390, 1366]) {
   test('Android display follows profile, validates and aligns controls: ' + theme + ' ' + width, async ({ page }, testInfo) => {
@@ -21,7 +22,7 @@ for (const theme of ['light', 'dark']) for (const width of [390, 1366]) {
     const endpoint = busy ? 'queue' : 'sessions';
     await page.setViewportSize({ width, height: busy ? 844 : 850 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.route('**/api/profiles', route => route.fulfill({ json: { profiles: [phone, tablet, legacy] } }));
+    await page.route('**/api/profiles', route => route.fulfill({ json: { profiles: [phone, tablet, legacy, physical] } }));
     await page.route('**/api/me/preferences', route => route.fulfill({ json: { preferences: {
       theme, fontFamily: 'system', fontScale: theme === 'dark' ? 1.25 : 1, defaultAdbKeyId: null,
     } } }));
@@ -45,6 +46,7 @@ for (const theme of ['light', 'dark']) for (const width of [390, 1366]) {
     const resources = modal.locator('.create-resources-section > summary');
     const screen = modal.locator('.create-display');
     const screenToggle = screen.locator('summary');
+    const streamSize = screen.getByRole('combobox', { name: 'Разрешение трансляции', exact: true });
     const reset = screen.getByRole('button', { name: 'Сбросить параметры экрана' });
     const field = (name: string) => modal.locator('input[name="' + name + '"]');
     const submit = modal.locator('[type="submit"]');
@@ -62,12 +64,40 @@ for (const theme of ['light', 'dark']) for (const width of [390, 1366]) {
     await screenToggle.click();
     await expectValues(phone.displayDefaults);
     await expect(reset).toBeDisabled();
-    const geometry = await screen.locator('label').evaluateAll(labels => labels.map(label => {
+    await expect(streamSize).toHaveValue('');
+    await expect(streamSize).toHaveAccessibleDescription(/scrcpy и NVENC.*отклик.*DPI/);
+    expect(await streamSize.locator('option').evaluateAll(options => options.map(o => (o as HTMLOptionElement).value)))
+      .toEqual(['', '0', '720', '960', '1280', '1600', '1920', '2400']);
+    await streamSize.selectOption('0');
+    await expect(streamSize).toHaveAccessibleDescription(/2400.*2,6 Мп/);
+    await expectValues(phone.displayDefaults);
+    await expect(reset).toBeEnabled();
+    const displayLabel = screen.locator('.create-display-fields > label').first();
+    for (const prop of ['color', 'font-size', 'font-weight']) {
+      const expected = await displayLabel.evaluate((label, key) => getComputedStyle(label).getPropertyValue(key), prop);
+      await expect(screen.locator('#launch-stream-label')).toHaveCSS(prop, expected);
+    }
+    await streamSize.scrollIntoViewIfNeeded();
+    await streamSize.locator('..').screenshot({ animations: 'disabled', path: testInfo.outputPath('stream-' + theme + '-' + width + '.png') });
+    const geometry = await screen.locator('.create-display-fields > label').evaluateAll(labels => labels.map(label => {
       const input = label.querySelector('input')!;
       const { x, y, width, height } = input.getBoundingClientRect();
       return { x, y, width, height, overflow: label.scrollWidth - label.clientWidth };
     }));
     expect(geometry).toHaveLength(3);
+    const streamField = await streamSize.evaluate(select => {
+      const { x, right, height } = select.getBoundingClientRect();
+      const style = getComputedStyle(select);
+      return { x, right, height, end: parseFloat(style.paddingInlineEnd), arrow: style.backgroundImage };
+    });
+    expect(streamField.arrow).toContain('linear-gradient');
+    expect(streamField.end).toBeGreaterThanOrEqual(40);
+    expect(Math.abs(streamField.x - geometry[0].x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(streamField.right - geometry[2].x - geometry[2].width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(streamField.height - geometry[0].height)).toBeLessThanOrEqual(1);
+    await reset.click();
+    await expect(streamSize).toHaveValue('');
+    await expect(reset).toBeDisabled();
     for (const [i, box] of geometry.entries()) {
       expect(box.overflow).toBeLessThanOrEqual(1);
       for (const key of ['height', 'width', busy ? 'x' : 'y'] as const) {
@@ -131,18 +161,27 @@ for (const theme of ['light', 'dark']) for (const width of [390, 1366]) {
     await field('guestCores').fill('1');
 
     await field('dpi').fill('360');
+    await streamSize.selectOption('960');
     await settings.click();
     await device.selectOption('tablet');
     await settings.click();
     await expectValues(tablet.displayDefaults);
+    await expect(streamSize).toHaveValue('');
     await settings.click();
     await device.selectOption('legacy');
+    await settings.click();
+    await expect(field('dpi')).toHaveCount(0);
+    await expect(streamSize).toHaveValue('');
+    await settings.click();
+    await device.selectOption('device-real');
     await expect(screen).toHaveCount(0);
     await device.selectOption('phone');
     await settings.click();
     await expect(field('width')).toBeHidden();
     await screenToggle.click();
     await expectValues(phone.displayDefaults);
+    const stream = busy ? '0' : theme === 'light' ? '1280' : '';
+    await streamSize.selectOption(stream);
     const display = busy ? { ...phone.displayDefaults, dpi: 440 } : { width: 1440, height: 3200, dpi: 560 };
     for (const [name, value] of Object.entries(display)) {
       if (!busy || name === 'dpi') await field(name).fill(String(value));
@@ -150,7 +189,7 @@ for (const theme of ['light', 'dark']) for (const width of [390, 1366]) {
     await resources.click();
     await expect(field('guestCores')).toBeHidden();
     await expect(field('dpi')).toBeVisible();
-    await screenToggle.scrollIntoViewIfNeeded();
+    await streamSize.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }));
     expect(await modal.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
     await modal.screenshot({ path: testInfo.outputPath('display-' + theme + '-' + width + '.png') });
     await screenToggle.click();
@@ -162,5 +201,7 @@ for (const theme of ['light', 'dark']) for (const width of [390, 1366]) {
     const payload = (await posted).postDataJSON();
     expect(payload).toMatchObject({ profileId: phone.id, launchOptions: { display } });
     expect(payload.launchOptions).not.toHaveProperty('model');
+    if (stream) expect(payload.launchOptions.streamMaxSize).toBe(Number(stream));
+    else expect(payload.launchOptions).not.toHaveProperty('streamMaxSize');
   });
 }

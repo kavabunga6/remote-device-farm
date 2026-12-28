@@ -109,7 +109,13 @@ test('optional NVIDIA Xorg module path is validated at startup', () => {
 test('native emulator streaming is opt-in and rejects misspelled backends', () => {
   const env = { AGENT_BROKER_URL: 'ws://broker/agent/connect', AGENT_TOKEN: 'a'.repeat(32), AGENT_ID: 'agent-1' };
   assert.equal(loadConfig(env).emulatorStream, 'scrcpy');
+  assert.equal(loadConfig(env).emulatorStreamTier, 'auto');
+  assert.equal(loadConfig({ ...env, AGENT_EMULATOR_STREAM_TIER: 'low' }).emulatorStreamTier, 'low');
+  for (const tier of ['off', 'LOW', 'sd', 'low ', '0', '720']) {
+    assert.throws(() => loadConfig({ ...env, AGENT_EMULATOR_STREAM_TIER: tier }), /AGENT_EMULATOR_STREAM_TIER/);
+  }
   assert.equal(loadConfig({ ...env, AGENT_EMULATOR_STREAM: 'native' }).emulatorStream, 'native');
+  assert.equal(loadConfig({ ...env, AGENT_EMULATOR_STREAM: 'nvenc' }).emulatorStream, 'nvenc');
   assert.throws(() => loadConfig({ ...env, AGENT_EMULATOR_STREAM: 'other' }), /AGENT_EMULATOR_STREAM/);
 });
 test('physical phones are enabled only with an allowlist and an explicit wipe strategy', () => {

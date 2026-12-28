@@ -26,7 +26,7 @@ import { verifyArtifact, readAhead } from './control-image-checks.mjs';
 export { loadControlConfig } from './control-host.mjs';
 
 export class AgentControl {
-  constructor(config, docker = new DockerClient(config.dockerSocket)) {
+  constructor(config, docker = new DockerClient(config.dockerSocket, config.nvencMmap ? config.selfContainerId : null)) {
     this.config = config;
     this.docker = docker;
     this.packets = new PacketCapture(docker, {

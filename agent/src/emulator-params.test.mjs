@@ -12,7 +12,7 @@ test('emulator options accept explicit safe switches and bounded values', () => 
 });
 
 test('emulator options cannot pass host, filesystem, network endpoints or QEMU settings', () => {
-  for (const value of ['--privileged', '-v /:/host', '-qemu -net user', '-sdcard /etc/passwd',
+  for (const value of ['--privileged', '-feature -HardwareDecoder', '-feature HardwareDecoder', '-v /:/host', '-qemu -net user', '-sdcard /etc/passwd',
     '-data /data/file', '-partition-size 131072', '-gpu host', '-memory 99999',
     '-http-proxy 127.0.0.1:8080', '-dns-server 127.0.0.1', '-ports 5554,5555',
     '-prop qemu.name=test', '-camera-front webcam0', '-camera-back imagefile:/etc/passwd',

@@ -11,7 +11,8 @@ export {
   encodeTouchEvent, encodeKeyPress, encodeTextInput, connectPort, within, connectVideoPortWithHandshake,
 } from './scrcpy-protocol.mjs';
 
-const isControlStream = stream => stream instanceof ScrcpyStream || stream?.mode === 'emulator-rtc';
+const isFramebuffer = stream => stream?.mode === 'emulator-rtc' || stream?.mode === 'nvenc';
+const isControlStream = stream => stream instanceof ScrcpyStream || isFramebuffer(stream);
 
 export class StreamManager {
   constructor({ adb, serverPath, emit, canEmitVideo = () => true, screenshotIntervalMs = 800,
@@ -35,17 +36,17 @@ export class StreamManager {
     this.emulatorAudio = new Map();
   }
 
-  async start(sessionId, serial, { captureDisplay = false } = {}) {
+  async start(sessionId, serial, { captureDisplay = false, streamMaxSize } = {}) {
     const existing = this.streams.get(sessionId);
     if (existing?.starting) {
       const result = await existing.ready;
-      if (!captureDisplay || result?.mode !== 'emulator-rtc') return result;
+      if (!captureDisplay || !isFramebuffer(result)) return result;
       // The old owner may have been stopped or replaced while we waited.
       if (this.streams.get(sessionId) !== existing.candidate) throw new Error(diagnostic('scrcpy.6431866ac8'));
       return this.switchNativeToDisplay(sessionId, serial, existing.candidate);
     }
     if (existing) {
-      if (captureDisplay && existing.mode === 'emulator-rtc') return this.switchNativeToDisplay(sessionId, serial, existing);
+      if (captureDisplay && isFramebuffer(existing)) return this.switchNativeToDisplay(sessionId, serial, existing);
       existing.resendConfig?.(true);
       this.emulatorAudio.get(sessionId)?.resendConfig();
       if (!isControlStream(existing)) this.scheduleScrcpyRetry(sessionId, serial, existing);
@@ -55,11 +56,11 @@ export class StreamManager {
     // concurrent viewers share the same candidate. Cleanup waits for startup
     // to settle, including resources acquired after a stop request.
     const controller = new AbortController();
-    const startup = { serial, starting: true, closed: false, signal: controller.signal,
+    const startup = { serial, streamMaxSize, starting: true, closed: false, signal: controller.signal,
       close: async () => {
         startup.closed = true;
         controller.abort();
-        if (startup.candidate?.mode === 'emulator-rtc') await startup.candidate.close();
+        if (isFramebuffer(startup.candidate)) await startup.candidate.close();
         await startup.ready?.catch(() => {});
       } };
     this.streams.set(sessionId, startup);
@@ -74,7 +75,8 @@ export class StreamManager {
   }
 
   async tryNative(sessionId, serial, startup) {
-    const native = this.createNativeStream({ sessionId, serial, audioEnabled: this.audio.get(sessionId) || false,
+    const native = this.createNativeStream({ sessionId, serial, adb: this.adb, serverPath: this.serverPath,
+      streamMaxSize: startup.streamMaxSize, audioEnabled: this.audio.get(sessionId) || false,
       canEmitVideo: this.canEmitVideo,
       emit: event => { if (this.streams.get(sessionId) === native || (!startup.closed && this.streams.get(sessionId) === startup)) this.emit(event); },
       onFailure: error => {
@@ -83,6 +85,7 @@ export class StreamManager {
         void this.switchNativeToDisplay(sessionId, serial, native).catch(() => {});
       }
     });
+    if (!native) return this.tryScrcpy(sessionId, serial, null, startup);
     startup.candidate = native;
     try {
       await native.start();
@@ -92,7 +95,7 @@ export class StreamManager {
       native.selectAudioSource?.();
       if (native.audioAvailable) await this.closeEmulatorAudio(sessionId);
       else if (this.audio.get(sessionId)) void this.restoreEmulatorAudio(sessionId, serial, native);
-      return { mode: 'emulator-rtc', audioCodec: native.audioAvailable ? 'opus' : null };
+      return { mode: native.mode, audioCodec: native.audioAvailable ? 'opus' : null };
     } catch (error) {
       await native.close();
       if (startup.closed || this.streams.get(sessionId) !== startup) throw error;
@@ -103,7 +106,7 @@ export class StreamManager {
 
   switchNativeToDisplay(sessionId, serial, native) {
     const controller = new AbortController();
-    const owner = { serial, starting: true, closed: false, signal: controller.signal, close: async () => {
+    const owner = { serial, streamMaxSize: native.streamMaxSize, starting: true, closed: false, signal: controller.signal, close: async () => {
       owner.closed = true;
       controller.abort();
       await owner.ready.catch(() => {});
@@ -113,15 +116,21 @@ export class StreamManager {
     return owner.ready;
   }
 
-  async captureRotatedDisplay(sessionId, serial) {
+  async captureRotatedDisplay(sessionId, serial, rotation) {
     const current = this.streams.get(sessionId);
     if (!current || current.serial !== serial) return;
     if (current.starting) await current.ready;
     const native = current.starting ? current.candidate : current;
-    // A disconnected viewer must not restart capture while its rotation finishes.
-    if (native?.mode === 'emulator-rtc' && this.streams.get(sessionId) === native) {
-      await this.switchNativeToDisplay(sessionId, serial, native);
+    if (!isFramebuffer(native) || this.streams.get(sessionId) !== native) return;
+    if (native.mode === 'nvenc' && rotation !== undefined) {
+      try { await native.alignDisplay(rotation); return; }
+      catch {
+        // A stop, manual source change or capture failure owns its own cleanup.
+        if (this.streams.get(sessionId) !== native) return;
+        console.warn(diagnostic('native.rtc.fallback', { p0: sessionId, p1: diagnostic('nvenc.rotation') }));
+      }
     }
+    await this.switchNativeToDisplay(sessionId, serial, native);
   }
 
   scheduleScrcpyRetry(sessionId, serial, fallback) {
@@ -139,13 +148,13 @@ export class StreamManager {
     fallback.retryTimer.unref?.();
   }
 
-  scrcpyCandidate(sessionId, serial, startup, audioCodec, maxFps) {
+  scrcpyCandidate(sessionId, serial, startup, audioCodec, maxFps, streamMaxSize) {
     const scrcpy = this.createScrcpyStream({ sessionId, serial, adb: this.adb, serverPath: this.serverPath,
       emit: event => {
         if (this.streams.get(sessionId) === scrcpy ||
             (startup && !startup.closed && this.streams.get(sessionId) === startup)) this.emit(event);
       },
-      canEmitVideo: this.canEmitVideo, audioCodec, maxFps,
+      canEmitVideo: this.canEmitVideo, audioCodec, maxFps, streamMaxSize,
       onAudioFailure: () => {
         void this.restoreEmulatorAudio(sessionId, serial, scrcpy);
       },
@@ -155,6 +164,7 @@ export class StreamManager {
         // A socket failure can begin async forward/JAR cleanup before the
         // viewer disconnects. The replacement inherits that cleanup.
         const replacement = this.screenshotStream(sessionId, serial, scrcpy.closing);
+        replacement.streamMaxSize = streamMaxSize;
         if (scrcpy.maxFps === HIGH_SCRCPY_FPS) replacement.maxFps = DEFAULT_SCRCPY_FPS;
         this.streams.set(sessionId, replacement);
         this.scheduleScrcpyRetry(sessionId, serial, replacement);
@@ -177,7 +187,7 @@ export class StreamManager {
     let maxFps = fallback?.maxFps;
     for (;;) {
       if (cancelled()) return { mode: 'screenshots' };
-      const scrcpy = this.scrcpyCandidate(sessionId, serial, startup, codec, maxFps);
+      const scrcpy = this.scrcpyCandidate(sessionId, serial, startup, codec, maxFps, owner?.streamMaxSize);
       if (startup) startup.candidate = scrcpy;
       try {
         await scrcpy.start({ signal: owner?.signal });
@@ -222,6 +232,7 @@ export class StreamManager {
     if (fallback?.signal.aborted) fallback.closed = true;
     const activeFallback = fallback && !fallback.closed ? fallback : this.screenshotStream(sessionId, serial);
     activeFallback.maxFps = maxFps;
+    activeFallback.streamMaxSize = owner?.streamMaxSize;
     this.streams.set(sessionId, activeFallback);
     this.scheduleScrcpyRetry(sessionId, serial, activeFallback);
     if (this.audio.get(sessionId) && !this.emulatorAudio.has(sessionId)) {
@@ -273,7 +284,7 @@ export class StreamManager {
     if (this.streams.get(sessionId) !== stream) throw new Error(diagnostic('scrcpy.cffa58ec97'));
     let audio = this.emulatorAudio.get(sessionId);
     if (!audio) {
-      const createAudio = stream.mode === 'emulator-rtc' && this.createNativeAudioStream ? this.createNativeAudioStream : this.createEmulatorAudioStream;
+      const createAudio = isFramebuffer(stream) && this.createNativeAudioStream ? this.createNativeAudioStream : this.createEmulatorAudioStream;
       audio = createAudio({
         sessionId, serial, emit: event => this.emit(event),
         onFailure: error => {
@@ -372,7 +383,7 @@ export class StreamManager {
     const realtime = this.realtimeInput(sessionId, serial, params);
     if (realtime) return realtime();
     const native = this.controlStream(sessionId, serial);
-    if (native?.mode === 'emulator-rtc' && native.hasControl() && native.canInput(params)) return native.input(params);
+    if (isFramebuffer(native) && native.hasControl() && native.canInput(params)) return native.input(params);
     // Screenshot mode and non-streaming API clients still use adb. Legacy
     // tap/swipe coordinates refer to the device, not the downscaled video.
     // Never fall back after a write failure: input might already be delivered.

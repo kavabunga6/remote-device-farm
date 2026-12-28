@@ -21,6 +21,13 @@ function mountStream({ videoConfigureError = false, renderError = false, prepari
   const updates = [];
   const timers = new Map();
   const intervals = new Map();
+  const drawn = [], animations = new Map(), visibility = new Set();
+  const document = {
+    documentElement: {},
+    hidden: false,
+    addEventListener(name, callback) { if (name === 'visibilitychange') visibility.add(callback); },
+    removeEventListener(name, callback) { if (name === 'visibilitychange') visibility.delete(callback); },
+  };
   const videos = [];
   const audios = [];
   const sockets = [];
@@ -49,7 +56,8 @@ function mountStream({ videoConfigureError = false, renderError = false, prepari
     decoded = 0;
     resets = 0;
     constructor(callbacks) { super(callbacks); videos.push(this); }
-    configure() {
+    configure(config) {
+      this.config = config;
       if (videoConfigureError) throw new Error('Unsupported codec');
       super.configure();
     }
@@ -67,6 +75,9 @@ function mountStream({ videoConfigureError = false, renderError = false, prepari
   };
   const module = { exports: {} };
   vm.runInNewContext(bundle.outputFiles[0].text, {
+    document,
+    requestAnimationFrame: callback => { const id = nextTimer++; animations.set(id, callback); return id; },
+    cancelAnimationFrame: id => animations.delete(id),
     module, Error, atob, ArrayBuffer, navigator: { onLine: true }, performance: { now: () => now },
     require: id => {
       if (id === 'react') return react;
@@ -85,12 +96,19 @@ function mountStream({ videoConfigureError = false, renderError = false, prepari
   const hook = module.exports.useSessionStream(sessionId, true, { preparing });
   hook.canvasRef.current = {
     width: 10, height: 10,
-    getContext: () => ({ drawImage: () => { if (renderError) throw new Error('Canvas unavailable'); } }),
+    getContext: () => ({ drawImage: frame => { if (renderError) throw new Error('Canvas unavailable'); drawn.push(frame); } }),
   };
   const cleanups = effects.map(effect => effect());
   return {
     hook, socket: sockets[0], videos, audios, timers, intervals, updates,
     advance: ms => { now += ms; },
+    drawn, animations, visibility,
+    hide(hidden) { document.hidden = hidden; for (const listener of visibility) listener(); },
+    refresh() {
+      const callbacks = [...animations.values()];
+      animations.clear();
+      for (const callback of callbacks) callback(now);
+    },
     flushLayout: () => layoutEffects.forEach(effect => effect()),
     unmount: () => cleanups.forEach(cleanup => cleanup?.()),
   };
@@ -115,7 +133,7 @@ test('RTC selection never bypasses node, codec, browser or failed route checks a
       const advertised = available === undefined ? null : { available };
       const eligible = Boolean(available && codec && local?.includes(codec));
       for (const canSelectScrcpy of [undefined, false, 'true', true]) for (const mode of ['websocket', 'webrtc']) {
-        const advertisedSource = { ...initialTransport(sessionId, mode), canSelectScrcpy, native: codec === 'vp8' };
+        const advertisedSource = { ...initialTransport(sessionId, mode), canSelectScrcpy, native: codec === 'vp8' ? 'vp8' : null };
         const selection = chooseTransport(advertisedSource, 'scrcpy');
         const sent = codec === 'vp8' && canSelectScrcpy === true;
         assert.equal(selection !== advertisedSource, sent);
@@ -139,6 +157,7 @@ test('RTC selection never bypasses node, codec, browser or failed route checks a
 });
 
 const videoConfig = { type: 'video-config', data: 'AAAAAWdCAAk=' };
+const nvencConfig = { ...videoConfig, codec: 'h264', encoder: 'nvenc' };
 const audioConfig = { type: 'audio-config', codec: 'opus', data: 'AA==' };
 function frame() {
   return { displayWidth: 10, displayHeight: 10, closeCalls: 0, close() { this.closeCalls += 1; } };
@@ -293,6 +312,117 @@ test('out-of-order pongs cannot roll the clock back or keep a stale channel aliv
   assert.equal(stream.hook.send({ kind: 'key', keyCode: 4 }), false);
   stream.unmount();
   assert.equal(stream.intervals.size, 0);
+});
+
+test('NVENC reports exactly the frames drawn, preserves 60 Hz and uses only the newest frame during input', () => {
+  const stream = mountStream();
+  stream.socket.message(ready);
+  stream.socket.message(nvencConfig);
+  const output = pts => stream.videos[0].callbacks.output({ ...frame(), timestamp: pts });
+  for (let i = 0; i < 60; i++) {
+    output(1_000_000 + Math.round(i * 1_000_000 / 60));
+    assert.equal(stream.drawn.length, i);
+    stream.advance(1000 / 60);
+    stream.refresh();
+  }
+  stream.intervals.get(1000)();
+  assert.equal(stream.updates.at(-1)({ fps: null }).fps, 60);
+  assert.equal(stream.drawn.length, 60);
+  // A pair delivered together can cover two refreshes; a duplicate PTS cannot.
+  output(2_000_000); output(2_016_667); output(2_016_667);
+  stream.refresh();
+  assert.equal(stream.drawn.at(-1).timestamp, 2_000_000);
+  stream.advance(16);
+  stream.refresh();
+  assert.equal(stream.drawn.at(-1).timestamp, 2_016_667);
+  assert.equal(stream.hook.send({ kind: 'tap', x: 1, y: 1 }), true);
+  output(2_033_333); output(2_050_000);
+  stream.refresh();
+  assert.equal(stream.drawn.at(-1).timestamp, 2_050_000);
+  stream.refresh();
+  assert.equal(stream.drawn.length, 63);
+  stream.advance(984);
+  stream.intervals.get(1000)();
+  assert.equal(stream.updates.at(-1)({ fps: 60 }).fps, 3);
+  stream.unmount();
+});
+
+test('NVENC retries the default decoder only once and ignores errors from the old decoder', () => {
+  const stream = mountStream();
+  stream.socket.message(nvencConfig);
+  const first = stream.videos[0];
+  assert.equal(first.config.hardwareAcceleration, 'prefer-software');
+  const pending = frame();
+  first.callbacks.output(pending);
+  first.callbacks.error(new Error('unsupported'));
+  assert.equal(pending.closeCalls, 1);
+  assert.equal(stream.videos.length, 2);
+  assert.equal(stream.videos[1].config.hardwareAcceleration, undefined);
+  assert.ok(stream.socket.sent.some(x => x.type === 'request-keyframe'));
+  first.callbacks.error(new Error('late'));
+  stream.socket.message(nvencConfig);
+  assert.equal(stream.videos.length, 2);
+  stream.videos[1].callbacks.error(new Error('failed'));
+  assert.equal(stream.videos.length, 2);
+  stream.unmount();
+});
+
+test('NVENC clears on source replacement even with identical SPS and disposes pending frames on draw failure', () => {
+  for (const renderError of [false, true]) {
+    const stream = mountStream({ renderError });
+    stream.socket.message(nvencConfig);
+    const pending = frame();
+    stream.videos[0].callbacks.output(pending);
+    if (renderError) stream.refresh();
+    else {
+      stream.socket.message({ ...videoConfig, codec: 'h264' });
+      assert.equal(stream.videos[1].config.hardwareAcceleration, undefined);
+      stream.videos[1].callbacks.output(frame());
+      assert.equal(stream.drawn.length, 1, 'scrcpy draws synchronously');
+    }
+    assert.equal(pending.closeCalls, 1);
+    assert.equal(stream.visibility.size, 0);
+    assert.equal(stream.animations.size, 0);
+    stream.refresh();
+    assert.ok(!stream.drawn.includes(pending));
+    stream.unmount();
+  }
+});
+
+test('generated NVENC arrivals, clock jumps, loss and visibility changes keep at most three frames and release each once', () => {
+  for (let seed = 1; seed <= 12; seed++) {
+    let state = seed, pts = 0;
+    const random = n => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) >>> 8) % n;
+    const stream = mountStream(), frames = [];
+    stream.socket.message(nvencConfig);
+    let hidden = false;
+    for (let step = 0; step < 160; step++) {
+      const operation = random(10), before = stream.drawn.length;
+      stream.advance([0, 1, 8, 16, 20, 200, 201][random(7)]);
+      if (operation < 6) {
+        pts += [0, 1, 16666, 16667, 200000, 200001, -33000][random(7)];
+        const next = { ...frame(), timestamp: random(15) ? pts : NaN };
+        frames.push(next);
+        stream.videos[0].callbacks.output(next);
+      } else if (operation < 8) stream.refresh();
+      else if (operation === 8) stream.hide(hidden = !hidden);
+      else {
+        stream.videos[0].decodeQueueSize = 8;
+        stream.socket.message({ type: 'video-frame', keyframe: true, timestamp: 0, data: 'AA==' });
+        stream.videos[0].decodeQueueSize = 0;
+        assert.equal(stream.animations.size, 0);
+      }
+      const pending = frames.filter(f => !f.closeCalls).length;
+      assert.ok(pending <= (hidden ? 0 : 3), 'seed ' + seed + ', step ' + step);
+      assert.equal(stream.animations.size, pending ? 1 : 0);
+      assert.ok(stream.drawn.length - before <= (!hidden && (operation === 6 || operation === 7) ? 1 : 0));
+      assert.equal(new Set(stream.drawn).size, stream.drawn.length);
+    }
+    stream.unmount();
+    stream.refresh();
+    assert.equal(stream.visibility.size + stream.animations.size, 0);
+    assert.ok(frames.every(f => f.closeCalls === 1));
+  }
 });
 
 test('a stalled H.264 decoder recovers on a fresh keyframe while audio and the socket stay live', () => {
@@ -534,4 +664,41 @@ test('generated video packets reject malformed headers, foreign frames and stale
   assert.equal(late.closeCalls, 1);
   assert.equal(stream.hook.send(tap), false);
   assert.equal(stream.updates.length, before);
+});
+
+test('hidden NVENC startup waits for a visible refresh then enforces the first frame deadline', () => {
+  const stream = mountStream();
+  stream.socket.message(ready);
+  stream.hide(true);
+  stream.socket.message(nvencConfig);
+  stream.videos[0].callbacks.output(frame());
+  const timeout = stream.timers.values().next().value;
+  stream.timers.clear();
+  timeout();
+  assert.equal(stream.timers.size, 0);
+  assert.equal(stream.socket.readyState, 1);
+  stream.hide(false);
+  assert.equal(stream.timers.size, 1);
+  stream.timers.values().next().value();
+  assert.equal(stream.socket.readyState, 2);
+  stream.unmount();
+});
+
+test('NVENC absorbs three-frame bursts at 60 Hz, discards stale batches and never pads the FPS count', () => {
+  const stream = mountStream();
+  stream.socket.message(nvencConfig);
+  const output = pts => stream.videos[0].callbacks.output({ ...frame(), timestamp: pts });
+  for (let i = 0; i < 180; i += 3) {
+    for (let j = 0; j < 3; j++) output(Math.round((i + j + 1) * 1e6 / 60));
+    for (let j = 0; j < 3; j++) { stream.refresh(); stream.advance(1000 / 60); }
+  }
+  assert.equal(stream.drawn.length, 180);
+  output(4000000); output(4070000);
+  stream.refresh();
+  assert.equal(stream.drawn.at(-1).timestamp, 4070000);
+  output(4090000); output(4100000);
+  stream.advance(70); stream.refresh(); stream.refresh();
+  assert.equal(stream.drawn.length, 182);
+  assert.equal(stream.drawn.at(-1).timestamp, 4100000);
+  stream.unmount();
 });

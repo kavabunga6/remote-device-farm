@@ -3909,5 +3909,10 @@
   "boot.keep": "Créez jusqu’à 5 instantanés. Enregistrez la session à l’arrêt pour la redémarrer depuis un instantané.",
   "boot.duplicate": "Ce nom d’instantané est déjà utilisé.",
   "avd.bootInvalid": "Vérifiez le mode de démarrage, la sauvegarde de la session et le nom de l’instantané.",
-  "avd.snapshotFailed": "Impossible de confirmer l’opération sur l’instantané. Actualisez la liste et vérifiez l’état de la session."
+  "avd.snapshotFailed": "Impossible de confirmer l’opération sur l’instantané. Actualisez la liste et vérifiez l’état de la session.",
+  "display.streamSize": "Résolution du flux",
+  "display.streamNative": "Native",
+  "display.streamHint": "Limite le côté le plus long pour scrcpy et NVENC. Une image plus petite améliore la réactivité. La résolution et les DPI de l’écran Android restent inchangés.",
+  "display.streamNativeLimit": "NVENC accepte jusqu’à 2400 pixels sur le côté le plus long et environ 2,6 Mpx par image.",
+  "display.streamInvalid": "Choisissez une résolution dans la liste."
 }

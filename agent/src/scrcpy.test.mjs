@@ -278,6 +278,7 @@ test('scrcpy launch requests an IDR at least once per second', () => {
   const args = scrcpyServerArgs('emulator:5555', '/data/local/tmp/server.jar', 42, 'opus');
   assert.ok(args.includes('video_codec_options=i-frame-interval:int=1'));
   assert.ok(args.includes('audio_codec=opus'));
+  assert.ok(args.includes('clipboard_autosync=false'));
   assert.ok(args.includes('scid=0000002a'));
 });
 
@@ -573,6 +574,20 @@ function nativeFixture(options = {}) {
   stream.videoConfig = {width: 720, height: 1280, data: 'config'};
   return {stream, sent, control, geometries, events, setRead: value => {read = value;}, fail: error => failed(error), closed: () => closed, released: () => released, reads: () => reads};
 }
+
+test('a combined touchscreen and stylus keeps scrcpy finger input without another socket', async () => {
+  const f = nativeFixture();
+  f.setRead(async () => ({ exitCode: 0, stdout: 'Sources: KEYBOARD | TOUCHSCREEN | STYLUS\nSurfaceOrientation: 0' }));
+  await f.stream.startNativeTouch();
+  assert.equal(f.stream.nativeTouchReady, false);
+  assert.equal(f.stream.nativeTouch, null);
+  f.stream.touch({ action: 'down', x: 11, y: 19 });
+  await f.stream.releaseInput();
+  assert.deepEqual(f.control.map(msg => [msg[0], msg[1]]), [[2, 0], [2, 1]]);
+  assert.deepEqual(f.sent, []);
+  await f.stream.close();
+  assert.equal(f.closed(), 1);
+});
 
 test('native gestures wait for an observed actual rotation and keep down/move/up ordered', async () => {
   const f = nativeFixture();

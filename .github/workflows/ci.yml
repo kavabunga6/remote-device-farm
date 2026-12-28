@@ -82,8 +82,11 @@ jobs:
       - name: Check emulator image layout and ADB authentication gate
         run: |
           for tool in bash timeout dd od tr; do command -v "$tool"; done
-          bash -n agent/emulator-image/adb-auth-gate.sh
+          for script in adb-auth-gate rdf-emulator rdf-video; do bash -n "agent/emulator-image/$script.sh"; done
+          sh -n agent/emulator-image/build-vp9.sh
           python -B -m unittest discover -s agent/emulator-image -p 'test_*.py'
+      - name: Test Android VP9 parser and launcher libraries without a GPU
+        run: docker build --target nvdec agent/emulator-image
       - name: Verify registry uploads through real nginx
         run: |
           docker build --build-context web_config=frontend -f scripts/test/registry-proxy.Dockerfile --tag rdf-registry-proxy-ci scripts/test
@@ -242,6 +245,9 @@ jobs:
             printf "%s\n" "$listing" | grep -q "^./emulator-image/adb-auth-gate.sh$"
             printf "%s\n" "$listing" | grep -q "^./emulator-image/secure-ramdisk.py$"
             printf "%s\n" "$listing" | grep -q "^./emulator-image/xorg.conf$"
+            for source in apksim-image/Dockerfile nvenc/Dockerfile nvenc/main.cpp emulator-image/rdf-video.sh emulator-image/build-vp9.sh emulator-image/vp9-parser.c; do
+              printf "%s\n" "$listing" | grep -Fxq "./$source"
+            done
             if printf "%s\n" "$listing" | grep -Eq "(^|/)(\.env[^/]*|adbkey(\.pub)?|[^/]+\.(key|crt|pem))$"; then exit 1; fi
           '
       - name: Verify agent image with restricted source permissions

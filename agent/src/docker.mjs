@@ -7,6 +7,7 @@ import { diagnosticReporter, diagnosticSecrets, diagnosticSeverity, dockerLogLin
 import { ContainerPerformance } from './container-performance.mjs';
 import { applyCameraImage } from './camera-image.mjs';
 import { runEmuConsole, validateEmuConsoleArgs } from './emu-console.mjs';
+import { FrameStore, verifyFrameMount } from './frame-store.mjs';
 import { DockerTransport } from './docker-transport.mjs';
 import { emulatorConfig, SD_CARD_LAUNCH_SCRIPT } from './docker-emulator-config.mjs';
 import * as networkOps from './docker-networks.mjs';
@@ -21,8 +22,9 @@ export function registryAuthHeader(auth) {
 }
 
 export class DockerClient extends DockerTransport {
-  constructor(socketPath) {
+  constructor(socketPath, frameControlId = null) {
     super(socketPath);
+    this.frames = frameControlId ? new FrameStore(this, frameControlId) : null;
     this.performance = new ContainerPerformance(this);
   }
 
@@ -104,18 +106,24 @@ export class DockerClient extends DockerTransport {
       } } });
     }
     const containerName = disk?.containerName ?? name;
-    let created;
+    let created, frame;
     try {
       signal?.throwIfAborted();
       const networks = await this.ensureSessionNetworks(sessionId, agentId, selfContainerId);
       signal?.throwIfAborted();
+      if (this.frames && contract && profile.gpuBackend === 'cuda' && !disk?.existing) {
+        frame = await this.frames.prepare(sessionId, selfContainerId, signal);
+        if (frame) (body.HostConfig.Mounts ??= []).push(frame);
+        signal?.throwIfAborted();
+      }
       body.HostConfig.NetworkMode = networks.management;
       body.NetworkingConfig.EndpointsConfig = { [networks.management]: { Aliases: [name] } };
       created = await this.request('POST', `/containers/create?name=${encodeURIComponent(containerName)}`, body);
       // Never interrupt a mutating Docker call. Its response is needed for rollback.
-      if (disk) {
-        const repository = profile.image.split('@')[0];
-        await verifyDisk(this, await this.inspect(created.Id), agentId, profile.virtualDevice, [repository]);
+      if (frame || disk) {
+        const detail = await this.inspect(created.Id, { signal });
+        if (frame) verifyFrameMount(detail, frame);
+        if (disk) await verifyDisk(this, detail, agentId, profile.virtualDevice, [profile.image.split('@')[0]]);
       }
       signal?.throwIfAborted();
       await this.request('POST', `/containers/${encodeURIComponent(created.Id)}/start`);
@@ -130,7 +138,7 @@ export class DockerClient extends DockerTransport {
       await this.removeSessionNetworks(sessionId, agentId, selfContainerId).catch(() => {});
       throw error;
     }
-    return { containerId: created.Id, name, ...(disk ? { existingDisk: disk.existing } : {}) };
+    return { containerId: created.Id, name, ...(frame ? { frameMapped: true } : {}), ...(disk ? { existingDisk: disk.existing } : {}) };
   }
 
   // Create the per-session FAT image before running the original image's full command.
@@ -168,7 +176,8 @@ export class DockerClient extends DockerTransport {
 
   cameraImage(containerId, sessionId, agentId, params) { return applyCameraImage(this, containerId, sessionId, agentId, params); }
 
-  removeSessionNetworks(sessionId, agentId, selfContainerId) {
+  async removeSessionNetworks(sessionId, agentId, selfContainerId) {
+    await this.frames?.remove(sessionId, agentId);
     return networkOps.removeSessionNetworks(this, sessionId, agentId, selfContainerId);
   }
 

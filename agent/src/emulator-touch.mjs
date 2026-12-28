@@ -232,6 +232,15 @@ export class EmulatorTouchController {
     return true;
   }
 
+  // A queued up may still be waiting for the down RPC. Keyboard events sent
+  // on another channel must not overtake that focus change.
+  pendingTouches() {
+    if (!this.draining) return null;
+    return new Promise(resolve => this.idleWaiters.push(resolve)).then(() => {
+      if (this.failed || this.closed || this.closing || this.resetting) throw new Error(diagnostic('emulator-touch.7cec56d643'));
+    });
+  }
+
   async drain() {
     if (this.draining) return;
     this.draining = true;

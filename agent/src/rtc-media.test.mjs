@@ -87,3 +87,18 @@ test('Opus sample clock rebases after silence or explicit restart without runnin
   assert.deepEqual(clock.accept(30000, 960, 2040), {position: 97920, discontinuity: false});
   assert.deepEqual(clock.accept(20000, 960, 3040), {position: 145920, discontinuity: true});
 });
+
+test('RTC touch forwards only a bounded, complete viewport containing the point', () => {
+  const rand = n => (Math.imul(n, 1664525) + 1013904223) >>> 0;
+  let seed = 838;
+  for (let i = 0; i < 250; i++) {
+    const viewportWidth = (seed = rand(seed)) % 8500;
+    const viewportHeight = (seed = rand(seed)) % 8500;
+    const x = viewportWidth - (seed % 2), y = viewportHeight - 1;
+    const input = { kind: 'touch', action: 'up', pointerId: 0, x, y, viewportWidth, viewportHeight };
+    if (viewportWidth >= 2 && viewportHeight >= 2 && Math.max(viewportWidth, viewportHeight) <= 8192 && x < viewportWidth) {
+      assert.deepEqual(rtcInputParams(input), input);
+    } else assert.throws(() => rtcInputParams(input));
+    assert.throws(() => rtcInputParams({ ...input, viewportWidth: undefined }));
+  }
+});

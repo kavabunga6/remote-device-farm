@@ -4,6 +4,23 @@ import { readFile } from 'node:fs/promises';
 import { parseManifest, checkManifestProfile } from '../src/profile-manifest.js';
 import { parseLaunchOptions, parseEmulatorParams, resolveLaunchOptions, normalizeProfileResources, mergeLaunchStorage } from '../src/launch-options.js';
 
+test('stream size accepts only advertised numbers, with native distinct from automatic', () => {
+  const valid = [0, 720, 960, 1280, 1600, 1920, 2400];
+  const profile = { cpu: 4, memory_mb: 4096, disk_gb: 16 };
+  const defaults = resolveLaunchOptions(profile, {});
+  assert.ok(!('streamMaxSize' in defaults));
+  for (const streamMaxSize of valid) {
+    const saved = mergeLaunchStorage({ streamMaxSize }, { diskGb: 16 });
+    assert.deepEqual(resolveLaunchOptions(profile, saved), { ...defaults, streamMaxSize });
+  }
+  for (const streamMaxSize of [
+    null, false, true, '', [], {}, Infinity, NaN, -1, 2401, Number.MAX_SAFE_INTEGER,
+    ...valid.flatMap(n => [String(n), [n], n - 1, n + 1, n + 0.1]),
+  ]) {
+    assert.throws(() => parseLaunchOptions({ streamMaxSize }), { status: 400, code: 'invalid_launch_options' });
+  }
+});
+
 test('launch options enforce numeric storage boundaries and explicit inheritance', () => {
   assert.deepEqual(parseLaunchOptions(undefined), {});
   assert.deepEqual(parseLaunchOptions({privileged:true}), {privileged:true});

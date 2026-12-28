@@ -19,6 +19,7 @@ export function loadControlConfig(env = process.env) {
   }
   return {
     agentId, slots, ioContainerOverride,
+    nvencMmap: env.AGENT_NVENC_MMAP === '1',
     readAhead: env.AGENT_ANDROID_READ_AHEAD === '1',
     selfContainerId: os.hostname(),
     packetCaptureImage: env.RDF_PACKET_CAPTURE_IMAGE || undefined,

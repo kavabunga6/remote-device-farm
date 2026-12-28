@@ -90,8 +90,8 @@ if quick_receipt >/dev/null; then fail "accepted a dirty mapped file"; fi
         args = launcher[launcher.index("emulator_args=("):launcher.index("# The gate remains")]
         # Exercise only the argument array and cleanup function. The binary
         # itself and the rest of the entrypoint are never executed.
-        invocation = next(line for line in launcher.splitlines() if line.startswith('"$EMULATOR" '))
-        self.assertEqual(invocation, '"$EMULATOR" "${emulator_args[@]}" "${boot_args[@]}" &')
+        invocation = next(line for line in launcher.splitlines() if line.startswith('env "${emulator_env[@]}" "$EMULATOR" '))
+        self.assertEqual(invocation, 'env "${emulator_env[@]}" "$EMULATOR" "${emulator_args[@]}" "${boot_args[@]}" &')
         cleanup = launcher[launcher.index("cleanup() {"):launcher.index("trap cleanup EXIT")]
         self.script(cleanup + r"""
 pids=() xorg_pid='' emulator_pid=42 requested_stop=1

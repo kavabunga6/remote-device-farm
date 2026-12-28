@@ -49,6 +49,7 @@ async function fixture() {
   let actor = OWNER;
   const auth = { authenticate: async () => ({ user: { id: actor, username: actor, role: 'user' }, via: 'cookie' }) } as unknown as AuthService;
   const launches: Record<string, any>[] = [];
+  const captureSizes: unknown[] = [];
   const controls = { deleted: [] as string[], online: true, acknowledge: false, stops: 0 };
   const hub = new AgentHub(pool);
   hub.hasAgent = () => controls.online;
@@ -56,7 +57,7 @@ async function fixture() {
   hub.stopSession = () => { controls.stops++; };
   hub.command = async (host, id, action, params) => {
     assert.equal(host, 'node');
-    if (action === 'start') { launches.push(params.profile as Record<string, any>); return new Promise(() => {}); }
+    if (action === 'start') { captureSizes.push(params.streamMaxSize); launches.push(params.profile as Record<string, any>); return new Promise(() => {}); }
     assert.equal(action, 'virtual-device-delete');
     assert.deepEqual(params.virtualDevice, { id: params.confirmId, ownerId: OWNER, imageDigest: digest });
     controls.deleted.push(String(params.confirmId));
@@ -90,7 +91,7 @@ async function fixture() {
   };
   const dispatch = () => runQueuePass({ pool, hub, config, policy: context.policy });
   const close = async () => { server.closeAllConnections(); server.close(); await hub.dispose(); await db.close(); };
-  return { db, request, launches, controls, context, dispatch, close, as: (id: string) => { actor = id; } };
+  return { db, request, launches, captureSizes, controls, context, dispatch, close, as: (id: string) => { actor = id; } };
 }
 
 test('device ownership, cancellation fence, live ADB, recovery, confirmed deletion and pinned image', async () => {
@@ -505,7 +506,7 @@ test('seeded save, cancel, discard, timeout and lost acknowledgement sequences p
 test('opt-in snapshots travel through the queue and keep the original GPU but never auto-restore', async () => {
   const f = await fixture();
   const { db, request, context, launches } = f;
-  const opts = { quickBoot: true, snapshots: true };
+  const opts = { quickBoot: true, snapshots: true, streamMaxSize: 1920 };
   const input = { ...interactive, launchOptions: opts, gpuMode: 'nvidia' };
   try {
     await request('!sessions', 'POST', { ...input, saveOnStop: false }, 400);
@@ -522,7 +523,8 @@ test('opt-in snapshots travel through the queue and keep the original GPU but ne
     assert.deepEqual((await request('!queue')).entries, []);
     await db.query("UPDATE profiles SET image=$1 WHERE id='android'", [image]);
     const queue = await request('!queue', 'POST', input, 201, 'first');
-    await request('!queue', 'POST', { ...input, launchOptions: { snapshots: true } }, 409, 'first');
+    await request('!queue', 'POST', { ...input, launchOptions: { ...opts, streamMaxSize: 0 } }, 409, 'first');
+    await request('!queue', 'POST', { ...input, launchOptions: { snapshots: true, streamMaxSize: 1920 } }, 409, 'first');
     await f.dispatch();
     assert.equal(launches[0]?.quickBoot, true);
     assert.equal(launches[0]?.snapshots, true);
@@ -578,6 +580,8 @@ test('opt-in snapshots travel through the queue and keep the original GPU but ne
       const p = launches.at(-1)!;
       assert.equal(launches.length, i + 2);
       assert.equal(p.gpuMode, 'nvidia');
+      assert.equal(f.captureSizes[i + 1], 1920);
+      assert.ok(!('streamMaxSize' in p) && !('streamMaxSize' in p.virtualDevice));
       assert.equal(p.quickBoot, boot.quickBoot);
       assert.equal(p.snapshot, boot.snapshot);
       assert.equal(p.snapshots, true);

@@ -12,7 +12,7 @@ import { redactLog } from './application-log.js';
 import { assertLaunchOverridesAllowed } from './launch-permissions.js';
 import { hostGpuBackend } from './gpu-modes.js';
 import { launchDisplay } from './profile-hardware.js';
-import { assertHostLaunchOptions, assertLaunchOptionsAccess, normalizeProfileResources, mergeLaunchStorage, resolveLaunchOptions, type LaunchOptions } from './launch-options.js';
+import { assertHostLaunchOptions, assertLaunchOptionsAccess, normalizeProfileResources, mergeLaunchStorage, resolveLaunchOptions, streamOptions, type LaunchOptions } from './launch-options.js';
 import { getSecretBox, openEnv } from './secrets.js';
 import { registryAuthFor } from './registry.js';
 import { initializeSessionLease, parseLeaseTtlSeconds } from './session-lease.js';
@@ -186,6 +186,7 @@ export async function createSession(
     // Images of the farm registry or the company registry are pulled with credentials valid for this start only.
     const registryAuth = await registryAuthFor(pool, box, String(profile.image), 'pull', hostId);
     launchSession(context, id, hostId, {
+      ...streamOptions(profile.launchOptions.streamMaxSize),
       profile: {
         id: profile.id, name: profile.name, image: profile.image,
         ...parseAndroidBoot(profile.launchOptions),

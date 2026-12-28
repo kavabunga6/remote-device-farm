@@ -1,4 +1,5 @@
 import { diagnostic } from '../diagnostics.mjs';
+import { lockedRotation, usesMappedEncoder } from '../nvenc-rotation.mjs';
 import { NetworkInspector } from '../network-inspector.mjs';
 import { agentMessage } from '../messages.mjs';
 import { probeAndroid, androidCapabilities } from './android-capabilities.mjs';
@@ -6,7 +7,7 @@ import { diagnosticReporter } from '../session-diagnostics.mjs';
 import { DeviceProvider } from './base.mjs';
 import { beginEmulatorReconnect, probeRecoveredEmulators, recoverEmulators } from './emulator-recovery.mjs';
 import { resolveGpuBackend } from '../docker-options.mjs';
-import { androidOps } from './android-ops.mjs';
+import { androidOps, checkedStreamMaxSize } from './android-ops.mjs';
 import { AndroidTraceCapture, recordAndroidTrace, sampleAndroidProcesses } from '../android-performance.mjs';
 import { validateVirtualDevice } from '../virtual-disk.mjs';
 import { validateProfile } from '../config.mjs';
@@ -36,8 +37,20 @@ export class EmulatorProvider extends DeviceProvider {
     return {
       ...this.shared,
       rotate: async (s, p, { sessionId }) => {
+        if (!s.captureDisplay && usesMappedEncoder(this.config, s)) {
+          const source = this.streams.controlStream(sessionId, s.serial);
+          const resume = await source?.pauseForRotation?.();
+          try {
+            const result = await this.adb.rotate(s.serial, p.orientation, { emulator: true });
+            // Keep the verified angle even when the last viewer disconnected.
+            // An unverified Android viewport must use the composed display.
+            try { s.displayRotation = await lockedRotation(this.adb, s.serial, p.orientation); }
+            catch { s.captureDisplay = true; delete s.displayRotation; }
+            await this.streams.captureRotatedDisplay(sessionId, s.serial, s.displayRotation);
+            return result;
+          } finally { resume?.(); }
+        }
         // Emulator WebRTC can keep sending the natural framebuffer after Android rotates.
-        // Capture the composed display so video and input use the same coordinates.
         s.captureDisplay = true;
         await this.streams.captureRotatedDisplay(sessionId, s.serial);
         return this.adb.rotate(s.serial, p.orientation, { emulator: true });
@@ -152,6 +165,7 @@ export class EmulatorProvider extends DeviceProvider {
 
   async startEmulator(sessionId, params, { onProgress, onLog, signal } = {}) {
     signal?.throwIfAborted();
+    const streamMaxSize = checkedStreamMaxSize(params?.streamMaxSize);
     const report = progressReporter(onProgress);
     const seenOutput = new Set();
     const emit = event => {
@@ -175,7 +189,7 @@ export class EmulatorProvider extends DeviceProvider {
       { ...host, slots: this.policy.slots }, profile, async () => {
         const preparingAt = performance.now();
         const entry = { name: 'rdf-' + sessionId, serial: `rdf-${sessionId}:5555`,
-          cpu: profile.cpu, memoryMb: profile.memoryMb, startupPending: true };
+          cpu: profile.cpu, memoryMb: profile.memoryMb, gpuBackend: profile.gpuBackend, streamMaxSize, startupPending: true };
         if (profile.virtualDevice) {
           const { id, ownerId, imageDigest } = profile.virtualDevice;
           entry.virtualDevice = { id, ownerId, imageDigest };

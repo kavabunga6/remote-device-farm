@@ -96,3 +96,35 @@ test('ADB TV navigation preserves Android OK and Enter as distinct keycodes', as
   for (const code of [19, 20, 21, 22, 23, 66]) await adb.input('tv-fixture', { kind: 'key', keyCode: code });
   assert.deepEqual(calls, [19, 20, 21, 22, 23, 66].map(code => ['-s', 'tv-fixture', 'shell', 'input', 'keyevent', String(code)]));
 });
+
+test('fallback text is one quoted device argument and failures never echo typed content', async () => {
+  const adb = new AdbClient();
+  let argv;
+  adb.connect = async () => {};
+  adb.run = async (_serial, args) => { argv = args; return { exitCode: 0 }; };
+  const corpus = ["'two words'", 'https://example.test/?q=2&v=1', 'a "b"', 'Привет, мир!', ' '.repeat(1000)];
+  let seed = 0x4adb;
+  const symbols = Array.from("abc 12+'\"/?.;()-!&$@<>=,\\ЁЯ");
+  for (let i = 1; i < 80; i++) {
+    corpus.push(Array.from({ length: i }, () => {
+      seed = Math.imul(seed, 1664525) + 1013904223 >>> 0;
+      return symbols[seed % symbols.length];
+    }).join(''));
+  }
+  for (const text of corpus) {
+    await adb.input('mine', { kind: 'text', text });
+    assert.equal(argv.length, 4);
+    assert.deepEqual(argv.slice(0, 3), ['shell', 'input', 'text']);
+    const word = argv[3];
+    if (/^[A-Za-z0-9_.:/@%+=,-]+$/.test(word)) assert.equal(word, text.replaceAll(' ', '%s'));
+    else {
+      assert.ok(word.startsWith("'") && word.endsWith("'"));
+      const parts = word.slice(1, -1).split("'\\''");
+      assert.ok(parts.every(s => !s.includes("'")));
+      assert.equal(parts.join("'"), text.replaceAll(' ', '%s'));
+    }
+  }
+  adb.run = async () => ({ exitCode: 1, stderr: 'error includes my-private-text' });
+  await assert.rejects(adb.input('mine', { kind: 'text', text: 'my-private-text' }),
+    error => !error.message.includes('my-private-text'));
+});

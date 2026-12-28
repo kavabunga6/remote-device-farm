@@ -3,6 +3,7 @@ import { t } from './i18n';
 
 export type ConnectionMode = 'websocket' | 'webrtc';
 export type TransportOption = ConnectionMode | 'scrcpy';
+export type NativeVideo = 'vp8' | 'nvenc' | null;
 export type RtcCodec = 'h264' | 'vp8';
 
 // The agent advertises its node-wide policy on the ordinary session socket.
@@ -21,7 +22,7 @@ export function rtcUnavailable(config: RtcConfiguration | null, codec: RtcCodec 
 }
 
 export function initialTransport(sessionId: string, mode: ConnectionMode = 'websocket', failure = '') {
-  return { sessionId, mode, reason: rtcUnavailable(null, null), failure, native: false, canSelectScrcpy: false };
+  return { sessionId, mode, reason: rtcUnavailable(null, null), failure, native: null as NativeVideo, canSelectScrcpy: false };
 }
 
 export type TransportChoice = ReturnType<typeof initialTransport>;

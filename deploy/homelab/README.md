@@ -4,6 +4,10 @@ This optional Compose example deploys PostgreSQL, the broker, web UI and a Linux
 
 All names, IPs and paths here are placeholders. Replace documentation IP `192.0.2.10`, domain `farm.example` and directory `/opt/device-farm` with your own values before use. No credentials, certificates, installed GPU images or measured node settings are included.
 
+## Temporary files
+
+Use a private directory created with `mktemp -d /tmp/rdf-deploy.XXXXXXXX` on the target for each build or verification run. Stream archives directly to the unpacker when possible. Keep test scripts, extracted sources and caches inside that directory and clean it up on success, cancellation and failure. Leave the SSH user's home directory untouched. Keep active Compose files, credentials, persistent data and backups in their designated locations.
+
 ## Prepare the target environment
 
 1. Inspect Docker, available CPU/RAM/disk, `/dev/kvm`, occupied ports and existing networks. Set the per-service resource limits required by `compose.yaml` from actual available capacity.

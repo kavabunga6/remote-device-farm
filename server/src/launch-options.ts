@@ -9,6 +9,7 @@ import { resolveStorage, type StorageRequest } from './storage.js';
 export type LaunchOptions = AndroidBoot & {
   model?: HardwareModelId;
   display?: AndroidDisplay;
+  streamMaxSize?: number;
   cpu?: number; memoryMb?: number; guestCores?: number | null; guestMemoryMb?: number | null;
   diskGb?: number; sdCardMb?: number; emulatorParams?: string; privileged?: boolean;
 };
@@ -50,8 +51,14 @@ export function parseLaunchOptions(value: unknown): LaunchOptions {
   if (value === undefined) return {};
   if (!value || typeof value !== 'object' || Array.isArray(value)) invalid('launchOptions must be an object');
   const input = value as Record<string, unknown>;
-  if (Object.keys(input).some(key => !['cpu', 'memoryMb', 'guestCores', 'guestMemoryMb', 'diskGb', 'sdCardMb', 'emulatorParams', 'privileged', 'model', 'display', 'quickBoot', 'snapshots', 'snapshot'].includes(key))) invalid('Unknown launch option; Docker host arguments are not supported');
+  if (Object.keys(input).some(key => !['cpu', 'memoryMb', 'guestCores', 'guestMemoryMb', 'diskGb', 'sdCardMb', 'emulatorParams', 'privileged', 'model', 'display', 'streamMaxSize', 'quickBoot', 'snapshots', 'snapshot'].includes(key))) invalid('Unknown launch option; Docker host arguments are not supported');
   const result: LaunchOptions = parseAndroidBoot(input);
+  if (input.streamMaxSize !== undefined) {
+    if (typeof input.streamMaxSize !== 'number' || ![0, 720, 960, 1280, 1600, 1920, 2400].includes(input.streamMaxSize)) {
+      invalid('streamMaxSize must be one of 0, 720, 960, 1280, 1600, 1920, 2400');
+    }
+    result.streamMaxSize = input.streamMaxSize;
+  }
   if (input.display !== undefined) {
     if (input.model !== undefined || !isAndroidDisplay(input.display)) invalid(uiMessage('display.invalid', {}, 'en'));
     // Canonical key order keeps a reordered JSON request idempotent.
@@ -86,6 +93,10 @@ export function parseLaunchOptions(value: unknown): LaunchOptions {
   }
   assertBootCompatible(result);
   return result;
+}
+// Keep the capture limit outside the AVD profile. Absence means auto, zero is native.
+export function streamOptions(streamMaxSize?: number): Pick<LaunchOptions, 'streamMaxSize'> {
+  return streamMaxSize === undefined ? {} : { streamMaxSize };
 }
 export function assertLaunchOptionsAccess(options: LaunchOptions, user: { role: string }): void {
   if (options.snapshots && (!hasPermission(user, 'sessions.control') || !hasPermission(user, 'sessions.view'))) {

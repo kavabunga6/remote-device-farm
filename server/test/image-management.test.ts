@@ -168,6 +168,67 @@ test('post-cleanup inventory outages keep reconciliation pending until existence
 });
 
 
+test('cache preview is invariant to Docker ordering and still invalidates changed or incomplete inventories', async () => {
+  const f = await fixture();
+  try {
+    let seed = 0x13d35;
+    function permute<T>(input: T[]): T[] {
+      const result = [...input];
+      for (let i = result.length - 1; i > 0; --i) {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        const j = seed % (i + 1);
+        [result[i], result[j]] = [result[j], result[i]];
+      }
+      return result;
+    }
+    const ids = [A, B, C];
+    const inventory = ids.map(id => ({
+      id, tags: [repo + ':first-' + id[7], repo + ':other-' + id[7]], digests: [repo + '@' + id, 'mirror/rdf-emulator@' + id],
+      firstSeenAt: '2025-01-01T00:00:00Z', lastUsedAt: null, package: 'sdk', sizeBytes: 1200, containers: [], blockers: [] as string[],
+    }));
+    let rows = inventory;
+    Object.assign(f.hub, { command: async () => ({ items: permute(rows).map(x => ({
+      ...x, tags: permute(x.tags), digests: permute(x.digests), blockers: [...x.blockers],
+    })) }) });
+    const input = { scope: 'cache', action: 'delete', hostId: 'node', ids };
+    const plan = await f.manager.preview(input);
+    for (let i = 0; i < 24; ++i) {
+      const order = permute([...ids, ids[i % 3]]);
+      const next = await f.manager.preview({ ...input, ids: order });
+      assert.equal(next.token, plan.token);
+      assert.deepEqual(next.ids, ids);
+      assert.equal(next.blocked, false);
+    }
+    // The automatic policy caps work at 100. Equally old images straddling
+    // that limit must always select the same unprotected set.
+    const retention = { scope: 'cache', action: 'retention', hostId: 'node' };
+    rows = Array.from({ length: 112 }, (_, i) => ({
+      ...inventory[0], id: 'sha256:' + i.toString(16).padStart(64, '0'),
+      firstSeenAt: '2000-01-01T00:00:00Z', blockers: i % 13 === 0 ? ['container'] : [],
+    }));
+    const expected = rows.filter(row => !row.blockers.length).map(row => row.id).sort().slice(0, 100);
+    assert.equal(expected.length, 100);
+    const auto = await f.manager.preview(retention);
+    for (let i = 0; i < 12; ++i) {
+      const preview = await f.manager.preview(retention);
+      assert.deepEqual(preview.ids, expected);
+      assert.equal(preview.token, auto.token);
+      assert.equal(preview.blocked, false);
+    }
+    rows = [inventory[0], inventory[0], inventory[2]];
+    await assert.rejects(f.manager.preview(input), { code: 'unavailable' });
+    rows = inventory.slice(0, 2);
+    await assert.rejects(f.manager.preview(input), { code: 'not_found' });
+    rows = inventory;
+    inventory[0].sizeBytes++;
+    await assert.rejects(f.manager.enqueue({ ...input, token: plan.token }, null), { code: 'changed' });
+    inventory[0].sizeBytes--;
+    inventory[1].blockers.push('container');
+    await assert.rejects(f.manager.enqueue({ ...input, token: plan.token }, null), { code: 'protected' });
+    assert.equal((await f.manager.jobs()).length, 0);
+  } finally { await f.close(); }
+});
+
 test('cache deletion reaches only the selected node and preserves protected server references', async () => {
   const f = await fixture(); try {
     await f.profile(); const calls: any[] = [];

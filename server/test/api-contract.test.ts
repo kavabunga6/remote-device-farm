@@ -270,6 +270,7 @@ test('real routes satisfy OpenAPI and UI wire types with cookie and bearer auth'
       { kind: 'key', keyCode: 3 },
       { kind: 'text', text: 'Contract text' },
       { type: 'input', kind: 'touch', action: 'down', pointerId: 0, x: 50, y: 100 },
+      { kind: 'touch', action: 'move', pointerId: 0, x: 1079, y: 2399, viewportWidth: 1080, viewportHeight: 2400 },
     ])
       assert.equal((await request('POST', `/api/sessions/${id}/input`, input, auth)).response.status, 200);
     assert.equal(

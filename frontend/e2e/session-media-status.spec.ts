@@ -17,6 +17,7 @@ async function mediaFixture(page: Page, options: {
   access?: 'view' | 'control';
   deviceType?: 'tv';
   profileResolution?: string;
+  waitForRotation?: () => Promise<void>;
 } = {}) {
   let audioEnabled = options.audioEnabled ?? true;
   let session: Record<string, unknown> | undefined;
@@ -109,6 +110,7 @@ async function mediaFixture(page: Page, options: {
   await page.route('**/api/sessions/' + sessionId + '/rotate', async route => {
     const { orientation } = route.request().postDataJSON();
     rotations.push(orientation);
+    await options.waitForRotation?.();
     session = { ...session, orientation };
     await route.fulfill({ json: { session } });
   });
@@ -181,6 +183,36 @@ test('a portrait phone profile keeps one left column while the frame rotates', a
   await rotate.click();
   await expect.poll(() => rotations).toEqual(['landscape', 'portrait']);
   await checkFrame(1600, 2560);
+});
+
+for (const theme of ['light', 'dark']) test('NVENC reports the actual source and gates scrcpy in ' + theme, async ({ page }, info) => {
+  await page.route('**/api/me/preferences', route => route.fulfill({ json: { preferences: { theme, fontScale: 1.25, fontFamily: 'system' } } }));
+  await mediaFixture(page, { audioEnabled: false });
+  await openMedia(page);
+  await sendMedia(page, { type: 'video-config', codec: 'h264', encoder: 'nvenc', data: 'AAAAAWdCAAk=' });
+  await sendMedia(page, { type: 'video-frame', keyframe: true, timestamp: 0, data: 'AA==' });
+  const badge = page.locator('[data-media=video]');
+  await expect(badge).toHaveText('NVENC');
+  await badge.click();
+  const select = page.locator('#session-transport');
+  await expect(select.locator('option:checked')).toHaveText('NVENC · WebSocket');
+  await expect(select.locator('option[value=scrcpy]')).toBeDisabled();
+  await sendMedia(page, { type: 'rtc-capabilities', available: false, canSelectScrcpy: true });
+  await expect(select.locator('option[value=scrcpy]')).toBeEnabled();
+  await expect(select.locator('option[value=webrtc]')).toBeDisabled();
+  for (const width of [1440, 420]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(select).toBeInViewport({ ratio: 0.99 });
+    await expect.poll(() => select.evaluate(element => {
+      const panel = element.closest('.session-menu') as HTMLElement;
+      return Math.max(panel.scrollWidth - panel.clientWidth, document.documentElement.scrollWidth - innerWidth);
+    })).toBeLessThanOrEqual(1);
+    await page.screenshot({ animations: 'disabled', path: info.outputPath('nvenc-' + theme + '-' + width + '.png') });
+  }
+  await sendMedia(page, { type: 'video-config', codec: 'h264', data: 'AAAAAWdCAAk=' });
+  await sendMedia(page, { type: 'video-frame', keyframe: true, timestamp: 0, data: 'AA==' });
+  await expect(badge).toHaveText('scrcpy');
+  await expect(select.locator('option:checked')).toHaveText('WebSocket · scrcpy');
 });
 
 test('transport status follows received frames and disconnect rather than the configured protocol', async ({ page }) => {
@@ -553,4 +585,91 @@ test('shared TV frames fit the available viewport without a console', async ({ p
     expect(frame!.x + frame!.width).toBeLessThanOrEqual(viewport.width);
     expect(frame!.y + frame!.height).toBeLessThanOrEqual(viewport.height);
   }
+});
+
+for (const [theme, width] of [['light', 1280], ['dark', 1920]] as const) {
+  test('direct keyboard input follows device focus in both workspaces / ' + theme, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: width === 1280 ? 800 : 1080 });
+    await page.route('**/api/me/preferences', route => route.fulfill({ json: { preferences: { theme } } }));
+    await mediaFixture(page, { audioEnabled: false });
+    await openMedia(page);
+    await sendImage(page, 'image/jpeg', 1080, 2400);
+    const touch = page.getByRole('application', { name: 'Сенсорный экран устройства' });
+    const commands = () => page.evaluate(() => (window as any).__mediaInputs
+      .filter((msg: any) => ['text', 'key'].includes(msg.kind)).map((msg: any) => msg.text ?? msg.keyCode));
+    const expected: (number | string)[] = [];
+    const keyboard = await page.context().newCDPSession(page);
+    for (const workspace of ['side', 'desk']) {
+      if (workspace === 'desk') await page.locator('.workspace-enter-desk').click();
+      await touch.click();
+      await expect(touch).toBeFocused();
+      const bounds = await touch.boundingBox();
+      await page.keyboard.press('a');
+      await page.keyboard.press('Space');
+      // Desktop Chrome uses the active keyboard layout when setting event.key.
+      for (const key of ['Я', 'ё']) {
+        await keyboard.send('Input.dispatchKeyEvent', { type: 'keyDown', key, text: key });
+        await keyboard.send('Input.dispatchKeyEvent', { type: 'keyUp', key });
+      }
+      await page.keyboard.press('Backspace');
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('Control+c');
+      await touch.evaluate(node => {
+        const clipboardData = new DataTransfer();
+        clipboardData.setData('text/plain', 'Привет, мир!');
+        node.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+      });
+      expected.push('a', ' ', 'Я', 'ё', 67, 66, 'Привет, мир!');
+      expect(await commands()).toEqual(expected);
+      expect(await touch.boundingBox()).toEqual(bounds);
+      await page.screenshot({ path: info.outputPath('keyboard-' + workspace + '-' + theme + '.png') });
+      await page.keyboard.press('Tab');
+      await expect(touch).not.toBeFocused();
+      await page.keyboard.press('y');
+      expect(await commands()).toEqual(expected);
+    }
+    await touch.focus();
+    await page.evaluate(() => (window as any).__closeMedia());
+    await page.keyboard.press('x');
+    expect(await commands()).toEqual(expected);
+    await keyboard.detach();
+  });
+}
+
+test('NVENC sends its actual viewport with finger input and drops it on a scrcpy video switch', async ({ page }) => {
+  await mediaFixture(page, { audioEnabled: false });
+  await openMedia(page);
+  for (const nvenc of [true, false]) {
+    const source = nvenc ? { encoder: 'nvenc', touchViewport: true } : {};
+    await sendMedia(page, { type: 'video-config', codec: 'h264', data: 'AAAAAWdCAAk=', nativeTouches: false, ...source });
+    await sendMedia(page, { type: 'video-frame', keyframe: true, timestamp: 0, data: 'AA==' });
+    await expect(page.locator('[data-media=video]')).toHaveText(nvenc ? 'NVENC' : 'scrcpy');
+    await page.locator('.touch-layer').click();
+    const contacts = await page.evaluate(() => (window as any).__mediaInputs
+      .filter((msg: any) => msg.kind === 'touch').slice(-2).map((msg: any) => [msg.action, msg.viewportWidth, msg.viewportHeight]));
+    expect(contacts).toEqual(['down', 'up'].map(action => [action, nvenc ? 720 : undefined, nvenc ? 1280 : undefined]));
+  }
+});
+
+test('a pending rotation pauses stale device input and a new landscape frame accepts typing', async ({ page }) => {
+  let resume!: () => void;
+  const lock = new Promise<void>(resolve => { resume = resolve; });
+  const { rotations } = await mediaFixture(page, { waitForRotation: () => lock });
+  await openMedia(page);
+  await sendImage(page, 'image/jpeg', 1080, 2400);
+  const surface = page.locator('.touch-layer');
+  const keys = () => page.evaluate(() => (window as any).__mediaInputs.filter((e: any) => e.kind === 'text').map((e: any) => e.text));
+  try {
+    await page.getByRole('button', { name: 'Повернуть экран' }).click();
+    await expect.poll(() => rotations).toEqual(['landscape']);
+    await expect(surface).toHaveCSS('pointer-events', 'none');
+    await surface.focus();
+    await page.keyboard.press('p');
+    expect(await keys()).toEqual([]);
+    await sendImage(page, 'image/jpeg', 2400, 1080);
+  } finally { resume(); }
+  await expect(surface).not.toHaveCSS('pointer-events', 'none');
+  await surface.click();
+  await page.keyboard.press('q');
+  expect(await keys()).toEqual(['q']);
 });
