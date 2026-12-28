@@ -11,6 +11,7 @@ import type { Config } from '../src/config.js';
 import { migrate } from '../src/db.js';
 import { ApiError } from '../src/http-common.js';
 import { createServerContext } from '../src/server-context.js';
+import type { RegistryMaintenance } from '../src/image-maintenance-client.js';
 import { ImageBuildWorker, type AgentJob } from '../src/image-build-worker.js';
 import { builderHost, registerImageRoutes } from '../src/routes/image-routes.js';
 import { authorizeRegistryRequest, issueRegistryToken, registryAuthFor } from '../src/registry.js';
@@ -26,7 +27,7 @@ const DIGEST_B = 'sha256:' + 'b'.repeat(64);
 const catalog = parseSdkList(readFileSync(new URL('../../agent/src/fixtures/sdkmanager-list.txt', import.meta.url), 'utf8'));
 const PLAY = 'system-images;android-34;google_apis_playstore;x86_64';
 
-async function fixture() {
+async function fixture(registry?: Pick<RegistryMaintenance, 'inventory'>) {
   const db = new PGlite();
   const query = async (sql: string, values?: unknown[]) => {
     const result = values === undefined ? (await db.exec(sql)).at(-1) : await db.query(sql, values);
@@ -70,7 +71,7 @@ async function fixture() {
   } } as unknown as AgentHub;
   let actor: string | null = ADMIN;
   const auth = { authenticate: async () => actor === null ? null : ({ user: { id: actor, role: actor === ADMIN ? 'admin' : 'user' }, via: 'cookie' }) } as unknown as AuthService;
-  const worker = new ImageBuildWorker(pool, hub, undefined, 10);
+  const worker = new ImageBuildWorker(pool, hub, undefined, 10, registry);
   const app = express(); app.use(express.json()); registerImageRoutes(app, createServerContext(pool, {} as Config, auth, undefined, hub), worker);
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     res.status(error instanceof ApiError ? error.status : 500).json({ error: { code: error instanceof ApiError ? error.code : 'internal_error', message: String((error as Error).message) } });
@@ -195,6 +196,79 @@ function completedJob(id = 'background-job', digest = DIGEST_A, finishedAt = '20
   return { id, state: 'done', package: PLAY, image: repository + ':' + imageTag(entry), digest, finishedAt,
     profiles: buildManifest([entry], { registry: repository }).profiles };
 }
+
+test('catalog restores a verified same-digest push atomically and retries transient failures', async () => {
+  const repository = 'farm.example.com/rdf-emulator';
+  const build = { ...completedJob('restored'), createdAt: '2026-10-07T07:50:00Z',
+    validation: { version: 1, checks: { off: { bootCompleted: true, adbSecure: true, unauthorizedAdb: true,
+      rendererVerified: true, deviceVerified: true, resourcesVerified: true } } } };
+  const manifest = { digest: DIGEST_A, tags: [build.image.slice(repository.length + 1)], package: PLAY,
+    createdAt: '2024-01-01T00:00:00Z', children: [], sizeBytes: 123 };
+  let reads = 0, unavailable = false, maintenance = false, stored = manifest;
+  const f = await fixture({ inventory: async () => {
+    reads++;
+    if (unavailable) throw new Error('registry offline');
+    return { repositories: ['rdf-emulator'], items: [stored], maintenance };
+  } });
+  try {
+    await f.db.query("UPDATE registry_settings SET builtin_address='farm.example.com'");
+    await f.db.query("UPDATE hosts SET image_builder=true WHERE id='builder'");
+    const cleanup = '235888b3-405c-4a2d-b905-5488f3766ad2';
+    await f.db.query(`INSERT INTO image_cleanup_jobs(id,scope,state,payload,updated_at)
+      VALUES($1,'registry','done','{}','2026-10-07T07:45:00Z')`, [cleanup]);
+    await f.db.query(`INSERT INTO image_removals(repository,digest,job_id,removed_at)
+      VALUES($1,$2,$3,'2026-10-07T07:40:00Z'),($1,$4,$3,'2026-10-07T07:40:00Z')`, [repository, DIGEST_A, cleanup, DIGEST_B]);
+    const catalogImage = async () => {
+      const response = await f.request('/admin/emulator-images');
+      assert.equal(response.status, 200);
+      const data = await response.json() as { images: Array<{ package: string; built: boolean; digest: string | null;
+        validated: boolean; profiles: Array<{ id: string; enabled: boolean; current: boolean }> }> };
+      return data.images.find(item => item.package === PLAY)!;
+    };
+    const blocked = async () => {
+      assert.equal((await f.db.query('SELECT * FROM image_removals')).rows.length, 2);
+      assert.equal((await f.db.query('SELECT * FROM emulator_images')).rows.length, 0);
+      assert.equal((await f.db.query("SELECT id FROM profiles WHERE id LIKE 'emu-%'")).rows.length, 0);
+    };
+    const invalid = [{ createdAt: '2026-10-07T07:42:00Z' }, { createdAt: undefined }, { createdAt: 'invalid' },
+      { finishedAt: '2026-10-07T07:49:59Z' }, { finishedAt: undefined }, { validation: null }, { state: 'cancelled' as const }];
+    for (const [index, fields] of invalid.entries()) {
+      await f.worker.recordJobs([{ ...build, ...fields, id: 'invalid-' + index }], 'builder');
+      await blocked();
+    }
+    assert.equal(reads, 0);
+    for (const [index, fields] of [{ tags: ['old'] }, { package: 'different' }, { digest: DIGEST_B }].entries()) {
+      stored = { ...manifest, ...fields };
+      f.setJobs([{ ...build, id: 'mismatch-' + index }]);
+      assert.equal((await catalogImage()).built, false);
+      await blocked();
+    }
+    stored = manifest;
+    f.setJobs([build]);
+    for (const failure of ['offline', 'maintenance', 'bad manifest']) {
+      unavailable = failure === 'offline';
+      maintenance = failure === 'maintenance';
+      if (failure === 'bad manifest') f.setJobs([{ ...build, profiles: [{ id: 'invalid' }] }]);
+      await f.worker.poll();
+      await blocked();
+      assert.equal((await f.db.query('SELECT * FROM emulator_image_job_receipts WHERE job_id=$1', [build.id])).rows.length, 0);
+      assert.ok(!f.commands.some(command => (command.params.acknowledged as string[] | undefined)?.includes(build.id)));
+    }
+    f.setJobs([build]);
+    const image = await catalogImage();
+    assert.equal(image.built, true);
+    assert.equal(image.validated, true);
+    assert.equal(image.digest, DIGEST_A);
+    assert.equal(image.profiles.length, 2);
+    assert.ok(image.profiles.every(profile => profile.enabled && profile.current));
+    assert.deepEqual((await f.db.query('SELECT digest FROM image_removals')).rows, [{ digest: DIGEST_B }]);
+    const afterImport = reads;
+    await f.worker.poll();
+    assert.ok(f.commands.some(command => (command.params.acknowledged as string[] | undefined)?.includes(build.id)));
+    assert.deepEqual(await catalogImage(), image);
+    assert.equal(reads, afterImport, 'replaying an acknowledged job does not read the registry');
+  } finally { await f.close(); }
+});
 
 test('generated delete, replay and rebuild sequences preserve profile identities, forms and disabled replacements', async () => {
   const f = await fixture();

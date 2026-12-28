@@ -1,5 +1,8 @@
 import { diagnostic } from './diagnostics.js';
 import { completeImageCheck } from './image-readiness.js';
+import { RegistryMaintenanceClient, type RegistryMaintenance } from './image-maintenance-client.js';
+import { ApiError } from './http-common.js';
+import { uiMessage } from './messages.js';
 import type { Pool, PoolClient } from 'pg';
 import type { AgentHub } from './agent.js';
 import { transaction } from './db.js';
@@ -20,13 +23,46 @@ export interface AgentJob {
   validation?: unknown;
 }
 
+function verifiedRequestTime(job: AgentJob) {
+  if (typeof job.createdAt !== 'string' || typeof job.finishedAt !== 'string') return null;
+  const created = Date.parse(job.createdAt);
+  const finished = Date.parse(job.finishedAt);
+  return completeImageCheck(job.validation) && Number.isFinite(created) && Number.isFinite(finished) && created <= finished
+    ? new Date(created) : null;
+}
+
+const maintenance = () => new ApiError(503, 'image_maintenance', uiMessage('images.error.image_maintenance'));
+
+// Only a new push after a completed cleanup can release that particular removal.
+// The image's Docker creation time can be arbitrarily old on a cache hit.
+async function confirmedRepublication(client: PoolClient, registry: Pick<RegistryMaintenance, 'inventory'>,
+  job: AgentJob, repository: string, tag: string) {
+  const requested = verifiedRequestTime(job);
+  if (!requested) return;
+  // Only the built-in registry supports cleanup. Its hostname may have changed.
+  // For a former address require the exact digest in the stored cleanup plan.
+  const { rows } = await client.query<{ repository: string; job_id: string }>(
+    `SELECT r.repository,r.job_id FROM image_removals r JOIN image_cleanup_jobs c ON c.id=r.job_id
+      WHERE r.digest=$2 AND c.scope='registry' AND c.state='done'
+        AND (r.repository=$1 OR (r.repository ~ '^[^/]+/rdf-emulator$' AND (c.payload->'digests') ? r.digest))
+        AND r.removed_at < $3 AND c.updated_at < $3`, [repository, job.digest, requested]);
+  if (!rows.length) return;
+
+  // Coordinate with standalone cleanup before reading the registry, as for rollback.
+  // Never hold the catalog or profile locks during the bounded inventory request.
+  if (!(await client.query('SELECT pg_try_advisory_xact_lock(649736218) AS acquired')).rows[0].acquired) throw maintenance();
+  const inventory = await registry.inventory();
+  if (inventory.maintenance) throw maintenance();
+  if (inventory.items.some(item => item.digest === job.digest && item.tags.includes(tag)
+    && (item.package === null || item.package === job.package))) return new Map(rows.map(row => [row.repository, row.job_id]));
+}
+
 // Removed ids still own history, team permissions and preferences. Only a
 // verified build requested after removal may supply a new, disabled profile.
 async function replacementId(client: PoolClient, job: AgentJob, repository: string,
   profile: { id: string; deviceType: string | null; deviceModel: string | null; resolution: string | null }) {
-  const created = Date.parse(job.createdAt ?? '');
-  const finished = Date.parse(job.finishedAt ?? '');
-  if (!completeImageCheck(job.validation) || !Number.isFinite(created) || !Number.isFinite(finished) || created > finished) return;
+  const requested = verifiedRequestTime(job);
+  if (!requested) return;
 
   // Generated ids are at most 64 characters. Leave space for a generation
   // suffix within the 80-character profile id limit, even for custom manifests.
@@ -37,7 +73,7 @@ async function replacementId(client: PoolClient, job: AgentJob, repository: stri
             (split_part(image,'@',1)=$3 OR image=$4) AS same_image
        FROM profiles
       WHERE id=$1 OR starts_with(id,$2) OR split_part(image,'@',1)=$3 OR image=$4`,
-    [profile.id, prefix, job.image, repository + '@' + job.digest, new Date(created)]);
+    [profile.id, prefix, job.image, repository + '@' + job.digest, requested]);
   const form = profileForm({ device_type: profile.deviceType, device_model: profile.deviceModel, resolution: profile.resolution });
   const taken = new Set<string>();
   for (const row of rows) {
@@ -90,7 +126,8 @@ export class ImageBuildWorker {
   private readonly failedHosts = new Set<string>();
 
   constructor(private readonly pool: Pool, private readonly hub: Pick<AgentHub, 'command' | 'hasAgent'>,
-    private readonly secretsKey?: string, private readonly intervalMs = 15_000) {}
+    private readonly secretsKey?: string, private readonly intervalMs = 15_000,
+    private readonly registry: Pick<RegistryMaintenance, 'inventory'> = new RegistryMaintenanceClient()) {}
 
   async recordJobs(jobs: AgentJob[], hostId: string): Promise<Record<string, string[]>> {
     const settings = await readRegistrySettings(this.pool);
@@ -103,8 +140,9 @@ export class ImageBuildWorker {
       const repository = repositories.find(value => job.image?.startsWith(value + ':'));
       if (!repository || (job.state === 'done' && (!job.digest || !DIGEST.test(job.digest)))) continue;
       const imported = await transaction(this.pool, async client => {
-        // Serializes catalog polling, workers and multiple API replicas, including profile creation.
-        await client.query('SELECT pg_advisory_xact_lock(649736216)');
+        // Reserve only this job until its result is verified. Any transient error
+        // rolls the receipt back so the agent can deliver the same job again.
+        await client.query("SET LOCAL lock_timeout='5s'");
         const verified = job.state === 'done' && completeImageCheck(job.validation);
         const tag = job.image.slice(repository.length + 1);
         const finishedAt = job.finishedAt && Number.isFinite(Date.parse(job.finishedAt)) ? new Date(job.finishedAt) : null;
@@ -124,7 +162,23 @@ export class ImageBuildWorker {
           return null;
         }
         if (job.state !== 'done') return [];
-        if ((await client.query('SELECT 1 FROM image_removals WHERE repository=$1 AND digest=$2', [repository, job.digest])).rowCount) return [];
+        const builtin = settings.mode === 'builtin' && repository === settings.builtinAddress + '/' + IMAGE_REPOSITORY;
+        const confirmed = builtin ? await confirmedRepublication(client, this.registry, job, repository, tag) : undefined;
+
+        // Serialize imports and take ordinary write locks in cleanup order.
+        // Recheck the removal after I/O: a second deletion must always win.
+        await client.query('SELECT pg_advisory_xact_lock(649736216)');
+        await client.query('LOCK TABLE profiles,emulator_images IN ROW EXCLUSIVE MODE');
+        const { rows: removals } = await client.query<{ repository: string; job_id: string | null }>(
+          'SELECT repository,job_id FROM image_removals WHERE digest=$1 AND (repository=$2 OR $3) FOR UPDATE',
+          [job.digest, repository, builtin]);
+        if (removals.length) {
+          if (removals.some(row => !row.job_id || confirmed?.get(row.repository) !== row.job_id)) return [];
+          if (!(await client.query("SELECT 1 FROM registry_settings WHERE id AND mode='builtin' AND builtin_address=$1 FOR SHARE",
+            [settings.builtinAddress])).rowCount ||
+            (await client.query("SELECT 1 FROM image_cleanup_jobs WHERE scope='registry' AND state IN ('queued','running') LIMIT 1")).rowCount)
+            throw maintenance();
+        }
         if ('validation' in job && !completeImageCheck(job.validation)) throw new Error(diagnostic('image-build-worker.47407b48da'));
         const latest = await client.query(
           `INSERT INTO emulator_images(package,repository,tag,digest,size_mb,builder_host_id,built_at,validation) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
@@ -133,6 +187,12 @@ export class ImageBuildWorker {
            WHERE emulator_images.built_at <= EXCLUDED.built_at RETURNING digest`,
           [job.package, repository, tag, job.digest, job.sizeMb ?? null, hostId, finishedAt ?? new Date(), job.validation ?? null]);
         if (!latest.rowCount) return [];
+        // The profile trigger needs this digest available. A failed manifest
+        // import rolls back the release, catalog row and receipt together.
+        for (const row of removals) {
+          await client.query('DELETE FROM image_removals WHERE repository=$1 AND digest=$2 AND job_id=$3',
+            [row.repository, job.digest, row.job_id]);
+        }
         return createProfiles(client, box, job, repository);
       });
       if (imported !== null) {

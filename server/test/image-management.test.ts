@@ -89,18 +89,20 @@ test('profile deletion option uses existing soft deletion and stale previews nev
     assert.ok((await f.db.query("SELECT removed_at FROM profiles WHERE id='profile'")).rows[0].removed_at);
   } finally { await f.close(); }
 });
-test('registry deletion with profiles permits a fresh disabled replacement only for a new digest', async () => {
+function completedBuild(id: string, digest: string, created: number, finished = created + 1000) {
+  const validation = { version: 1, checks: { off: { bootCompleted: true, adbSecure: true, unauthorizedAdb: true, rendererVerified: true, deviceVerified: true, resourcesVerified: true } } };
+  const profiles = [{ id: 'emu-phone', name: 'Android 16', android: { version: '16', deviceType: 'mobile', deviceModel: 'Phone' },
+    resources: { cpu: 2, memoryMb: 4096, diskGb: 8 } }];
+  return { id, state: 'done' as const, package: 'sdk', image: repo + ':a', digest, profiles, validation,
+    createdAt: new Date(created).toISOString(), finishedAt: new Date(finished).toISOString() };
+}
+test('registry deletion with profiles rejects stale results and permits a fresh disabled replacement on a different digest', async () => {
   const f = await fixture();
   try {
-    const worker = new ImageBuildWorker(f.pool, f.hub as any);
-    const validation = { version: 1, checks: { off: { bootCompleted: true, adbSecure: true, unauthorizedAdb: true, rendererVerified: true, deviceVerified: true, resourcesVerified: true } } };
-    const profiles = [{ id: 'emu-phone', name: 'Android 16', android: { version: '16', deviceType: 'mobile', deviceModel: 'Phone' },
-      resources: { cpu: 2, memoryMb: 4096, diskGb: 8 } }];
-    const build = (id: string, digest: string, created: number) => worker.recordJobs([{
-      id, state: 'done', package: 'sdk', image: repo + ':a', digest, profiles, validation,
-      createdAt: new Date(created).toISOString(), finishedAt: new Date(created + 1000).toISOString(),
-    }], 'node');
-    assert.deepEqual(await build('initial', A, Date.now() - 60000), { initial: ['emu-phone'] });
+    const worker = new ImageBuildWorker(f.pool, f.hub as any, undefined, undefined, f.registry);
+    const build = (id: string, digest: string, created: number) => worker.recordJobs([completedBuild(id, digest, created)], 'node');
+    const before = Date.now() - 60000;
+    assert.deepEqual(await build('initial', A, before), { initial: ['emu-phone'] });
     const input = { scope: 'registry', action: 'delete', digests: [A], removeProfiles: true };
     const plan = await f.manager.preview(input);
     await f.manager.enqueue({ ...input, token: plan.token }, null);
@@ -109,8 +111,8 @@ test('registry deletion with profiles permits a fresh disabled replacement only 
     const removed = (await f.db.query<{ removed_at: Date }>("SELECT removed_at FROM profiles WHERE id='emu-phone'")).rows[0]!.removed_at;
     assert.ok(removed);
     const after = new Date(removed).getTime() + 1000;
-    assert.deepEqual(await build('initial', A, after), {});
-    assert.deepEqual(await build('replayed', A, after), { replayed: [] });
+    assert.deepEqual(await build('initial', A, before), {});
+    assert.deepEqual(await build('replayed', A, before + 1000), { replayed: [] });
     assert.equal((await f.db.query('SELECT * FROM emulator_images')).rows.length, 0);
     assert.deepEqual(await build('rebuild', B, after + 2000), { rebuild: ['emu-phone-r2'] });
     assert.deepEqual((await f.db.query("SELECT id,enabled,image FROM profiles WHERE id LIKE 'emu-phone%' ORDER BY id")).rows, [
@@ -119,6 +121,109 @@ test('registry deletion with profiles permits a fresh disabled replacement only 
     ]);
     assert.deepEqual((await f.db.query('SELECT digest FROM image_removals')).rows, [{ digest: A }]);
     await f.db.query("UPDATE profiles SET enabled=true WHERE id='emu-phone-r2'");
+  } finally { await f.close(); }
+});
+test('rebuilding an identical digest after each completed deletion keeps history and imports each job once', async () => {
+  const f = await fixture();
+  try {
+    const worker = new ImageBuildWorker(f.pool, f.hub as any, undefined, undefined, f.registry);
+    const input = { scope: 'registry', action: 'delete', digests: [A], removeProfiles: true };
+    const original = completedBuild('initial', A, Date.now() - 60000);
+    const history = [original];
+    const previousIds = ['emu-phone'];
+    const stillRemoved = async () => {
+      assert.deepEqual((await f.db.query('SELECT digest FROM image_removals')).rows, [{ digest: A }]);
+      assert.deepEqual((await f.db.query('SELECT digest FROM emulator_images')).rows, []);
+      assert.deepEqual((await f.db.query("SELECT id,enabled,removed_at IS NOT NULL AS removed FROM profiles WHERE id LIKE 'emu-phone%' ORDER BY id")).rows,
+        previousIds.map(id => ({ id, enabled: false, removed: true })));
+    };
+    assert.deepEqual(await worker.recordJobs(history, 'node'), { initial: ['emu-phone'] });
+    for (let generation = 2; generation <= 4; generation++) {
+      const plan = await f.manager.preview(input);
+      const cleanup = await f.manager.enqueue({ ...input, token: plan.token }, null);
+      await f.manager.poll();
+      const during = Date.now();
+      const pending = completedBuild('pending-' + generation, A, during - 1, during);
+      assert.deepEqual(await worker.recordJobs([pending], 'node'), { [pending.id]: [] });
+      await stillRemoved();
+      await f.manager.poll();
+      const { rows: [job] } = await f.db.query<{ state: string; updated_at: Date }>(
+        'SELECT state,updated_at FROM image_cleanup_jobs WHERE id=$1', [cleanup.id]);
+      assert.equal(job?.state, 'done');
+      const cutoff = job!.updated_at.getTime();
+      // The registry mock replaces its inventory on each delete. Simulate a
+      // successful push so the old jobs cannot rely on a missing manifest.
+      const { items } = await f.registry.inventory();
+      assert.ok(!items.some(item => item.digest === A));
+      items.push(f.inventory[0]!);
+      for (const delta of [-60000, -1, 0]) {
+        const late = completedBuild(`late-${generation}-${delta}`, A, cutoff + delta, cutoff + 1);
+        assert.deepEqual(await worker.recordJobs([late], 'node'), { [late.id]: [] });
+        await stillRemoved();
+      }
+      assert.deepEqual(await worker.recordJobs(history, 'node'), {});
+      await stillRemoved();
+      const next = completedBuild('rebuild-' + generation, A, cutoff + 1, cutoff + 2);
+      const id = 'emu-phone-r' + generation;
+      assert.deepEqual(await worker.recordJobs([next], 'node'), { [next.id]: [id] });
+      history.unshift(next);
+      assert.deepEqual(await worker.recordJobs(history, 'node'), {});
+      assert.deepEqual((await f.db.query('SELECT digest FROM image_removals')).rows, []);
+      assert.deepEqual((await f.db.query('SELECT digest,tag FROM emulator_images')).rows, [{ digest: A, tag: 'a' }]);
+      assert.deepEqual((await f.db.query("SELECT id,enabled,removed_at IS NOT NULL AS removed,image FROM profiles WHERE id LIKE 'emu-phone%' ORDER BY id")).rows,
+        [...previousIds, id].map(name => ({ id: name, enabled: false, removed: name !== id, image: original.image + '@' + A })));
+      // The database trigger must allow the new profile to be enabled explicitly.
+      await f.db.query('UPDATE profiles SET enabled=true WHERE id=$1', [id]);
+      previousIds.push(id);
+    }
+  } finally { await f.close(); }
+});
+test('only the latest push can release its own removal, keeping retained profiles disabled', async () => {
+  const f = await fixture();
+  try {
+    const worker = new ImageBuildWorker(f.pool, f.hub as any, undefined, undefined, f.registry);
+    const original = completedBuild('initial', A, Date.now() - 60000);
+    await worker.recordJobs([original], 'node');
+    const input = { scope: 'registry', action: 'delete', digests: [A], removeProfiles: false };
+    const plan = await f.manager.preview(input);
+    await f.manager.enqueue({ ...input, token: plan.token }, null);
+    await f.manager.poll();
+    await f.manager.poll();
+    const after = Date.now() + 1000;
+    const push = (id: string, digest: string, tick: number) =>
+      worker.recordJobs([completedBuild(id, digest, after + tick)], 'node');
+    (await f.registry.inventory()).items.push(f.inventory[0]!);
+    await push('newer', B, 20);
+    await push('late', A, 10);
+    assert.deepEqual((await f.db.query('SELECT digest FROM emulator_images')).rows, [{ digest: B }]);
+    assert.deepEqual((await f.db.query('SELECT digest FROM image_removals')).rows, [{ digest: A }]);
+    await assert.rejects(f.db.query("UPDATE profiles SET enabled=true WHERE id='emu-phone'"), /image_removed/);
+    await push('latest', A, 30);
+    assert.deepEqual((await f.db.query('SELECT digest FROM emulator_images')).rows, [{ digest: A }]);
+    assert.deepEqual((await f.db.query("SELECT id,enabled,image FROM profiles WHERE id LIKE 'emu-phone%'")).rows,
+      [{ id: 'emu-phone', enabled: false, image: original.image + '@' + A }]);
+    await f.db.query("UPDATE profiles SET enabled=true WHERE id='emu-phone'");
+  } finally { await f.close(); }
+});
+test('only the built-in registry may release its own cleanup after a hostname change', async () => {
+  const f = await fixture();
+  try {
+    const worker = new ImageBuildWorker(f.pool, f.hub as any, undefined, undefined, f.registry);
+    const input = { scope: 'registry', action: 'delete', digests: [A] };
+    const plan = await f.manager.preview(input);
+    await f.manager.enqueue({ ...input, token: plan.token }, null);
+    await f.manager.poll();
+    await f.manager.poll();
+    (await f.registry.inventory()).items.push(f.inventory[0]!);
+    const next = { ...completedBuild('next', A, Date.now() + 1000), image: 'new.example/rdf-emulator:a' };
+    await f.db.query("UPDATE registry_settings SET mode='external',external_address='new.example'");
+    await assert.rejects(worker.recordJobs([{ ...next, id: 'outside' }], 'node'), /image_removed/);
+    assert.deepEqual((await f.db.query('SELECT repository FROM image_removals')).rows, [{ repository: repo }]);
+    await f.db.query("UPDATE registry_settings SET mode='builtin',builtin_address='new.example',external_address=NULL");
+    assert.deepEqual(await worker.recordJobs([next], 'node'), { next: ['emu-phone'] });
+    assert.deepEqual((await f.db.query('SELECT digest FROM image_removals')).rows, []);
+    assert.deepEqual((await f.db.query("SELECT enabled,image FROM profiles WHERE id='emu-phone'")).rows,
+      [{ enabled: true, image: next.image + '@' + A }]);
   } finally { await f.close(); }
 });
 test('a powered-off device retains both its pinned digest and current profile dependency', async () => {
