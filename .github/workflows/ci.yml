@@ -256,6 +256,17 @@ jobs:
           chmod -R go-rwx package.json package-lock.json src
           docker build --tag rdf-agent-ci .
           docker run --rm --network none --user 10001:10001 --cap-drop ALL --read-only --entrypoint node rdf-agent-ci --input-type=module -e "await import('ws'); await import('./src/config.mjs')"
+      - name: Build and test the optional NVENC agent without a GPU
+        if: matrix.component == 'agent'
+        timeout-minutes: 10
+        run: |
+          docker build -f nvenc/Dockerfile --build-arg AGENT_BASE=rdf-agent-ci --tag rdf-agent-nvenc-ci .
+          # With no arguments the installed helper must load its libraries and exit before opening a device.
+          docker run --rm --network none --user 10001:10001 --cap-drop ALL --read-only --entrypoint sh rdf-agent-nvenc-ci -ec '
+            status=0
+            /opt/rdf/rdf-nvenc || status=$?
+            test "$status" -eq 2
+          '
       - name: Verify web image with restricted source permissions
         if: matrix.component == 'frontend'
         run: |
