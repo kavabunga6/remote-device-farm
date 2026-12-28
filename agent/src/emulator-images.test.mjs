@@ -140,6 +140,7 @@ test('builds run one at a time, report progress and failures, and carry the prof
   assert.equal(play.auth, undefined, 'credentials never leave the agent in job lists');
   const push = docker.calls.find(call => call.path.includes('/push'));
   assert.match(push.path, /farm\.example\.com%2Frdf-emulator\/push\?tag=34-google_apis_playstore-x86_64/);
+  assert.equal(push.options.headers['X-Registry-Auth'].length % 4, 0);
   assert.equal(JSON.parse(Buffer.from(push.options.headers['X-Registry-Auth'], 'base64url')).password, 'push-token');
   assert.equal(tv.state, 'failed');
   assert.match(tv.error, /network unreachable/);

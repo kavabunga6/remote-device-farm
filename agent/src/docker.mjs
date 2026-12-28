@@ -17,7 +17,10 @@ export { sessionNetworks, egressBridgeName, managementBridgeName } from './docke
 /** Docker's X-Registry-Auth header for one pull or push; the credentials are never stored by the agent. */
 export function registryAuthHeader(auth) {
   if (!auth) return {};
-  return { 'X-Registry-Auth': Buffer.from(JSON.stringify({ username: auth.username, password: auth.password, serveraddress: auth.serveraddress })).toString('base64url') };
+  const json = JSON.stringify({ username: auth.username, password: auth.password, serveraddress: auth.serveraddress });
+  // Docker Engine uses Go base64.URLEncoding, which requires trailing '=' padding.
+  const encoded = Buffer.from(json).toString('base64').replaceAll('+', '-').replaceAll('/', '_');
+  return { 'X-Registry-Auth': encoded };
 }
 
 export class DockerClient extends DockerTransport {
