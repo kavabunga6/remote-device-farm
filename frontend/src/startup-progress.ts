@@ -1,5 +1,17 @@
 import { getLocale, t } from './i18n';
-import type { StartupProgress } from './api';
+import type { DeviceSession, StartupProgress } from './api';
+
+// Use the actual running timestamp, so reconnecting or reloading never
+// restarts the warning, even after a long image download.
+export function slowStartDeadline(session: DeviceSession | null, now: number): number | null {
+  if (!session || session.status !== 'running' || session.recovering ||
+      session.deviceKind !== 'emulator' || session.gpuMode !== 'software' || !session.startedAt) return null;
+  const cpu = session.launchOptions?.cpu;
+  if (typeof cpu !== 'number' || !Number.isInteger(cpu) || cpu < 1 || cpu >= 10) return null;
+  const start = Date.parse(session.startedAt);
+  const end = start + 3 * 60_000;
+  return start <= now && now < end ? end : null;
+}
 
 export const STARTUP_STAGE_LABELS: Record<StartupProgress['stage'], string> = {
   get checking_image() { return t('ui.7186985a1acb'); },

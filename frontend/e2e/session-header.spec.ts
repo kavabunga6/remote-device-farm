@@ -4,6 +4,34 @@ import { writeFileSync } from 'node:fs';
 
 const sessionId = 'cbd55091-aaaa-bbbb-cccc-000000000001';
 
+test('slow response notice expires at the original deadline across page reloads and respects GPU and container limits', async ({ page }) => {
+  const now = Date.now();
+  await page.clock.install({ time: now });
+  const launch = { deviceKind: 'emulator', gpuMode: 'software', launchOptions: { cpu: 9, guestCores: 2 },
+    startedAt: new Date(now - 120_000).toISOString() };
+  await page.route('**/api/sessions/' + sessionId, async route => {
+    const body = await (await route.fetch()).json();
+    Object.assign(body.session, launch);
+    await route.fulfill({ json: body });
+  });
+  const badge = page.locator('.session-slow-start');
+  await page.goto('/#/session/' + sessionId);
+  await expect(badge).toHaveText('Первые 3 минуты отклик может быть медленным');
+  await page.clock.fastForward(30_000);
+  await page.reload();
+  await expect(badge).toBeVisible();
+  await page.clock.fastForward(30_000);
+  await expect(badge).toHaveCount(0);
+  launch.startedAt = new Date(now + 60_000).toISOString();
+  for (const [gpuMode, cpu] of [['software', 10], ['nvidia', 9], ['software', 9]] as const) {
+    launch.gpuMode = gpuMode;
+    launch.launchOptions.cpu = cpu;
+    await page.reload();
+    await expect(page.locator('.session-heading[data-compact]')).toBeVisible();
+    await expect(badge).toHaveCount(gpuMode === 'software' && cpu === 9 ? 1 : 0);
+  }
+});
+
 for (const [theme, fontScale] of [['light', 1], ['dark', 1.25]] as const) {
   test(`startup header keeps its two rows clear and session details in view in ${theme}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
@@ -56,9 +84,11 @@ for (const [width, height, theme, scale] of [[1366, 768, 'light', 1], [1920, 108
     await page.emulateMedia({ colorScheme: theme });
     await page.route('**/api/me/preferences*', route => route.fulfill({ json: { preferences: { theme, fontFamily: 'system', fontScale: scale, defaultAdbKeyId: null } } }));
     await page.route('**/api/me/notifications', route => route.fulfill({ json: { notifications: [] } }));
+    const startedAt = new Date(Date.now() - 10_000).toISOString();
     await page.route('**/api/sessions/' + sessionId, async route => {
       const response = await route.fetch();
       const data = await response.json();
+      Object.assign(data.session, { deviceKind: 'emulator', gpuMode: 'software', launchOptions: { cpu: 9 }, startedAt });
       data.session.label = 'Проверка длинного названия сессии и выравнивания всех элементов';
       data.session.audioEnabled = true;
       data.session.idleExpiresAt = new Date(Date.now() + 3600000).toISOString();
@@ -69,6 +99,18 @@ for (const [width, height, theme, scale] of [[1366, 768, 'light', 1], [1920, 108
     await page.evaluate(() => document.fonts.ready);
     await expect(page.locator('.session-media-badge[data-media=video]')).toHaveAttribute('data-state', 'live');
     await expect(page.locator('.device-audio[data-media=audio]')).toHaveAttribute('data-state', 'waiting');
+    const badge = page.locator('.session-slow-start > span');
+    await expect(badge).toBeInViewport({ ratio: 1 });
+    const position = await badge.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      const title = document.querySelector('.session-title-top')!.getBoundingClientRect();
+      const buttons = document.querySelector('.workspace-mode-bar')!.getBoundingClientRect();
+      return { overflow: Math.max(el.scrollWidth - el.clientWidth, document.documentElement.scrollWidth - innerWidth),
+        adjacent: box.left >= title.right && box.right <= buttons.left,
+        below: box.top >= Math.max(title.bottom, buttons.bottom) };
+    });
+    expect(position.overflow).toBeLessThanOrEqual(1);
+    expect(width > 650 ? position.adjacent : position.below).toBe(true);
     await page.screenshot({ path: `../.tmp-ui/media-status/${width}-${theme}-${scale}-initial.png` });
     const geometry = await page.locator('.session-layout').evaluate(element => {
       const selectors = ['.session-title-row','.device-status','.device-identity','.stream-fps','.device-audio','.session-media-badge[data-media=video]','.adb-title-badge','.session-metadata','.workspace-mode-bar'];

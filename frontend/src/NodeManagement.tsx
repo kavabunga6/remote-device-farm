@@ -9,7 +9,7 @@ import { useAdminDialog } from './useAdminDialog';
 import './NodeManagement.css';
 import './AdminAgents.css';
 import { NodeDiagnostics, NodeFreshness } from './NodeHealth';
-import { nodeSlotLimit, previewNodeCapacity, profilesExceedingSlot } from './node-capacity';
+import { cpuCapacityLabel, emulatorCpu, nodeSlotLimit, previewNodeCapacity, profilesExceedingSlot } from './node-capacity';
 import { HostCard } from './HostCard';
 import { AgentOnboardingDialog } from './AgentOnboardingDialog';
 import { HeadingSlot } from './HeadingSlot';
@@ -20,11 +20,16 @@ import './slot-occupancy.css';
 const errorText = (error: unknown) => error instanceof Error ? error.message : t('ui.8f9c4884b8f9');
 function NodeDialog({ host, profiles, onClose, onRefresh }: { host: Host; profiles: Profile[]; onClose: () => void; onRefresh: () => void }) {
   const can = useAccess();
-  const [form, setForm] = useState<Omit<NodeSettingsInput, 'disabled'>>({
+  const [draft, setForm] = useState<Omit<NodeSettingsInput, 'disabled'>>({
     displayName: host.displayName, slotMode: host.slotMode, manualSlots: host.manualSlots,
     slotCpu: host.slotCpu, slotMemoryMb: host.slotMemoryMb,
   });
   const [disabled, setDisabled] = useState(host.disabled);
+  const cpu = emulatorCpu(host, draft.slotMode);
+  const maxSlotCpu = Math.min(16, cpu?.budget ?? 16);
+  // When the CPU field is disabled, show and submit the stored value. Keep
+  // the manual draft available if the user switches back before saving.
+  const form = maxSlotCpu === 0 ? { ...draft, slotCpu: host.slotCpu } : draft;
   const [credential, setCredential] = useState<AgentCredential | null>(null);
   const [revokeAsk, setRevokeAsk] = useState(false);
   useEffect(() => { if (!can('nodes.credentials')) return; let alive = true; api.agents().then(list => { if (alive) setCredential(list.find(item => item.hostId === host.id) ?? null); }).catch(() => {}); return () => { alive = false; }; }, [host.id]);
@@ -77,7 +82,10 @@ function NodeDialog({ host, profiles, onClose, onRefresh }: { host: Host; profil
   const active = Math.max(host.activeSessions, occupants.length);
   const capacity = previewNodeCapacity(host, { ...form, disabled });
   const manualSlotLimit = nodeSlotLimit(host, false);
-  const incompatible = profilesExceedingSlot(profiles, form.slotCpu, form.slotMemoryMb);
+  // A legacy slot may exceed the new ceiling. Allow unrelated edits without
+  // rewriting the stored limit, but cap any new CPU value immediately.
+  const unchangedCpu = form.slotCpu === host.slotCpu;
+  const incompatible = profilesExceedingSlot(profiles, Math.min(form.slotCpu, maxSlotCpu), form.slotMemoryMb);
   const stateLabels = { starting: t('ui.a207dbeaf97a'), running: t('ui.0232a305412b'), stopping: t('ui.75adfadd9b91'), stopped: t('ui.d0dd0cfdf601'), error: t('ui.bf22dfeeba8b') };
   return <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !busy) onClose(); }}>
     <div ref={dialogRef} tabIndex={-1} className="modal node-dialog" role="dialog" aria-modal="true" aria-labelledby="node-dialog-title">
@@ -117,9 +125,17 @@ function NodeDialog({ host, profiles, onClose, onRefresh }: { host: Host; profil
             <section className="node-settings-section" aria-labelledby="node-resources-title">
               <div className="node-section-heading"><h3 id="node-resources-title">{t('ui.cb0911aadd37')}</h3></div>
               <div className="node-limit-grid">
-                <label className="node-field" htmlFor="node-slot-cpu"><span>{t('ui.4a0adb625a69')}</span><input id="node-slot-cpu" type="number" min={1} max={16} value={form.slotCpu} onChange={event => set('slotCpu', Number(event.target.value))} required disabled={busy} /></label>
+                <label className="node-field" htmlFor="node-slot-cpu"><span>{t('ui.4a0adb625a69')}</span>
+                  <input id="node-slot-cpu" type="number" min={1} max={unchangedCpu ? Math.max(maxSlotCpu, host.slotCpu) : maxSlotCpu}
+                    aria-describedby={cpu ? 'node-cpu-limit' : undefined} value={form.slotCpu || ''}
+                    onChange={event => set('slotCpu', Math.min(maxSlotCpu, Number(event.target.value)))}
+                    required disabled={busy || maxSlotCpu === 0} />
+                </label>
                 <label className="node-field" htmlFor="node-slot-memory"><span>{t('ui.0560101c6a19')}</span><input id="node-slot-memory" type="number" min={1024} max={65536} step={256} value={form.slotMemoryMb} onChange={event => set('slotMemoryMb', Number(event.target.value))} required disabled={busy} /></label>
               </div>
+              {cpu && <p id="node-cpu-limit" className="node-field-note" aria-live="polite">
+                {cpuCapacityLabel(cpu)} <strong>{t('cpu.slotLimit', { max: maxSlotCpu })}</strong>
+              </p>}
               {!!incompatible.length ? <details className="node-profile-fit">
                 <summary><TranslatedText message="copy.NodeManagement.757095ca" values={{ p0: incompatible.length }} /></summary>
                 <ul>{incompatible.map(({ profile, reasons }) => <li key={profile.id}><span>{profile.name}</span><small>{reasons.join(' · ')}</small></li>)}</ul>

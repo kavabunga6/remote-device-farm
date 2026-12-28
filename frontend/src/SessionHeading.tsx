@@ -6,6 +6,7 @@ import { can } from './permissions';
 import { useNotifications } from './notifications';
 import { SessionMenu } from './SessionMenu';
 import { SessionStatusBadge } from './SessionStatusBadge';
+import { slowStartDeadline } from './startup-progress';
 import { TranslatedText } from './TranslatedText';
 
 type SessionControls = {
@@ -36,6 +37,17 @@ function timeLabel(value: string | undefined): string {
   if (!value) return '—';
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? '—' : new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+}
+
+function SlowStartNotice({ deadline }: { deadline: number }) {
+  const [visible, setVisible] = useState(true);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setVisible(false), Math.max(0, deadline - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [deadline]);
+  return visible ? <div className="session-slow-start" role="status">
+    <span><Icon name="alert" size={16}/>{t('session.slowStart')}</span>
+  </div> : null;
 }
 
 export function SessionHeading({ user, session, sessionId, profileName, shared, deskActive,
@@ -93,6 +105,7 @@ export function SessionHeading({ user, session, sessionId, profileName, shared, 
   const rename = onChange && session && can(user, 'sessions.control') && session.ownerId === user.id
     ? () => { setLabelDraft(session.label || ''); setRenaming(true); } : null;
   const starting = session?.status === 'starting';
+  const slowUntil = slowStartDeadline(session, Date.now());
   const release = onRelease && <button className="button danger owner-only" aria-label={t(starting ? 'ui.b37fe0616b64' : 'ui.73cf3a18cd74')} onClick={() => { if (session) onRelease(session); }} disabled={!session || session.status === 'stopped'}><Icon name="power" size={17} /><span>{t(starting ? 'ui.b37fe0616b64' : compact ? 'session.endShort' : 'ui.73cf3a18cd74')}</span></button>;
   return <header className="session-heading" data-compact={compact || undefined}>
       <div className="session-title-row">
@@ -107,6 +120,7 @@ export function SessionHeading({ user, session, sessionId, profileName, shared, 
               : <div className="session-name"><h1 id="device-session-heading" title={session?.label ? session.label + ' · ' + profileName : profileName}>{session?.label || profileName}</h1>
                 {compact ? metadata : rename && <button type="button" className="icon-button rename-button" data-tip={t('ui.89c8e0bb6537')} aria-label={t('ui.89c8e0bb6537')} onClick={rename}><Icon name="pencil" size={16}/></button>}</div>}
         </div>
+        {slowUntil !== null && <SlowStartNotice key={slowUntil} deadline={slowUntil}/>}
         {compact ? <>
           {modes}
           <div className="session-top-actions">

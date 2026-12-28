@@ -53,6 +53,8 @@ export interface Host extends LiveHostTelemetry {
   maxNodeSlots?: number;
   dynamicSlotLimit?: number;
   cpuAllocatableCores?: number;
+  cpuBudget?: number | null;
+  allocatedCpu?: number;
   memoryAllocatableMb?: number;
   agentCpuLimitCores?: number;
   agentMemoryLimitMb?: number;
@@ -79,6 +81,8 @@ export interface Host extends LiveHostTelemetry {
 }
 
 interface HostPayload {
+  cpuBudget?: number | null;
+  allocatedCpu?: number;
   providers?: unknown;
   devices?: unknown;
   id: string;
@@ -159,6 +163,7 @@ function hostFromPayload(host: HostPayload): Host {
     diskTotalGb: host.metrics?.diskTotalGb, diskFreeGb: host.metrics?.diskFreeGb,
     maxNodeSlots: host.metrics?.maxNodeSlots, dynamicSlotLimit: host.metrics?.dynamicSlotLimit,
     cpuAllocatableCores: host.metrics?.cpuAllocatableCores,
+    cpuBudget: host.cpuBudget, allocatedCpu: host.allocatedCpu,
     agentCpuLimitCores: host.metrics?.agentCpuLimitCores, agentMemoryLimitMb: host.metrics?.agentMemoryLimitMb,
     memoryAllocatableMb: host.metrics?.memoryAllocatableMb,
     slotMode: host.slotMode, manualSlots: host.manualSlots, slotCpu: host.slotCpu,

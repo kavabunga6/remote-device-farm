@@ -3,12 +3,39 @@ import test from 'node:test';
 import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 const bundle = await build({ entryPoints: [fileURLToPath(new URL('./src/launch-readiness.ts', import.meta.url))], bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent' });
-const { profileSettingsHref, profileLaunchIssues, hostLaunchIssues, hostGpuBackend, launchReadiness } = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
+const { profileSettingsHref, profileLaunchIssues, hostLaunchIssues, hostGpuBackend, launchCpuLimit, launchReadiness } = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
 const launchBundle = await build({ entryPoints: [fileURLToPath(new URL('./src/launch-options.ts', import.meta.url))], bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent' });
 const { parseLaunchDraft, snapshotConflict, effectiveLaunchProfile, launchResourceError, hasLaunchDraftChanges } = await import('data:text/javascript;base64,' + Buffer.from(launchBundle.outputFiles[0].contents).toString('base64'));
 const profile = (patch = {}) => ({ id: 'android-29', name: 'Android 10', enabled: true, image: 'emulator:test', cpu: 4, memoryMb: 4096, abi: 'x86_64', ...patch });
 const host = (id = 'node', patch = {}) => ({ id, name: id, status: 'online', disabled: false, maxSessions: 1, activeSessions: 0, slotCpu: 4, slotMemoryMb: 4096, nvidiaGpuAvailable: true, architecture: 'x64', policyPending: false, ...patch });
 const codes = issues => issues.map(issue => issue.code);
+
+test('only temporary CPU shortages can queue and the per-device ceiling does not fluctuate with usage', () => {
+  for (let cores = 1; cores <= 32; cores++) {
+    const budget = Math.floor(cores * 4 / 5);
+    for (const used of [0, 1, Math.max(0, budget - 1), budget, budget + 1]) {
+      for (const cpu of [1, 4, 9, 10, 16]) {
+        const node = host('cpu', { cpuCores: cores, slotCpu: 16, allocatedCpu: used });
+        const result = launchReadiness(profile(), [node], 'software', '', false, { cpu });
+        const expected = cpu > budget ? 'blocked' : cpu + used > budget ? 'busy' : 'ready';
+        assert.equal(result.state, expected, JSON.stringify({ cores, used, cpu }));
+        assert.equal(launchCpuLimit(result), Math.min(16, budget));
+        if (expected !== 'ready') assert.deepEqual(codes(result.issues), [expected === 'busy' ? 'host_cpu_busy' : 'host_cpu_exceeded']);
+      }
+    }
+  }
+});
+
+test('automatic CPU limit includes larger compatible nodes and respects manual selection', () => {
+  const small = host('small', { cpuBudget: 9, slotCpu: 10 });
+  const large = host('large', { cpuBudget: 15, slotCpu: 12 });
+  const nodes = [small, large, host('tiny-ram', { slotCpu: 16, slotMemoryMb: 2048 }), host('offline', { slotCpu: 16, status: 'offline' })];
+  const result = launchReadiness(profile({ cpu: 10 }), nodes, 'software');
+  assert.equal(result.host.id, large.id);
+  assert.equal(launchCpuLimit(result, undefined, 4096), 12);
+  assert.equal(launchCpuLimit(result, small, 4096), 9);
+  assert.equal(launchReadiness(profile({ cpu: 10 }), nodes, 'software', small.id).state, 'blocked');
+});
 
 test('model selection survives draft parsing, blocks stale models and targets compatible agents', () => {
   const hardware = { id: 'phone-qhd', resolution: '1440x3200', density: 560, form: 'phone' };

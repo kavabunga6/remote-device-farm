@@ -14,9 +14,9 @@ const resourceLabels = {
   guestCores: 'Ядра Android', guestMemoryMb: 'Память Android, МБ',
 } as const;
 
-async function fixture(page: Page, options: { role?: 'user'; busy?: boolean; theme?: 'light' | 'dark'; scale?: number } = {}) {
+async function fixture(page: Page, options: { role?: 'user'; busy?: boolean; theme?: 'light' | 'dark'; scale?: number; cpuCores?: number } = {}) {
   const state = { requests: [] as Array<{ endpoint: string; body: { launchOptions: SessionLaunchOptions } }>,
-    slotLimits: { slotCpu: 8, slotMemoryMb: 16384 } };
+    slotLimits: { slotCpu: options.cpuCores ? 10 : 8, slotMemoryMb: 16384 }, cpuCores: options.cpuCores, allocatedCpu: 0 };
   await page.route('**/api/profiles', route => route.fulfill({ json: { profiles: [profile] } }));
   await page.route('**/api/me/notifications', route => route.fulfill({ json: { notifications: [] } }));
   if (options.role) await page.route('**/api/me', async route => {
@@ -34,6 +34,10 @@ async function fixture(page: Page, options: { role?: 'user'; busy?: boolean; the
       name: 'Узел с длинным именем для проверки переноса подсказки', lastSeenAt: new Date().toISOString(),
       status: 'online', disabled: false, ...state.slotLimits, slots: 2, usedSlots: options.busy ? 2 : 0,
     });
+    if (state.cpuCores) for (const host of body.hosts) {
+      Object.assign(host.metrics, { cpuCores: state.cpuCores, cpuAllocatableCores: state.cpuCores });
+      Object.assign(host, { cpuBudget: Math.floor(state.cpuCores * 4 / 5), allocatedCpu: state.allocatedCpu, usedSlots: state.allocatedCpu ? 1 : 0 });
+    }
     await route.fulfill({ json: body });
   });
   for (const endpoint of ['sessions', 'queue']) await page.route('**/api/' + endpoint, route => {
@@ -59,6 +63,41 @@ async function setResources(modal: Locator, values: Pick<SessionLaunchOptions, k
     if (value !== undefined) await modal.getByLabel(label, { exact: true }).fill(value === null ? '' : String(value));
   }
 }
+
+test('CPU reserve caps a legacy 10 CPU slot before launch and distinguishes busy CPUs from an impossible request', async ({ page }) => {
+  await page.clock.install();
+  const { modal, state } = await fixture(page, { cpuCores: 12 });
+  const hint = modal.locator('#create-cpu-limit');
+  const cpu = modal.getByLabel(resourceLabels.cpu, { exact: true });
+  const launch = modal.getByRole('button', { name: 'Запустить', exact: true });
+  await expect(hint).toContainText('Всего 12 CPU, в резерве для системы 3');
+  await expect(hint).toContainText('Максимум для одного устройства — 9 CPU');
+  await expect(cpu).toHaveAttribute('max', '9');
+  await cpu.fill('10');
+  await expect(cpu).toHaveValue('9');
+  await cpu.press('ArrowUp');
+  await expect(cpu).toHaveValue('9');
+  await expect(launch).toBeEnabled();
+  await cpu.fill('6');
+  state.allocatedCpu = 5;
+  await page.clock.fastForward(10_000);
+  await expect(hint).toContainText('Занято сессиями 5 CPU, свободно 4');
+  await expect(modal.getByRole('button', { name: 'Встать в очередь', exact: true })).toBeEnabled();
+  await cpu.fill('4');
+  await expect(launch).toBeEnabled();
+  state.cpuCores = 4;
+  state.allocatedCpu = 0;
+  await page.clock.fastForward(10_000);
+  await expect(cpu).toHaveAttribute('max', '3');
+  await expect(cpu).toHaveValue('4');
+  await expect(cpu).toHaveAttribute('aria-invalid', 'true');
+  await expect(launch).toBeDisabled();
+  expect(state.requests).toHaveLength(0);
+  await cpu.fill('3');
+  await launch.click();
+  await expect.poll(() => state.requests.length).toBe(1);
+  expect(state.requests[0].body.launchOptions).toEqual({ cpu: 3 });
+});
 
 test('node slot limits refresh without replacing the profile defaults or edited container resources', async ({ page }) => {
   await page.clock.install();
@@ -151,6 +190,7 @@ async function fieldAlignment(modal: Locator) {
           if (boxes.length > 1) errors.push(Math.max(...boxes.map(box => box.top)) - Math.min(...boxes.map(box => box.top)));
         }
         const boxes = row.map(field => field.querySelector('input,select')!.getBoundingClientRect());
+        if (boxes.length > 1) errors.push(Math.max(...boxes.map(box => box.bottom)) - Math.min(...boxes.map(box => box.bottom)));
         if (boxes.length > 1) errors.push(Math.max(...boxes.map(box => box.width)) - Math.min(...boxes.map(box => box.width)));
       }
       // Every row in a column shares the same left edge.
@@ -166,7 +206,7 @@ for (const [name, width, height, theme, scale] of [
   ['phone', 390, 844, 'light', 1], ['scale-125', 1366, 768, 'dark', 1.25], ['scale-150', 1366, 768, 'light', 1.5],
 ] as const) test(`launch settings preserve field hierarchy and alignment: ${name}`, async ({ page }) => {
   await page.setViewportSize({ width, height });
-  const { modal } = await fixture(page, { theme, scale });
+  const { modal } = await fixture(page, { theme, scale, cpuCores: 12 });
   await page.evaluate(() => document.fonts.ready);
   const textarea = modal.getByLabel('Аргументы эмулятора', { exact: true });
   await expect(textarea).toBeHidden();
@@ -194,7 +234,7 @@ for (const [name, width, height, theme, scale] of [
     expect(geometry.buttonBottom).toBeLessThan(height); expect(geometry.overflow).toBeLessThanOrEqual(1);
   };
   await assertFit();
-  await modal.locator('#create-resources-title').scrollIntoViewIfNeeded();
+  await modal.locator('#create-cpu-limit').evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
   await page.screenshot({ path: `../.tmp-ui/launch-settings/${name}-resources.png` });
   await modal.locator('.create-advanced-settings > summary').click();
   await textarea.scrollIntoViewIfNeeded();

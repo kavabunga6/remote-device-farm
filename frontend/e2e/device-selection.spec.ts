@@ -72,7 +72,7 @@ test('administrators can edit launches even when ordinary-user overrides are den
   const { modal } = await fixture(page, 'admin');
   await openLaunchSection(modal, 'connection');
   await expect(modal.getByLabel('CPU контейнера', { exact: true })).toBeEnabled();
-  await expect(modal.getByLabel('CPU контейнера', { exact: true })).toHaveAttribute('max', '16');
+  await expect(modal.getByLabel('CPU контейнера', { exact: true })).toHaveAttribute('max', '8');
   await expect(modal.getByRole('combobox', { name: 'Узел запуска', exact: true })).toBeEnabled();
 });
 

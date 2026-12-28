@@ -7,14 +7,26 @@ async function loadModule(path) {
   const result = await build({ entryPoints: [fileURLToPath(new URL(path, import.meta.url))], bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent', define: { 'import.meta.url': JSON.stringify(new URL(path, import.meta.url).href) } });
   return import('data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].contents).toString('base64'));
 }
-const { previewNodeCapacity, profilesExceedingSlot, heartbeatAge } = await loadModule('./src/node-capacity.ts');
+const { emulatorCpu, previewNodeCapacity, profilesExceedingSlot, heartbeatAge } = await loadModule('./src/node-capacity.ts');
 const { desiredNodePolicy } = await loadModule('../server/src/node-policy.ts');
 const host = { cpuCores: 28, memoryMb: 32768, policySupported: true, status: 'online', disabled: false, reportedSlots: 1, slotCap: null, slotMode: 'dynamic', slotCpu: 4, slotMemoryMb: 4096, manualSlots: 1, activeSessions: 2 };
+
+test('emulator CPU supports hidden metrics, old agents, explicit zero and policy changes', () => {
+  const node = { ...host, cpuCores: 12, cpuAllocatableCores: 16 };
+  assert.deepEqual(emulatorCpu(node), { total: 12, budget: 9, used: null, free: 9 });
+  assert.deepEqual(emulatorCpu({ cpuCores: 0, cpuBudget: 9, allocatedCpu: 6 }), { total: null, budget: 9, used: 6, free: 3 });
+  assert.equal(emulatorCpu({ ...node, cpuBudget: null }), null);
+  assert.equal(emulatorCpu({ ...node, providers: [{ kind: 'usb-android' }] }), null);
+  assert.equal(emulatorCpu({}), null);
+  const capped = { ...node, cpuAllocatableCores: 0, cpuBudget: 0 };
+  assert.equal(emulatorCpu(capped).budget, 0);
+  assert.equal(emulatorCpu(capped, 'manual').budget, 9);
+});
 
 test('preview matches server policy across reservation, capacity and cap boundaries', () => {
   for (const cpu of [0, 1, 4, 5, 8, 28, 64, 256]) for (const memory of [0, 1024, 4096, 8192, 32768, 1_000_000]) {
     for (const slotCpu of [1, 4, 16]) for (const slotMemoryMb of [1024, 4096, 6144, 65536]) {
-      const current = { ...host, cpuAllocatableCores: cpu, memoryAllocatableMb: memory };
+      const current = { ...host, cpuCores: cpu, cpuAllocatableCores: cpu, memoryAllocatableMb: memory };
       const expected = desiredNodePolicy({ slot_mode: 'dynamic', slot_cpu: slotCpu, slot_memory_mb: slotMemoryMb, disabled: false, metrics: { cpuAllocatableCores: cpu, memoryAllocatableMb: memory }, policy_revision: 0 }).slots;
       assert.equal(previewNodeCapacity(current, { slotCpu, slotMemoryMb }).slots, expected, JSON.stringify({ cpu, memory, slotCpu, slotMemoryMb }));
     }
@@ -82,7 +94,7 @@ test('an emulator provider failure blocks capacity without treating a USB-only o
 test('preview and broker observe the same explicit node limits and defaults after an upgrade', () => {
   for (const maxNodeSlots of [undefined, 0, 32, 128, 129]) {
     for (const dynamicSlotLimit of [undefined, 0, 31, 32, 33, 64, 128, 129]) {
-      const metrics = { maxNodeSlots, dynamicSlotLimit, cpuAllocatableCores: 640, memoryAllocatableMb: 1_000_000 };
+      const metrics = { maxNodeSlots, dynamicSlotLimit, cpuCores: 640, cpuAllocatableCores: 640, memoryAllocatableMb: 1_000_000 };
       const current = { ...host, ...metrics, lastSeenAt: new Date().toISOString() };
       const limit = maxNodeSlots === 128 ? 128 : 32;
       for (let count = 0; count <= 129; count++) {

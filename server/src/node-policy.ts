@@ -1,3 +1,4 @@
+import { normalizeProviderStatuses } from './generated/device-contract.js';
 import { uiMessage } from './messages.js';
 import { ApiError } from './http-common.js';
 
@@ -9,6 +10,43 @@ type HostRow = Record<string, unknown>;
 
 function boundedInteger(value: unknown, min: number, max: number): number | null {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= max ? value : null;
+}
+
+// The agent reserves whole logical CPUs, rounded up. An explicit zero from
+// a bounded daemon disables dynamic slots but is not a measured CPU count.
+function cpuAfterReserve(metrics: HostRow, dynamic = false): number | null {
+  const reported = boundedInteger(metrics.cpuCores, 1, 4096);
+  const ceiling = boundedInteger(metrics.cpuAllocatableCores, 1, 4096);
+  if (dynamic && metrics.cpuAllocatableCores != null && ceiling === null) return 0;
+  const cpu = reported && ceiling ? Math.min(reported, ceiling) : reported ?? ceiling;
+  return cpu === null ? null : cpu - Math.max(1, Math.ceil(cpu * 0.2));
+}
+
+export function emulatorCpuBudget(row: HostRow): number | null {
+  const providers = normalizeProviderStatuses(row.provider_status);
+  // Agents predating provider reports can still run emulators.
+  if (providers.length && !providers.some(provider => provider.kind === 'emulator')) return null;
+  return cpuAfterReserve((row.metrics ?? {}) as HostRow, row.slot_mode === 'dynamic');
+}
+
+// Both the host list and admission use the frozen launch allocation. Older
+// sessions without a CPU override use the profile's limit.
+export const allocatedCpuSql = `SELECT COALESCE(SUM(
+    CASE WHEN (s.launch_options->>'cpu') ~ '^([1-9]|1[0-6])$' THEN (s.launch_options->>'cpu')::integer ELSE p.cpu END
+  ),0)
+  FROM sessions s JOIN profiles p ON p.id=s.profile_id
+  WHERE s.device_kind='emulator' AND s.state IN ('starting','running','stopping')`;
+
+export function assertEmulatorCpu(row: HostRow, requested: number, allocated = 0): void {
+  const budget = emulatorCpuBudget(row);
+  if (budget === null) return;
+  if (requested > budget) {
+    throw new ApiError(409, 'host_cpu_exceeded', uiMessage('api.host_cpu_exceeded', { p0: budget }, 'en'));
+  }
+  const available = Math.max(0, budget - allocated);
+  if (requested > available) {
+    throw new ApiError(409, 'no_free_slots', uiMessage('api.host_cpu_busy', { p0: available }, 'en'));
+  }
 }
 
 export function parseNodeSettings(input: Record<string, unknown>, current: HostRow) {
@@ -28,6 +66,7 @@ export function parseNodeSettings(input: Record<string, unknown>, current: HostR
       slotMemoryMb === null || typeof disabled !== 'boolean') {
     throw new ApiError(400, 'invalid_node_settings', uiMessage('ui.87e5d1d05b5c', {}, 'en'));
   }
+  if (slotCpu !== current.slot_cpu) assertEmulatorCpu({ ...current, slot_mode: mode }, slotCpu);
   return { displayName: typeof displayName === 'string' ? displayName.trim() || null : null,
     slotMode: mode as SlotMode, manualSlots, slotCpu, slotMemoryMb, disabled };
 }
@@ -46,9 +85,8 @@ export function desiredNodePolicy(row: HostRow): NodePolicy {
   if (row.disabled !== true && row.removed_at == null) {
     if (row.slot_mode === 'dynamic') {
       const metrics = (row.metrics && typeof row.metrics === 'object' ? row.metrics : {}) as Record<string, unknown>;
-      const cpu = boundedInteger(metrics.cpuAllocatableCores ?? metrics.cpuCores, 1, 4096) ?? 0;
+      const cpuForFarm = cpuAfterReserve(metrics, true) ?? 0;
       const memoryMb = boundedInteger(metrics.memoryAllocatableMb ?? metrics.memoryTotalMb, 1024, 1_000_000_000) ?? 0;
-      const cpuForFarm = Math.max(0, cpu - Math.max(1, Math.ceil(cpu * 0.2)));
       const memoryForFarm = Math.max(0, memoryMb - Math.ceil(memoryMb * 0.2));
       slots = Math.min(Math.floor(cpuForFarm / slotCpu), Math.floor(memoryForFarm / slotMemoryMb), nodeSlotLimit(row, true));
     } else slots = Math.min(boundedInteger(row.manual_slots, 0, MAX_NODE_SLOTS) ?? 1, nodeSlotLimit(row, false));

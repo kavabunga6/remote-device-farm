@@ -2,10 +2,14 @@ import { hasPermission } from '../permissions.js';
 import { uiMessage } from '../messages.js';
 import type { Express } from 'express';
 import { transaction } from '../db.js';
-import { desiredNodePolicy, nodeSlotLimit, parseNodeSettings } from '../node-policy.js';
+import { allocatedCpuSql, desiredNodePolicy, emulatorCpuBudget, nodeSlotLimit, parseNodeSettings } from '../node-policy.js';
 import type { ServerContext } from '../server-context.js';
 import { recordAuditEvent } from '../audit.js';
 import { ApiError, boundedString, hostJson, route } from '../http-common.js';
+
+function hostWithCapacity(row: Record<string, unknown>) {
+  return { ...hostJson(row), cpuBudget: emulatorCpuBudget(row), allocatedCpu: Number(row.allocated_cpu) };
+}
 
 function pickUserMetrics(metrics: Record<string, unknown>) {
   return {
@@ -24,7 +28,9 @@ export function registerHostRoutes(app: Express, context: ServerContext): void {
 
   app.get('/api/hosts', requireAuth, route(async (_req, res) => {
     const { rows } = await pool.query(
-      `SELECT h.*,COUNT(hs.session_id)::integer AS used_slots FROM hosts h
+      `SELECT h.*,COUNT(hs.session_id)::integer AS used_slots,
+              (${allocatedCpuSql} AND s.host_id=h.id) AS allocated_cpu
+       FROM hosts h
        LEFT JOIN host_slots hs ON hs.host_id=h.id
        WHERE h.removed_at IS NULL GROUP BY h.id ORDER BY COALESCE(h.display_name,h.name)`,
     );
@@ -39,7 +45,7 @@ export function registerHostRoutes(app: Express, context: ServerContext): void {
       row.last_seen_at && now - new Date(String(row.last_seen_at)).getTime() <= 45_000 ? 'online' : 'offline' }));
     const visible = isAdmin ? liveRows : liveRows.filter(row => row.status === 'online' && row.disabled !== true);
     res.json({ hosts: visible.map(row => {
-      const full = hostJson(row);
+      const full = hostWithCapacity(row);
       // Users only need what decides whether a profile fits; addresses, hardware and telemetry are for administrators.
       const host = isAdmin ? full : { ...full, metrics: pickUserMetrics(full.metrics as Record<string, unknown>),
         agentName: full.name, reportedSlots: full.slots, slotCap: null, manualSlots: full.slots };
@@ -91,9 +97,10 @@ export function registerHostRoutes(app: Express, context: ServerContext): void {
       catch (error) { policyError = uiMessage('ui.735f9fe926a8'); }
     }
     const { rows } = await pool.query(
-      `SELECT h.*,(SELECT COUNT(*)::integer FROM host_slots hs WHERE hs.host_id=h.id AND hs.session_id IS NOT NULL) AS used_slots
+      `SELECT h.*,(SELECT COUNT(*)::integer FROM host_slots hs WHERE hs.host_id=h.id AND hs.session_id IS NOT NULL) AS used_slots,
+              (${allocatedCpuSql} AND s.host_id=h.id) AS allocated_cpu
        FROM hosts h WHERE h.id=$1`, [hostId]);
-    res.json({ host: hostJson(rows[0]), policyError });
+    res.json({ host: hostWithCapacity(rows[0]), policyError });
   }));
   // Retry the wipe on a quarantined device. It returns to rotation only if the agent verifies it clean.
   app.post('/api/admin/hosts/:id/devices/sanitize', requireAuth, requireAdmin, route(async (req, res) => {

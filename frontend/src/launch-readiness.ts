@@ -3,6 +3,7 @@ import type { Host, Profile, SessionLaunchOptions } from './api';
 import { effectiveLaunchProfile, launchResourceError } from './launch-options';
 import { effectiveProfileMemory } from './profile-catalog';
 import { memoryLabel } from './profile-metadata';
+import { emulatorCpu } from './node-capacity';
 
 export type LaunchMode = 'software' | 'nvidia';
 export type LaunchIssue = { code: string; message: string; remedy: string; href?: string; action?: string };
@@ -84,7 +85,10 @@ export function hostLaunchIssues(profile: Profile | undefined, host: Host, mode:
   if (profile) {
     const effective = effectiveLaunchProfile(profile, options);
     const memory = effectiveProfileMemory(effective, mode);
-    if ((effective.cpu != null && effective.cpu > host.slotCpu) || (memory != null && memory > host.slotMemoryMb)) {
+    const cpu = emulatorCpu(host);
+    if (cpu && effective.cpu != null && effective.cpu > cpu.budget) {
+      issues.push({ code: 'host_cpu_exceeded', message: t('api.host_cpu_exceeded', { p0: cpu.budget }), remedy: t('cpu.reduce') });
+    } else if ((effective.cpu != null && effective.cpu > host.slotCpu) || (memory != null && memory > host.slotMemoryMb)) {
       issues.push(nodeIssue(host, 'host_resources',
         t('ui.58a6a639ad19', { p0: mode === 'nvidia' ? t('ui.47cac4fd3319') : '', p1: effective.cpu ?? '—', p2: memoryLabel(memory), p3: host.slotCpu, p4: memoryLabel(host.slotMemoryMb) }),
         t('ui.cd2862dea854')));
@@ -106,12 +110,32 @@ export function hostLaunchIssues(profile: Profile | undefined, host: Host, mode:
 const busyIssue = (host: Host): LaunchIssue => ({ code: 'slots_busy', get message() { return t('ui.5293ac418993'); },
   get remedy() { return t('ui.1f0e24903ccc'); }, href: nodeSettingsHref(host.id), get action() { return t('ui.d72a02dc6d33'); } });
 
+// In automatic mode raising CPU can move the launch to a larger node. Keep
+// occupied nodes eligible for the queue, but never offer an impossible size.
+export function launchCpuLimit(readiness: LaunchReadiness, manualHost?: Host, memoryMb = 0) {
+  const candidates = manualHost ? [manualHost] : readiness.nodes
+    .filter(node => memoryMb <= node.host.slotMemoryMb && node.issues.every(issue =>
+      ['host_resources', 'host_cpu_exceeded', 'host_cpu_busy', 'slots_busy'].includes(issue.code)))
+    .map(node => node.host);
+  if (!candidates.length && readiness.host) candidates.push(readiness.host);
+  return candidates.length ? Math.max(...candidates.map(host =>
+    Math.min(16, host.slotCpu, emulatorCpu(host)?.budget ?? 16))) : 16;
+}
+
 export function launchReadiness(profile: Profile | undefined, hosts: Host[], mode: LaunchMode,
   hostId = '', privileged = false, options: SessionLaunchOptions = {}): LaunchReadiness {
   const profileIssues = profileLaunchIssues(profile, mode, options);
-  const evaluated = hosts.map(host => ({ host, issues: hostLaunchIssues(profile, host, mode, privileged, options) }));
-  const nodes = evaluated.map(entry => ({ host: entry.host,
-    issues: (entry.issues.length || freeSlots(entry.host) > 0 ? entry.issues : [busyIssue(entry.host)]).map(issue => named(entry.host, issue)) }));
+  const requested = options.cpu ?? profile?.cpu ?? 0;
+  const evaluated = hosts.map(host => {
+    const issues = hostLaunchIssues(profile, host, mode, privileged, options);
+    const cpu = emulatorCpu(host);
+    const busy = cpu && requested > cpu.free
+      ? { code: 'host_cpu_busy', message: t('api.host_cpu_busy', { p0: cpu.free }), remedy: t('ui.1f0e24903ccc') }
+      : freeSlots(host) <= 0 ? busyIssue(host) : undefined;
+    return { host, issues, busy };
+  });
+  const nodes = evaluated.map(({ host, issues, busy }) => ({ host,
+    issues: (issues.length || !busy ? issues : [busy]).map(issue => named(host, issue)) }));
   const candidates = hostId ? evaluated.filter(entry => entry.host.id === hostId) : evaluated;
   if (!candidates.length) {
     const issue: LaunchIssue = hostId
@@ -120,10 +144,10 @@ export function launchReadiness(profile: Profile | undefined, hosts: Host[], mod
     return { state: 'blocked', issues: [...profileIssues, issue], nodes };
   }
   const compatible = candidates.filter(entry => !entry.issues.length);
-  const ready = compatible.find(entry => freeSlots(entry.host) > 0);
+  const ready = compatible.find(entry => !entry.busy);
   if (!profileIssues.length && ready) return { state: 'ready', issues: [], host: ready.host, nodes };
   const waiting = compatible[0];
-  if (!profileIssues.length && waiting) return { state: 'busy', issues: [named(waiting.host, busyIssue(waiting.host))], host: waiting.host, nodes };
+  if (!profileIssues.length && waiting?.busy) return { state: 'busy', issues: [named(waiting.host, waiting.busy)], host: waiting.host, nodes };
   const gpuCandidates = mode === 'nvidia' ? candidates.filter(entry => hostGpuBackend(entry.host)) : [];
   const closest = (gpuCandidates.length ? gpuCandidates : candidates).reduce((best, entry) => entry.issues.length < best.issues.length ? entry : best);
   return { state: 'blocked', issues: [...profileIssues, ...closest.issues.map(issue => named(closest.host, issue))], host: closest.host, nodes };

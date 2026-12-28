@@ -15,6 +15,10 @@
     "ru": "Не удалось запустить эмулятор.",
     "en": "The emulator failed to start."
   },
+  "session.slowStart": {
+    "ru": "Первые 3 минуты отклик может быть медленным",
+    "en": "Responses may be slow for the first 3 minutes"
+  },
   "sessionVideo.noFrames": {
     "ru": "Новых кадров пока нет.",
     "en": "No new frames yet."
@@ -22,6 +26,42 @@
   "launch.argumentCommas": {
     "ru": "Замените запятые в аргументах пробелами или переносами строк.",
     "en": "Replace commas in the arguments with spaces or line breaks."
+  },
+  "api.host_cpu_exceeded": {
+    "ru": "После резерва для системы на узле доступно не более {p0} CPU.",
+    "en": "After reserving resources for the system, this node can provide up to {p0} CPU."
+  },
+  "api.host_cpu_busy": {
+    "ru": "Сейчас на узле свободно {p0} CPU. Дождитесь освобождения ресурсов или выберите другой узел.",
+    "en": "This node currently has {p0} CPU free. Wait for resources to become available or choose another node."
+  },
+  "cpu.capacity": {
+    "ru": "Всего {total} CPU, в резерве для системы {reserved}. Для эмуляторов остаётся {budget} CPU.",
+    "en": "The system reserves {reserved} of {total} CPU, leaving {budget} CPU for emulators."
+  },
+  "cpu.budget": {
+    "ru": "После системного резерва для эмуляторов остаётся {budget} CPU.",
+    "en": "The system reserve leaves {budget} CPU for emulators."
+  },
+  "cpu.free": {
+    "ru": "Занято сессиями {used} CPU, свободно {free}.",
+    "en": "Sessions use {used} CPU, leaving {free} available."
+  },
+  "cpu.limit": {
+    "ru": "Максимум для одного устройства — {max} CPU.",
+    "en": "Up to {max} CPU per device."
+  },
+  "cpu.wait": {
+    "ru": "Ожидание свободных CPU",
+    "en": "Waiting for CPU resources"
+  },
+  "cpu.reduce": {
+    "ru": "Уменьшите CPU контейнера или выберите другой узел.",
+    "en": "Reduce the container CPU limit or choose another node."
+  },
+  "cpu.slotLimit": {
+    "ru": "Максимум на слот — {max} CPU.",
+    "en": "Up to {max} CPU per slot."
   },
   "launch.slotLimit": {
     "ru": "Лимит слота на узле {node} — {cpu} CPU и {memory} памяти.",

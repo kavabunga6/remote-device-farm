@@ -9,7 +9,8 @@ import { Icon } from './icons';
 import { settingsApi } from './settings-api';
 import { availableSlots } from './host-availability';
 import { LaunchReadiness } from './LaunchReadiness';
-import { hostGpuBackend, launchReadiness } from './launch-readiness';
+import { hostGpuBackend, launchCpuLimit, launchReadiness } from './launch-readiness';
+import { cpuCapacityLabel, emulatorCpu } from './node-capacity';
 import { memoryLabel, profileEnvironment } from './profile-metadata';
 import { preserveProfileSelection, type CatalogProfile } from './profile-catalog';
 import { LaunchBootOptions } from './LaunchBootOptions';
@@ -96,7 +97,10 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
   };
   const blockingIssue = readiness.state === 'blocked' ? readiness.issues[0] : undefined;
   const selectedHost = readiness.state === 'ready' ? readiness.host : undefined;
-  const slotLimitHost = manualHost ?? selectedHost ?? (hosts.length === 1 ? readiness.host : undefined);
+  const slotLimitHost = manualHost ?? readiness.host;
+  const capacity = slotLimitHost && emulatorCpu(slotLimitHost);
+  const nodeCpuLimit = launchCpuLimit(readiness, manualHost, effectiveProfile?.memoryMb);
+  const cpuLimit = Math.min(nodeCpuLimit, canConfigureContainer ? 16 : selectedProfile?.cpu ?? 16);
   const profileFitsHost = readiness.state === 'ready';
   const autoReadiness = hostId ? launchReadiness(selectedProfile, hosts, gpuMode, '', extraOptions.privileged, extraOptions) : readiness;
   const hasAlternativeHost = Boolean(hostId && readiness.state === 'blocked' && autoReadiness.state !== 'blocked');
@@ -159,7 +163,9 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
     ? t('launch.diskSizeInvalid', { min: storageNumber.format(diskMin), max: storageNumber.format(diskMax) }) : '';
   const cardError = showStorage && sdcardGb !== 0 && (!Number.isInteger(sdcardGb * 1024) || sdcardGb < 0.125 || sdcardGb > sdcardMax)
     ? t('launch.sdCardSizeInvalid', { min: storageNumber.format(0.125), max: storageNumber.format(sdcardMax) }) : '';
-  const resourceIssue = launchResourceIssue(selectedProfile, extraOptions, canConfigureContainer);
+  const resourceIssue = launchResourceIssue(selectedProfile, extraOptions, canConfigureContainer) ??
+    (canEditLaunch && effectiveProfile?.cpu != null && effectiveProfile.cpu > cpuLimit
+      ? { field: 'cpu' as const, error: t('cpu.limit', { max: cpuLimit }) } : undefined);
   const invalidField = canEditLaunch && selectedProfile ? (
     diskError ? 'diskGb' : cardError ? 'sdCardMb' : draftError ? parsedDraft.field : resourceIssue?.field
   ) : undefined;
@@ -293,11 +299,20 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
                 <p className="create-field-hint" id="create-resources-hint">{t('ui.518763865297')}</p>
                 <div className="create-resource-fields">
                   <h5>{t('ui.6ee4b2429634')}</h5><h5>{t('ui.b0cedecc718e')}</h5>
-                  <label className="create-field"><span>{t('ui.6987f2403413')}</span><input type="number" name="guestCores" aria-invalid={invalidField === 'guestCores'} aria-label={t('ui.849635da03ef')} aria-describedby={invalidField === 'guestCores' ? 'create-launch-error' : 'create-resources-hint'} min={1} max={Math.min(16, effectiveProfile?.cpu ?? 16)} value={draft.guestCores === null ? '' : draft.guestCores ?? selectedProfile?.guestCores ?? ''} placeholder={t('ui.8dca2f783130')} disabled={busy || !selectedProfile} onChange={event => setLaunchField('guestCores', event.target.value || null)}/></label>
-                  <label className="create-field"><span>{t('ui.db9a4c7d4c19')}</span><input type="number" name="cpu" aria-invalid={invalidField === 'cpu'} aria-label={t('ui.8ae6d0b53b58')} min={1} max={canConfigureContainer ? 16 : selectedProfile?.cpu ?? 16} value={draft.cpu ?? selectedProfile?.cpu ?? ''} disabled={busy || !selectedProfile} onChange={event => setLaunchField('cpu', event.target.value)}/></label>
+                  <label className="create-field"><span>{t('ui.6987f2403413')}</span><input type="number" name="guestCores" aria-invalid={invalidField === 'guestCores'} aria-label={t('ui.849635da03ef')} aria-describedby={invalidField === 'guestCores' ? 'create-launch-error' : 'create-resources-hint'} min={1} max={Math.min(cpuLimit, effectiveProfile?.cpu ?? 16)} value={draft.guestCores === null ? '' : draft.guestCores ?? selectedProfile?.guestCores ?? ''} placeholder={t('ui.8dca2f783130')} disabled={busy || !selectedProfile} onChange={event => setLaunchField('guestCores', event.target.value || null)}/></label>
+                  <label className="create-field"><span>{t('ui.db9a4c7d4c19')}</span>
+                    <input type="number" name="cpu" aria-invalid={invalidField === 'cpu'} aria-label={t('ui.8ae6d0b53b58')}
+                      aria-describedby={invalidField === 'cpu' ? 'create-launch-error' : 'create-cpu-limit'}
+                      min={1} max={cpuLimit} value={draft.cpu ?? selectedProfile?.cpu ?? ''} disabled={busy || !selectedProfile || cpuLimit === 0}
+                      onChange={event => setLaunchField('cpu', event.target.valueAsNumber > nodeCpuLimit ? String(cpuLimit) : event.target.value)}/>
+                  </label>
                   <label className="create-field"><span>{t('ui.e5011b9e7ecd')}</span><input type="number" name="guestMemoryMb" aria-invalid={invalidField === 'guestMemoryMb'} aria-label={t('ui.43ec81e4a9a8')} aria-describedby={invalidField === 'guestMemoryMb' ? 'create-launch-error' : 'create-resources-hint'} min={1024} max={Math.min(64512, (effectiveProfile?.memoryMb ?? 65536) - 1024)} step={1} value={draft.guestMemoryMb === null ? '' : draft.guestMemoryMb ?? selectedProfile?.guestMemoryMb ?? ''} placeholder={t('ui.8dca2f783130')} disabled={busy || !selectedProfile} onChange={event => setLaunchField('guestMemoryMb', event.target.value || null)}/></label>
                   <label className="create-field"><span>{t('ui.e5011b9e7ecd')}</span><input type="number" name="memoryMb" aria-invalid={invalidField === 'memoryMb'} aria-label={t('ui.01e4c4609286')} min={1024} max={canConfigureContainer ? 65536 : selectedProfile?.memoryMb ?? 65536} step={1} value={draft.memoryMb ?? selectedProfile?.memoryMb ?? ''} disabled={busy || !selectedProfile} onChange={event => setLaunchField('memoryMb', event.target.value)}/></label>
                 </div>
+                <p className="create-field-hint" id="create-cpu-limit" aria-live="polite">
+                  {capacity && cpuCapacityLabel(capacity) + ' '}
+                  <strong>{t('cpu.limit', { max: cpuLimit })}</strong>
+                </p>
                 {slotLimitHost && <p className="create-field-hint" id="create-slot-limit">
                   <TranslatedText message="launch.slotLimit" values={{
                     node: <bdi>{slotLimitHost.name}</bdi>,

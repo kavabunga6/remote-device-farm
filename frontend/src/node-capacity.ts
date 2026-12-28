@@ -5,6 +5,35 @@ import type { Host, NodeSettingsInput, Profile } from './api';
 const boundedInteger = (value: unknown, min: number, max: number) =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= max ? value : null;
 
+const afterReserve = (cpu: number) => Math.max(0, cpu - Math.max(1, Math.ceil(cpu * .2)));
+
+function cpuTotal(host: Host, dynamic: boolean) {
+  const cores = boundedInteger(host.cpuCores, 1, 4096);
+  const allocatable = boundedInteger(host.cpuAllocatableCores, 1, 4096);
+  if (dynamic && host.cpuAllocatableCores != null && allocatable === null) return 0;
+  return cores && allocatable ? Math.min(cores, allocatable) : allocatable ?? cores;
+}
+
+// Use the server's admission budget when available. Older inventories only
+// report totals. Missing telemetry must not turn a working node into a zero.
+export function emulatorCpu(host: Host, mode = host.slotMode) {
+  if (host.cpuBudget === null || (host.providers?.length && !host.providers.some(p => p.kind === 'emulator'))) return null;
+  const total = cpuTotal(host, mode === 'dynamic');
+  const published = mode === host.slotMode ? boundedInteger(host.cpuBudget, 0, 4096) : null;
+  const budget = published ?? (total === null ? null : afterReserve(total));
+  if (budget === null) return null;
+  const used = boundedInteger(host.allocatedCpu, 0, 65536);
+  return { total, budget, used, free: Math.max(0, budget - (used ?? 0)) };
+}
+
+export function cpuCapacityLabel(cpu: NonNullable<ReturnType<typeof emulatorCpu>>) {
+  const { total, budget, used, free } = cpu;
+  const summary = total && afterReserve(total) === budget
+    ? t('cpu.capacity', { total, reserved: total - budget, budget })
+    : t('cpu.budget', { budget });
+  return used ? summary + ' ' + t('cpu.free', { used, free }) : summary;
+}
+
 export function nodeSlotLimit(host: Host, dynamic: boolean) {
   const maximum = boundedInteger(host.maxNodeSlots, 1, 128) ?? 32;
   return dynamic ? Math.min(maximum, boundedInteger(host.dynamicSlotLimit, 1, 128) ?? 32) : maximum;
@@ -13,14 +42,14 @@ export function nodeSlotLimit(host: Host, dynamic: boolean) {
 export function previewNodeCapacity(host: Host, settings: Partial<NodeSettingsInput>) {
   // Mirrors desiredNodePolicy on the server. Use total allocatable capacity,
   // not the changing free memory figure; existing sessions are never evicted.
-  const cpu = boundedInteger(host.cpuAllocatableCores ?? host.cpuCores, 1, 4096) ?? 0;
+  const dynamic = (settings.slotMode ?? host.slotMode) === 'dynamic';
+  const cpu = cpuTotal(host, dynamic) ?? 0;
   const memoryMb = boundedInteger(host.memoryAllocatableMb ?? host.memoryMb, 1024, 1_000_000_000) ?? 0;
-  const cpuBudget = Math.max(0, cpu - Math.max(1, Math.ceil(cpu * .2)));
+  const cpuBudget = afterReserve(cpu);
   const memoryBudgetMb = Math.max(0, memoryMb - Math.ceil(memoryMb * .2));
   const slotCpu = boundedInteger(settings.slotCpu ?? host.slotCpu, 1, 16);
   const slotMemoryMb = boundedInteger(settings.slotMemoryMb ?? host.slotMemoryMb, 1024, 65536);
   const manualSlots = boundedInteger(settings.manualSlots ?? host.manualSlots, 0, nodeSlotLimit(host, false));
-  const dynamic = (settings.slotMode ?? host.slotMode) === 'dynamic';
   if (slotCpu === null || slotMemoryMb === null || (!dynamic && manualSlots === null)) return null;
   const cpuSlots = Math.floor(cpuBudget / slotCpu);
   const memorySlots = Math.floor(memoryBudgetMb / slotMemoryMb);

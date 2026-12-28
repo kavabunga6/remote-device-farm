@@ -7565,6 +7565,15 @@ components:
           nullable: true
         usedSlots:
           type: number
+        cpuBudget:
+          type: integer
+          nullable: true
+          minimum: 0
+          description: Total logical CPUs available to Android emulators after the system reserve. Null if unknown or not applicable.
+        allocatedCpu:
+          type: integer
+          minimum: 0
+          description: CPU limits reserved by starting, running and stopping Android emulators on this node.
         metrics:
           $ref: "#/components/schemas/getHostsResponseHostsItemMetrics"
         lastSeenAt:

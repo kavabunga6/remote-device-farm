@@ -3,6 +3,7 @@ import type { User } from './auth.js';
 import { ApiError } from './http-common.js';
 import { uiMessage } from './messages.js';
 import { MAX_QUEUE_ENTRIES_PER_USER } from './queue-dispatcher.js';
+import { assertEmulatorCpu } from './node-policy.js';
 import { hostGpuBackend } from './gpu-modes.js';
 import { assertLaunchOverridesAllowed } from './launch-permissions.js';
 import { assertHostLaunchOptions, assertLaunchOptionsAccess, type LaunchOptions, resolveLaunchOptions } from './launch-options.js';
@@ -21,7 +22,7 @@ export async function validateQueuedProfile(client: PoolClient, user: User, prof
   const resolvedOptions = resolveLaunchOptions(profile.rows[0]!, launchOptions, user);
   const launch = resolveProfileLaunch({ ...profile.rows[0]!, memory_mb: resolvedOptions.memoryMb }, requestedGpuMode);
   if (hostId) {
-    const host = await client.query('SELECT id,metrics,slot_cpu,slot_memory_mb FROM hosts WHERE id=$1 AND removed_at IS NULL FOR SHARE', [hostId]);
+    const host = await client.query('SELECT id,metrics,provider_status,slot_mode,slot_cpu,slot_memory_mb FROM hosts WHERE id=$1 AND removed_at IS NULL FOR SHARE', [hostId]);
     if (!host.rowCount) throw new ApiError(404, 'host_not_found', uiMessage('ui.b7a0091f953e', {}, 'en'));
     assertProfileHostArchitecture(profile.rows[0]!, host.rows[0].metrics ?? {});
     assertHostLaunchOptions(launchOptions, host.rows[0].metrics ?? {});
@@ -31,6 +32,8 @@ export async function validateQueuedProfile(client: PoolClient, user: User, prof
     if (resolvedOptions.cpu > Number(host.rows[0].slot_cpu) || launch.memoryMb > Number(host.rows[0].slot_memory_mb)) {
       throw new ApiError(409, 'profile_too_large', uiMessage('ui.5ae180683b19', {}, 'en'));
     }
+    // A queued request may wait for running sessions to give back their CPU.
+    assertEmulatorCpu(host.rows[0], resolvedOptions.cpu);
   }
   return { profile: profile.rows[0]!, resolvedOptions, launch };
 }

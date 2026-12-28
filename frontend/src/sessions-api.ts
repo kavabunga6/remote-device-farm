@@ -73,6 +73,7 @@ export interface DeviceSession {
   audioEnabled?: boolean;
   networkEnabled?: boolean;
   createdAt: string;
+  startedAt?: string | null;
   error?: string | null;
   adminAccess?: { username: string; at: string } | null;
   label?: string | null;

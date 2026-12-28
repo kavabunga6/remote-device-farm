@@ -10,6 +10,7 @@ import { assertUserActive } from './user-removal.js';
 import { sessionLog } from './service-log.js';
 import { redactLog } from './application-log.js';
 import { assertLaunchOverridesAllowed } from './launch-permissions.js';
+import { allocatedCpuSql, assertEmulatorCpu } from './node-policy.js';
 import { hostGpuBackend } from './gpu-modes.js';
 import { launchDisplay } from './profile-hardware.js';
 import { assertHostLaunchOptions, assertLaunchOptionsAccess, normalizeProfileResources, mergeLaunchStorage, resolveLaunchOptions, streamOptions, type LaunchOptions } from './launch-options.js';
@@ -139,8 +140,11 @@ export async function createSession(
       host.rows[0].slot_cap == null ? slots : Number(host.rows[0].slot_cap),
       Number(host.rows[0].manual_slots));
     const occupied = await client.query(
-      'SELECT count(*)::integer AS used FROM host_slots WHERE host_id=$1 AND session_id IS NOT NULL', [hostId],
+      `SELECT count(*)::integer AS used, (${allocatedCpuSql} AND s.host_id=$1) AS allocated_cpu
+       FROM host_slots WHERE host_id=$1 AND session_id IS NOT NULL`, [hostId],
     );
+    // The host row lock serializes both CPU and slot reservations across users.
+    assertEmulatorCpu(host.rows[0], launchOptions.cpu, Number(occupied.rows[0].allocated_cpu));
     // Count occupied high-index slots after a capacity shrink too.
     if (Number(occupied.rows[0]?.used || 0) >= capacity) {
       throw new ApiError(409, 'no_free_slots', uiMessage('ui.2b36b3fce00d', {}, 'en'));
