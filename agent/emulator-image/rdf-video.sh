@@ -20,10 +20,25 @@ fresh_video_boot() {
      ${initialize_avd-} == yes && ${force_cold-} == yes ]]
 }
 
+configure_emulator_preload() {
+  local lib=$1 ipv6=$2 x11=$3 preload=
+  [[ -z ${LD_PRELOAD-} ]] || return 0
+  if [[ -r $lib/modem-loopback.so ]] && only_ipv6_loopback "$ipv6"; then
+    preload=$lib/modem-loopback.so
+  fi
+  if [[ $x11 == 1 ]]; then preload=${preload:+$preload:}$lib/x11-threads.so; fi
+  if [[ -n $preload ]]; then emulator_env+=("LD_PRELOAD=$preload"); fi
+}
+
 configure_video() {
-  local mode=$1 lib=$2 driver=$3 ipv6=$4 sdk=$5 preload= tested=0
+  local mode=$1 lib=$2 driver=$3 ipv6=$4 sdk=$5 tested=0
   emulator_env=()
   video_args=()
+  # SwiftShader still uses the QEMU modem, independently of NVDEC and X11.
+  if [[ $mode == off ]]; then
+    configure_emulator_preload "$lib" "$ipv6" 0
+    return 0
+  fi
   [[ ${ANDROID_EMU_MEDIA_DECODER_CUDA_VPX-0} == 1 || ${VP9_PLAYBACK-} == nvdec-gles ]] || return 0
   [[ $mode == nvidia && -r $lib/libnvcuvid.so && -r $driver/libnvcuvid.so.1 ]] || return 0
   # The compatibility profile changes the guest graphics API. Never apply
@@ -39,11 +54,5 @@ configure_video() {
     return 0
   fi
   emulator_env+=("LD_LIBRARY_PATH=$lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}")
-  if [[ -z ${LD_PRELOAD-} ]]; then
-    if [[ -r $lib/modem-loopback.so ]] && only_ipv6_loopback "$ipv6"; then
-      preload=$lib/modem-loopback.so
-    fi
-    if [[ $tested == 1 ]]; then preload=${preload:+$preload:}$lib/x11-threads.so; fi
-    if [[ -n $preload ]]; then emulator_env+=("LD_PRELOAD=$preload"); fi
-  fi
+  configure_emulator_preload "$lib" "$ipv6" "$tested"
 }

@@ -47,14 +47,15 @@ class VideoRuntime(unittest.TestCase):
             root = Path(folder)
             for script in ('rdf-video.sh', 'rdf-snapshots.sh'):
                 shutil.copyfile(HERE / script, root / script)
-            for d in ('lib', 'parser', 'driver'):
+            for d in ('lib', 'parser', 'driver', 'modem'):
                 (root / d).mkdir()
             for f in ('lib/libnvcuvid.so', 'parser/libnvcuvid.so', 'lib/modem-loopback.so',
-                      'lib/x11-threads.so', 'driver/libnvcuvid.so.1'):
+                      'lib/x11-threads.so', 'driver/libnvcuvid.so.1', 'modem/modem-loopback.so'):
                 (root / f).touch()
             lo = '00000000000000000000000000000001 01 80 10 80 lo\n'
             nic = 'fe800000000000000000000000000001 02 40 20 80 eth0\n'
-            networks = {'lo': lo, 'dual': lo + nic, 'reversed': nic + lo, 'empty': '', 'invalid': 'broken\n'}
+            networks = {'lo': lo, 'dual': lo + nic, 'reversed': nic + lo, 'empty': '', 'invalid': 'broken\n',
+                        'wrong_interface': lo.replace(' lo', ' eth0'), 'wrong_address': nic.replace(' eth0', ' lo')}
             for name, data in networks.items():
                 (root / name).write_bytes(data.encode())
 
@@ -77,6 +78,9 @@ class VideoRuntime(unittest.TestCase):
             boots = [':'.join(row) for row in product(('avd-v1',), ('yes', 'no'), ('0', '1'), ('0', '1'), ('0', '1'))]
             cases += list(product(('nvidia', 'off'), ('unset', '1', '0'), ('lib', 'parser'), ('driver',),
                                   ('lo',), ('no', 'yes'), ('tested', 'old'), boots, ('nvdec-gles',)))
+            # CPU launches need only the modem library, including on a saved device.
+            cases += list(product(('off',), ('unset',), ('modem',), ('absent',), [*networks, 'unknown'],
+                                  ('no', 'yes'), ('absent',), ['temporary', *boots], ('default',)))
             commands = ''.join(' '.join(row) + '\n' for row in cases)
             result = subprocess.run([BASH, '-c', HARNESS], cwd=root, input=commands.encode(),
                                     capture_output=True, timeout=45, check=True)
@@ -91,6 +95,8 @@ class VideoRuntime(unittest.TestCase):
                               and playback == 'nvdec-gles' and opt in ('unset', '1'))
                 if compatible:
                     expected.append('ANDROID_EMU_MEDIA_DECODER_CUDA_VPX=1')
+                if mode == 'off' and lib in ('lib', 'modem') and net == 'lo' and preload == 'no':
+                    expected.append(f'LD_PRELOAD={lib}/modem-loopback.so')
                 if mode == 'nvidia' and (opt == '1' or compatible) and lib != 'missing' and driver == 'driver':
                     expected.append(f'LD_LIBRARY_PATH={lib}:/existing')
                     if lib == 'lib' and preload == 'no':
