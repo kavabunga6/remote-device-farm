@@ -14,6 +14,7 @@ import { createServerContext } from '../src/server-context.js';
 import type { RegistryMaintenance } from '../src/image-maintenance-client.js';
 import { ImageBuildWorker, type AgentJob } from '../src/image-build-worker.js';
 import { builderHost, registerImageRoutes } from '../src/routes/image-routes.js';
+import { registerProfileRoutes } from '../src/routes/profile-routes.js';
 import { authorizeRegistryRequest, issueRegistryToken, registryAuthFor } from '../src/registry.js';
 import { getSecretBox } from '../src/secrets.js';
 // @ts-expect-error plain ES module without type declarations
@@ -72,7 +73,10 @@ async function fixture(registry?: Pick<RegistryMaintenance, 'inventory'>) {
   let actor: string | null = ADMIN;
   const auth = { authenticate: async () => actor === null ? null : ({ user: { id: actor, role: actor === ADMIN ? 'admin' : 'user' }, via: 'cookie' }) } as unknown as AuthService;
   const worker = new ImageBuildWorker(pool, hub, undefined, 10, registry);
-  const app = express(); app.use(express.json()); registerImageRoutes(app, createServerContext(pool, {} as Config, auth, undefined, hub), worker);
+  const context = createServerContext(pool, {} as Config, auth, undefined, hub);
+  const app = express(); app.use(express.json());
+  registerImageRoutes(app, context, worker);
+  registerProfileRoutes(app, context);
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     res.status(error instanceof ApiError ? error.status : 500).json({ error: { code: error instanceof ApiError ? error.code : 'internal_error', message: String((error as Error).message) } });
   });
@@ -270,7 +274,47 @@ test('catalog restores a verified same-digest push atomically and retries transi
   } finally { await f.close(); }
 });
 
-test('generated delete, replay and rebuild sequences preserve profile identities, forms and disabled replacements', async () => {
+test('a verified catalog rebuild exposes both replacements for launch and respects subsequent manual disablement', async () => {
+  const f = await fixture();
+  try {
+    await f.db.query("UPDATE registry_settings SET builtin_address='farm.example.com'");
+    await f.db.query("UPDATE hosts SET image_builder=true WHERE id='builder'");
+    const validation = { version: 1, checks: { off: { bootCompleted: true, adbSecure: true, unauthorizedAdb: true,
+      rendererVerified: true, deviceVerified: true, resourcesVerified: true } } };
+    const initial = { ...completedJob('initial'), validation };
+    const ids = initial.profiles!.map(profile => String(profile.id));
+    const launchable = async () => {
+      f.as(USER);
+      try {
+        const response = await f.request('/profiles');
+        assert.equal(response.status, 200);
+        const { profiles } = await response.json() as { profiles: Array<{ id: string }> };
+        return profiles.map(profile => profile.id).filter(id => id.startsWith('emu-')).sort();
+      } finally { f.as(ADMIN); }
+    };
+    await f.worker.recordJobs([initial], 'builder');
+    assert.deepEqual(await launchable(), [...ids].sort());
+    for (const id of ids) assert.equal((await f.request('/admin/profiles/' + id + '/permanent', 'DELETE')).status, 200);
+    assert.deepEqual(await launchable(), []);
+
+    const start = Math.max(Date.now(), Date.parse(initial.finishedAt!)) + 1000;
+    const rebuild = { ...completedJob('rebuild', DIGEST_B, new Date(start + 1000).toISOString()),
+      createdAt: new Date(start).toISOString(), validation };
+    const malformed = rebuild.profiles!.map((profile, index) => index ? { ...profile, emulator: { params: [42] } } : profile);
+    await assert.rejects(f.worker.recordJobs([{ ...rebuild, profiles: malformed }], 'builder'), /invalid profile/);
+    assert.deepEqual(await launchable(), [], 'invalid tablet must roll back the phone as well');
+    f.setJobs([rebuild]);
+    const catalog = await f.request('/admin/emulator-images');
+    assert.equal(catalog.status, 200);
+    const replacements = ids.map(id => id + '-r2');
+    assert.deepEqual(await launchable(), [...replacements].sort());
+    assert.equal((await f.request('/admin/profiles/' + replacements[0], 'DELETE')).status, 200);
+    await f.worker.recordJobs([{ ...rebuild, id: 'later' }, rebuild], 'builder');
+    assert.deepEqual(await launchable(), [replacements[1]], 'replay and a new build must preserve an explicit disable');
+  } finally { await f.close(); }
+});
+
+test('generated delete, replay and rebuild sequences preserve profile identities and enable only new replacements', async () => {
   const f = await fixture();
   try {
     await f.db.query("UPDATE registry_settings SET builtin_address='farm.example.com'");
@@ -305,7 +349,7 @@ test('generated delete, replay and rebuild sequences preserve profile identities
     delete legacy.validation;
     assert.deepEqual(await accept(legacy), { 'job-14': [] });
     assert.deepEqual(await accept(job(16)), { 'job-16': [phone + '-r3'] });
-    await f.db.query("UPDATE profiles SET enabled=true, device_model='Tablet', resolution='2560x1600' WHERE id=$1", [phone + '-r3']);
+    await f.db.query("UPDATE profiles SET device_model='Tablet', resolution='2560x1600' WHERE id=$1", [phone + '-r3']);
     assert.deepEqual(await accept(job(17)), { 'job-17': [] });
     await f.db.query("UPDATE profiles SET device_model='Phone', resolution='1080x1920' WHERE id=$1", [phone + '-r3']);
     const history = [first, job(16)];
@@ -348,7 +392,7 @@ test('generated delete, replay and rebuild sequences preserve profile identities
         row.id === deleted ? { ...row, enabled: false, removed: true } : row));
       assert.deepEqual(after.filter(row => !row.removed).map(row => row.id).sort(), current.filter(Boolean).sort());
       for (const row of after.filter(row => added.includes(row.id))) {
-        assert.equal(row.enabled, false);
+        assert.equal(row.enabled, true);
         assert.equal(row.image, first.image + '@' + history.at(-1)!.digest);
         assert.notEqual(row.name, 'Custom');
       }

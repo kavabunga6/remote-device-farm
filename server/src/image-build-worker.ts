@@ -58,7 +58,7 @@ async function confirmedRepublication(client: PoolClient, registry: Pick<Registr
 }
 
 // Removed ids still own history, team permissions and preferences. Only a
-// verified build requested after removal may supply a new, disabled profile.
+// verified build requested after removal may supply a new, enabled profile.
 async function replacementId(client: PoolClient, job: AgentJob, repository: string,
   profile: { id: string; deviceType: string | null; deviceModel: string | null; resolution: string | null }) {
   const requested = verifiedRequestTime(job);
@@ -104,15 +104,17 @@ async function createProfiles(client: PoolClient, box: SecretBox, job: AgentJob,
     const existing = (await client.query('SELECT removed_at FROM profiles WHERE id=$1', [item.input.id])).rows[0];
     if (existing && !existing.removed_at) continue;
     const checked = checkManifestProfile(item, false);
-    if (!checked.parsed) throw new Error(diagnostic('image-build-worker.545ebacb6c', { p0: (checked.issue?.message ?? 'unknown') }));
+    if (item.issues.length || !checked.parsed) throw new Error(diagnostic('image-build-worker.545ebacb6c', {
+      p0: item.issues[0]?.message ?? checked.issue?.message ?? 'unknown',
+    }));
     const p = checked.parsed;
     const id = existing ? await replacementId(client, job, repository, p) : p.id;
     if (!id) continue;
     const sealed = await sealEnv(box, p.containerEnv, {});
     await client.query(
       `INSERT INTO profiles(id,name,android_version,image,cpu,memory_mb,guest_memory_mb,guest_cores,disk_gb,emulator_params,api_level,abi,device_model,resolution,image_flavor,device_type,image_tag,recommended,container_env,disk_max_gb,sdcard_gb,sdcard_max_gb,docker_options,enabled)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
-      [id, p.name, p.androidVersion, p.image, p.cpu, p.memoryMb, p.guestMemoryMb, p.guestCores, p.diskGb, p.emulatorParams, p.apiLevel, p.abi, p.deviceModel, p.resolution, p.imageFlavor, p.deviceType, p.imageTag, p.recommended, sealed, p.diskMaxGb, p.sdcardGb, p.sdcardMaxGb, p.dockerOptions, !existing]);
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,true)`,
+      [id, p.name, p.androidVersion, p.image, p.cpu, p.memoryMb, p.guestMemoryMb, p.guestCores, p.diskGb, p.emulatorParams, p.apiLevel, p.abi, p.deviceModel, p.resolution, p.imageFlavor, p.deviceType, p.imageTag, p.recommended, sealed, p.diskMaxGb, p.sdcardGb, p.sdcardMaxGb, p.dockerOptions]);
     created.push(id);
   }
   return created;

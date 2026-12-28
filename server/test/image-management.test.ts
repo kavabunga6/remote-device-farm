@@ -96,7 +96,7 @@ function completedBuild(id: string, digest: string, created: number, finished = 
   return { id, state: 'done' as const, package: 'sdk', image: repo + ':a', digest, profiles, validation,
     createdAt: new Date(created).toISOString(), finishedAt: new Date(finished).toISOString() };
 }
-test('registry deletion with profiles rejects stale results and permits a fresh disabled replacement on a different digest', async () => {
+test('registry deletion with profiles rejects stale results and enables a fresh replacement on a different digest', async () => {
   const f = await fixture();
   try {
     const worker = new ImageBuildWorker(f.pool, f.hub as any, undefined, undefined, f.registry);
@@ -117,10 +117,9 @@ test('registry deletion with profiles rejects stale results and permits a fresh 
     assert.deepEqual(await build('rebuild', B, after + 2000), { rebuild: ['emu-phone-r2'] });
     assert.deepEqual((await f.db.query("SELECT id,enabled,image FROM profiles WHERE id LIKE 'emu-phone%' ORDER BY id")).rows, [
       { id: 'emu-phone', enabled: false, image: repo + ':a@' + A },
-      { id: 'emu-phone-r2', enabled: false, image: repo + ':a@' + B },
+      { id: 'emu-phone-r2', enabled: true, image: repo + ':a@' + B },
     ]);
     assert.deepEqual((await f.db.query('SELECT digest FROM image_removals')).rows, [{ digest: A }]);
-    await f.db.query("UPDATE profiles SET enabled=true WHERE id='emu-phone-r2'");
   } finally { await f.close(); }
 });
 test('rebuilding an identical digest after each completed deletion keeps history and imports each job once', async () => {
@@ -171,9 +170,7 @@ test('rebuilding an identical digest after each completed deletion keeps history
       assert.deepEqual((await f.db.query('SELECT digest FROM image_removals')).rows, []);
       assert.deepEqual((await f.db.query('SELECT digest,tag FROM emulator_images')).rows, [{ digest: A, tag: 'a' }]);
       assert.deepEqual((await f.db.query("SELECT id,enabled,removed_at IS NOT NULL AS removed,image FROM profiles WHERE id LIKE 'emu-phone%' ORDER BY id")).rows,
-        [...previousIds, id].map(name => ({ id: name, enabled: false, removed: name !== id, image: original.image + '@' + A })));
-      // The database trigger must allow the new profile to be enabled explicitly.
-      await f.db.query('UPDATE profiles SET enabled=true WHERE id=$1', [id]);
+        [...previousIds, id].map(name => ({ id: name, enabled: name === id, removed: name !== id, image: original.image + '@' + A })));
       previousIds.push(id);
     }
   } finally { await f.close(); }
