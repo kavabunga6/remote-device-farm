@@ -1,3 +1,4 @@
+import { viewportCase } from './viewport';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 const states = [
@@ -49,7 +50,7 @@ async function closeNode(page: Page) {
 }
 
 for (const [scenario, theme, width, scale] of [['light', 'light', 1280, 1], ['dark', 'dark', 1280, 1], ['narrow', 'light', 390, 1], ['zoom', 'light', 1280, 1.25]] as const) {
-  test(`admin node states and USB inventory stay clear in ${scenario}`, async ({ page }) => {
+  test(`admin node states and USB inventory stay clear in ${scenario}`, viewportCase(width), async ({ page }) => {
     await mockNodes(page);
     await page.route('**/api/me/preferences', route => route.fulfill({ json: { preferences: { theme, fontFamily: 'system', fontScale: scale, defaultAdbKeyId: null } } }));
     await page.setViewportSize({ width, height: 800 });
@@ -290,7 +291,7 @@ test('compact GPU measurements keep separate devices and preserve zero values', 
 });
 
 for (const theme of ['light', 'dark'] as const) for (const width of [1280, 390]) {
-  test(`silent node is red and contributes no online slots: ${theme} ${width}`, async ({ page }, info) => {
+  test(`silent node is red and contributes no online slots: ${theme} ${width}`, viewportCase(width), async ({ page }, info) => {
     await page.emulateMedia({ colorScheme: theme }); await page.setViewportSize({ width, height: 1000 });
     await page.route('**/api/hosts', async route => {
       const response = await route.fetch(); const body = await response.json();

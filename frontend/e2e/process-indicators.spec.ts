@@ -1,7 +1,8 @@
+import { viewportCase } from './viewport';
 import { expect, test } from '@playwright/test';
 const id = 'cbd55091-aaaa-bbbb-cccc-000000000001';
 for (const [width, theme, scale] of [[1440, 'light', 1], [1440, 'dark', 1.25], [390, 'light', 1.25], [390, 'dark', 1]] as const) {
-  test(`session process motion follows state at ${width} ${theme}`, async ({ page }) => {
+  test(`session process motion follows state at ${width} ${theme}`, viewportCase(width), async ({ page }) => {
     let state = 'starting';
     await page.setViewportSize({ width, height: 900 });
     await page.route('**/api/me/notifications', route => route.fulfill({ json: { notifications: [] } }));

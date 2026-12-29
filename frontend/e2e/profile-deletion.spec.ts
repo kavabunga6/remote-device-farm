@@ -1,3 +1,4 @@
+import { viewportCase } from './viewport';
 import { expect, test, type Page } from '@playwright/test';
 
 const fixtures = [
@@ -101,7 +102,7 @@ test('in-use deletion shows a localized explanation and leaves confirmation open
 for (const [scenario, theme, width, fontScale] of [
   ['light', 'light', 1280, 1], ['dark', 'dark', 1280, 1], ['narrow', 'light', 390, 1], ['zoom', 'light', 1280, 1.25],
 ] as const) {
-  test(`delete confirmation and row actions are aligned in ${scenario}`, async ({ page }) => {
+  test(`delete confirmation and row actions are aligned in ${scenario}`, viewportCase(width), async ({ page }) => {
     const state = await mockProfiles(page);
     await page.route('**/api/me/preferences', route => route.fulfill({ json: { preferences: { theme, fontFamily: 'system', fontScale, defaultAdbKeyId: null } } }));
     await page.setViewportSize({ width, height: 800 });

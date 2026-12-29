@@ -1,10 +1,12 @@
 import { defineConfig, devices } from '@playwright/test';
+import { desktopOnly } from './e2e/viewport';
 
 // The UI runs against the in-memory mock API (frontend/dev), so no backend is needed.
 const port = Number(process.env.MOCK_PORT || 5190);
 
 export default defineConfig({
   testDir: './e2e',
+  grepInvert: desktopOnly ? /@narrow\b/ : undefined,
   // The mock keeps state in the server process, so tests run one at a time.
   workers: 1,
   fullyParallel: false,

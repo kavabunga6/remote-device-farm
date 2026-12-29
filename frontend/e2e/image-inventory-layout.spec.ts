@@ -1,3 +1,4 @@
+import { viewportCase } from './viewport';
 import { expect, test } from '@playwright/test';
 
 const items = Array.from({ length: 8 }, (_, index) => ({
@@ -18,7 +19,7 @@ for (const [variant, theme, width, scale, language] of [
   ['narrow-desktop', 'dark', 1024, 1, 'en'], ['large-german', 'light', 1366, 1.25, 'de'],
   ['arabic', 'dark', 1366, 1, 'ar'], ['narrow', 'light', 390, 1, 'ru'],
 ] as const) {
-  test('image inventory is compact and aligned in ' + variant, async ({ page }, testInfo) => {
+  test('image inventory is compact and aligned in ' + variant, viewportCase(width), async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 900 });
     await page.addInitScript(value => localStorage.setItem('rdf.language', value), language);
     await page.route('**/api/sessions', route => route.fulfill({ json: { sessions: [] } }));

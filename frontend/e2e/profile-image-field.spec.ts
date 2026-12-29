@@ -1,3 +1,4 @@
+import { viewportCase } from './viewport';
 import { expect, test, type Page } from '@playwright/test';
 
 const endpoint = '**/api/admin/image-management/registry';
@@ -187,7 +188,7 @@ for (const [theme, width, height, fontScale, language] of [
   ['light', 390, 844, 1, 'ru'], ['dark', 390, 844, 1, 'ru'],
   ['light', 1280, 780, 1.5, 'de'], ['dark', 1280, 800, 1, 'ar'],
 ] as const) {
-  test('registry field and popup alignment · ' + [theme, width, fontScale, language].join('/'), async ({ page }, testInfo) => {
+  test('registry field and popup alignment · ' + [theme, width, fontScale, language].join('/'), viewportCase(width), async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height });
     await page.addInitScript(value => localStorage.setItem('rdf.language', value), language);
     await page.route('**/api/me/preferences', route => route.fulfill({ json: {
@@ -250,7 +251,7 @@ for (const [theme, width, height, fontScale, language] of [
   });
 }
 
-test.describe('touch input', () => {
+test.describe('touch input', { tag: '@narrow' }, () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 660 } });
 
   test('a tap picks the touched image when the menu opens above the field', async ({ page }) => {

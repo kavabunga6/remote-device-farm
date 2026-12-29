@@ -1,3 +1,4 @@
+import { includeViewport } from './viewport';
 import { selectDeviceView } from './device-workspace';
 import { expect, test, type Page } from '@playwright/test';
 
@@ -174,12 +175,14 @@ test('a portrait phone profile keeps one left column while the frame rotates', a
     expect([width, height, iconWidth, iconHeight]).toEqual([42, 42, 19, 19]);
   }
   await page.screenshot({ path: info.outputPath('landscape-phone.png') });
-  await page.setViewportSize({ width: 780, height: 420 });
-  await checkFrame(1920, 1080);
-  const last = controls.getByRole('button').last();
-  await last.focus();
-  await expect(last).toBeInViewport();
-  await expect.poll(() => controls.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+  if (includeViewport(780)) {
+    await page.setViewportSize({ width: 780, height: 420 });
+    await checkFrame(1920, 1080);
+    const last = controls.getByRole('button').last();
+    await last.focus();
+    await expect(last).toBeInViewport();
+    await expect.poll(() => controls.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+  }
   await rotate.click();
   await expect.poll(() => rotations).toEqual(['landscape', 'portrait']);
   await checkFrame(1600, 2560);
@@ -201,6 +204,7 @@ for (const theme of ['light', 'dark']) test('NVENC reports the actual source and
   await expect(select.locator('option[value=scrcpy]')).toBeEnabled();
   await expect(select.locator('option[value=webrtc]')).toBeDisabled();
   for (const width of [1440, 420]) {
+    if (!includeViewport(width)) continue;
     await page.setViewportSize({ width, height: 900 });
     await expect(select).toBeInViewport({ ratio: 0.99 });
     await expect.poll(() => select.evaluate(element => {
@@ -267,18 +271,20 @@ for (const theme of ['light', 'dark']) for (const language of ['ru', 'ar']) test
     expect(overflow, selector).toBeLessThanOrEqual(1);
   }
   await page.screenshot({ path: info.outputPath(`native-source-${theme}-${language}.png`) });
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.evaluate(() => document.fonts.ready);
-  await expect.poll(() => page.locator('.device-status').evaluate(bar => {
-    const source = bar.querySelector<HTMLElement>('[data-media="video"] > span')!;
-    const chips = Array.from(bar.querySelectorAll('.session-badge,.stream-fps,.device-identity'), el => el.getBoundingClientRect());
-    const spread = (values: number[]) => Math.max(...values) - Math.min(...values);
-    return Math.max(source.scrollWidth - source.clientWidth, source.scrollHeight - source.clientHeight,
-      spread(chips.map(chip => chip.top)), spread(chips.map(chip => chip.bottom)));
-  })).toBeLessThanOrEqual(1);
-  await expect(badge).toBeInViewport({ ratio: 0.99 });
-  await expect(page.locator('.device-status .adb-title-badge')).toBeInViewport({ ratio: 0.99 });
-  await page.locator('.device-status').screenshot({ path: info.outputPath(`narrow-source-${theme}-${language}.png`) });
+  if (includeViewport(390)) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => document.fonts.ready);
+    await expect.poll(() => page.locator('.device-status').evaluate(bar => {
+      const source = bar.querySelector<HTMLElement>('[data-media="video"] > span')!;
+      const chips = Array.from(bar.querySelectorAll('.session-badge,.stream-fps,.device-identity'), el => el.getBoundingClientRect());
+      const spread = (values: number[]) => Math.max(...values) - Math.min(...values);
+      return Math.max(source.scrollWidth - source.clientWidth, source.scrollHeight - source.clientHeight,
+        spread(chips.map(chip => chip.top)), spread(chips.map(chip => chip.bottom)));
+    })).toBeLessThanOrEqual(1);
+    await expect(badge).toBeInViewport({ ratio: 0.99 });
+    await expect(page.locator('.device-status .adb-title-badge')).toBeInViewport({ ratio: 0.99 });
+    await page.locator('.device-status').screenshot({ path: info.outputPath(`narrow-source-${theme}-${language}.png`) });
+  }
 });
 
 test('Desk keeps the ADB menu fully visible beside native WebRTC and FPS', async ({ page }) => {
@@ -547,6 +553,7 @@ for (const theme of ['light', 'dark'] as const) {
         bottom: viewer.bottom, overflow: document.documentElement.scrollWidth - innerWidth };
     });
     for (const viewport of [{ width: 2188, height: 1300 }, { width: 1366, height: 768 }, { width: 780, height: 600 }, { width: 2188, height: 1300 }]) {
+      if (!includeViewport(viewport.width)) continue;
       await page.setViewportSize(viewport);
       await page.evaluate(() => document.fonts.ready);
       await page.clock.runFor(400);
@@ -575,6 +582,7 @@ test('shared TV frames fit the available viewport without a console', async ({ p
   await expect(page.locator('.session-layout')).toHaveAttribute('data-shared', 'view');
   await expect(page.locator('.terminal-panel')).toHaveCount(0);
   for (const viewport of [{ width: 1920, height: 1080 }, { width: 780, height: 600 }]) {
+    if (!includeViewport(viewport.width)) continue;
     await page.setViewportSize(viewport);
     await expect.poll(() => page.locator('.device-screen').evaluate(element => {
       const frame = element.getBoundingClientRect();

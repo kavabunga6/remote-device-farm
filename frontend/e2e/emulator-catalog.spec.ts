@@ -1,3 +1,4 @@
+import { viewportCase } from './viewport';
 import { expect, test, type Page } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 const capturePath = (name: string) => fileURLToPath(new URL('../../.tmp-ui/' + name, import.meta.url));
@@ -33,7 +34,7 @@ async function setup(page: Page, theme = 'light', fontScale = 1, initialCatalog:
 }
 
 for (const theme of ['light', 'dark']) for (const [width, fontScale] of [[1366, 1], [390, 1], [900, 1.5]]) {
-  test(`catalog controls stay aligned and usable: ${theme} ${width} ${fontScale}`, async ({ page }) => {
+  test(`catalog controls stay aligned and usable: ${theme} ${width} ${fontScale}`, viewportCase(width), async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
     const dialog = await setup(page, theme, fontScale);
     const headingActions = await page.locator('.page-heading .heading-actions').boundingBox();
@@ -317,7 +318,7 @@ test('state filter groups active builds and separates errors and cancelled attem
 });
 
 for (const theme of ['light', 'dark']) for (const width of [1366, 390]) {
-  test(`build cancellation controls stay aligned: ${theme} ${width}`, async ({ page }) => {
+  test(`build cancellation controls stay aligned: ${theme} ${width}`, viewportCase(width), async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
     await page.clock.install();
     const jobs = ['queued', 'building', 'cancelling', 'cancelled'].map((state, index) => buildJob(index, state));
@@ -433,7 +434,7 @@ test('live build details preserve output across connection loss and recover with
 
 for (const [theme, width, fontScale, language] of [
   ['light', 1366, 1, 'ru'], ['dark', 1366, 1, 'ru'], ['light', 390, 1, 'ru'], ['dark', 900, 1.5, 'de'], ['light', 1366, 1, 'ar'], ['dark', 390, 1.5, 'ar'],
-] as const) test(`build log layout: ${theme} ${width} ${fontScale} ${language}`, async ({ page }) => {
+] as const) test(`build log layout: ${theme} ${width} ${fontScale} ${language}`, viewportCase(width), async ({ page }) => {
   await page.setViewportSize({ width, height: 1100 });
   await page.addInitScript(lang => localStorage.setItem('rdf.language', lang), language);
   const job = observedJob();
@@ -465,7 +466,7 @@ for (const [theme, width, fontScale, language] of [
 });
 
 for (const theme of ['light', 'dark']) for (const width of [390, 1440]) {
-  test(`catalog keeps historical builds separate and explains profiles: ${theme} ${width}`, async ({ page, context }) => {
+  test(`catalog keeps historical builds separate and explains profiles: ${theme} ${width}`, viewportCase(width), async ({ page, context }) => {
     await page.setViewportSize({ width, height: 1000 });
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     const digest = 'sha256:' + 'e'.repeat(64);

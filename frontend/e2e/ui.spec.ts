@@ -1,3 +1,4 @@
+import { viewportCase } from './viewport';
 import { openDeviceActions, selectDeviceView } from './device-workspace';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
@@ -182,7 +183,7 @@ test('retired team route shows existing administration without a team editor', a
   await expect(page.getByRole('tab', { name: 'Команды' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Новая команда' })).toHaveCount(0);
 });
-test.describe('phone viewport', () => {
+test.describe('phone viewport', { tag: '@narrow' }, () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
   test('admin navigation closes the mobile menu after selecting a section', async ({ page }) => {
@@ -246,7 +247,7 @@ test.describe('responsive workspace', () => {
     ['large desktop', 2560, 1440],
   ] as const) {
     for (const theme of ['light', 'dark'] as const) {
-      test(`${label} ${width} × ${height} in ${theme} theme keeps essential controls reachable`, async ({ page }) => {
+      test(`${label} ${width} × ${height} in ${theme} theme keeps essential controls reachable`, viewportCase(width), async ({ page }) => {
         await page.setViewportSize({ width, height });
         await page.emulateMedia({ colorScheme: theme });
         await page.goto('/');
@@ -342,7 +343,7 @@ test.describe('launch profile compatibility', () => {
     ['HD dark', 1366, 768, 'dark'],
     ['phone light', 390, 844, 'light'],
   ] as const) {
-    test(`selects the first profile that fits a 4 GB slot on ${label}`, async ({ page }) => {
+    test(`selects the first profile that fits a 4 GB slot on ${label}`, viewportCase(width), async ({ page }) => {
       await page.setViewportSize({ width, height });
       await page.emulateMedia({ colorScheme: theme });
       await page.route('**/api/hosts', async route => {

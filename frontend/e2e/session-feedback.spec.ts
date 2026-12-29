@@ -1,3 +1,4 @@
+import { viewportCase } from './viewport';
 import { expect, test } from '@playwright/test';
 const sessionId = 'cbd55091-aaaa-bbbb-cccc-000000000001';
 
@@ -29,7 +30,7 @@ test('a session upload over 50 MiB is sent as multipart with the exact file leng
   expect(uploaded).toEqual([String(50 * 1024 * 1024 + 1)]);
 });
 for (const [width, theme, scale] of [[1440, 'light', 1], [1440, 'dark', 1.25], [390, 'light', 1], [390, 'dark', 1.5]] as const) {
-  test(`upload feedback floats without resizing the device at ${width} ${theme}`, async ({ page }) => {
+  test(`upload feedback floats without resizing the device at ${width} ${theme}`, viewportCase(width), async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
     await page.route('**/api/me/preferences', route => route.fulfill({ json: { preferences: { theme, fontScale: scale, fontFamily: 'system' } } }));
     await page.route('**/api/me/notifications', route => route.fulfill({ json: { notifications: [] } }));

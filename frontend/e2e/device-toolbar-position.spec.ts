@@ -1,3 +1,4 @@
+import { includeViewport } from './viewport';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 const sessionId = 'cbd55091-aaaa-bbbb-cccc-000000000001';
@@ -119,31 +120,33 @@ test('a wide profile gets aligned top controls in RTL light theme, including at 
   await sendFrame(page, 1280, 800);
   await expectAligned(panel, 'top');
   await panel.screenshot({ path: info.outputPath('wide-light.png'), animations: 'disabled' });
-  await page.setViewportSize({ width: 900, height: 700 });
-  await expectAligned(panel, 'top');
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(901);
-  await panel.screenshot({ path: info.outputPath('compact-light.png'), animations: 'disabled' });
-  const rail = panel.locator('.device-controls');
-  const enabledControls = rail.locator('button.device-control:enabled');
-  const firstControl = enabledControls.first();
-  const lastControl = enabledControls.last();
-  const clipping = (control: Locator) => control.evaluate(element => {
-    const rail = element.closest('.device-controls')!.getBoundingClientRect();
-    const button = element.getBoundingClientRect();
-    return Math.max(rail.left - button.left, button.right - rail.right, 0);
-  });
-  expect(await clipping(firstControl)).toBeLessThanOrEqual(1);
-  expect(await clipping(lastControl)).toBeGreaterThan(10);
-  await rail.hover();
-  await page.mouse.wheel(0, 500);
-  await expect.poll(() => rail.evaluate(element => element.scrollLeft)).toBeLessThan(-10);
-  await expect.poll(() => clipping(lastControl)).toBeLessThanOrEqual(1);
-  expect(await clipping(firstControl)).toBeLessThanOrEqual(1);
-  await panel.screenshot({ path: info.outputPath('compact-light-scrolled.png'), animations: 'disabled' });
-  await rail.evaluate(element => { element.scrollLeft = 0; });
-  await lastControl.focus();
-  await expect(lastControl).toBeFocused();
-  await expect.poll(() => clipping(lastControl)).toBeLessThanOrEqual(1);
+  if (includeViewport(900)) {
+    await page.setViewportSize({ width: 900, height: 700 });
+    await expectAligned(panel, 'top');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(901);
+    await panel.screenshot({ path: info.outputPath('compact-light.png'), animations: 'disabled' });
+    const rail = panel.locator('.device-controls');
+    const enabledControls = rail.locator('button.device-control:enabled');
+    const firstControl = enabledControls.first();
+    const lastControl = enabledControls.last();
+    const clipping = (control: Locator) => control.evaluate(element => {
+      const rail = element.closest('.device-controls')!.getBoundingClientRect();
+      const button = element.getBoundingClientRect();
+      return Math.max(rail.left - button.left, button.right - rail.right, 0);
+    });
+    expect(await clipping(firstControl)).toBeLessThanOrEqual(1);
+    expect(await clipping(lastControl)).toBeGreaterThan(10);
+    await rail.hover();
+    await page.mouse.wheel(0, 500);
+    await expect.poll(() => rail.evaluate(element => element.scrollLeft)).toBeLessThan(-10);
+    await expect.poll(() => clipping(lastControl)).toBeLessThanOrEqual(1);
+    expect(await clipping(firstControl)).toBeLessThanOrEqual(1);
+    await panel.screenshot({ path: info.outputPath('compact-light-scrolled.png'), animations: 'disabled' });
+    await rail.evaluate(element => { element.scrollLeft = 0; });
+    await lastControl.focus();
+    await expect(lastControl).toBeFocused();
+    await expect.poll(() => clipping(lastControl)).toBeLessThanOrEqual(1);
+  }
   const trigger = panel.getByRole('button', { name: 'موضع شريط الأدوات' });
   const popup = panel.getByRole('dialog', { name: 'موضع شريط الأدوات' });
   for (const [label, edge] of [['على اليسار', 'left'], ['على اليمين', 'right']] as const) {

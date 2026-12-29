@@ -1,3 +1,4 @@
+import { includeViewport, viewportCase } from './viewport';
 import { expect, test, type Page } from '@playwright/test';
 import catalog from '../../shared/permissions.json' with { type: 'json' };
 import messages from '../../shared/messages.json' with { type: 'json' };
@@ -101,7 +102,7 @@ test('read-only roles and registration do not expose floating mutation controls'
 });
 
 test('profile save accepts normalized response and hidden account sections release dock', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 280 }); await fixture(page, { scale: 1.5 });
+  await page.setViewportSize(includeViewport(390) ? { width: 390, height: 280 } : { width: 1366, height: 768 }); await fixture(page, { scale: 1.5 });
   let profile = { id: 'u1', username: 'admin', displayName: 'Example', role: 'user', provider: 'local', firstName: 'Alex', lastName: '', company: '', jobTitle: '', managedByProvider: false }, writes = 0;
   await page.route('**/api/me/profile', route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: { profile } });
@@ -139,7 +140,7 @@ test('retention policy uses same floating save and preserves native input valida
 });
 
 for (const [width, theme, scale, language] of [[1366, 'dark', 1, 'ru'], [1440, 'light', 1.5, 'en'], [1000, 'dark', 1.5, 'ar'], [390, 'light', 1.5, 'de']] as const) {
-  test(`floating save fits ${width} ${theme} ${scale} ${language} without covering dialogs`, async ({ page }) => {
+  test(`floating save fits ${width} ${theme} ${scale} ${language} without covering dialogs`, viewportCase(width), async ({ page }) => {
     await page.setViewportSize({ width, height: 850 }); await fixture(page, { theme, scale, language });
     await draft(page); await page.evaluate(() => document.fonts.ready);
     const panel = (await floating(page).boundingBox())!, action = (await floating(page).getByRole('button').boundingBox())!;

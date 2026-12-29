@@ -1,3 +1,4 @@
+import { viewportCase } from './viewport';
 import { selectDeviceView } from './device-workspace';
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
@@ -70,7 +71,7 @@ for (const variant of [
   { language: 'ru', theme: 'dark', scale: 1, width: 768, layout: 'tools' },
   { language: 'en', theme: 'light', scale: 1, width: 1920, layout: 'split' },
   { language: 'ru', theme: 'dark', scale: 1.25, width: 1366, layout: 'split' },
-]) test('traffic and WebView tools ' + JSON.stringify(variant), async ({ page }, info) => {
+]) test('traffic and WebView tools ' + JSON.stringify(variant), viewportCase(variant.width), async ({ page }, info) => {
   let recording = false, updated = false, extra = false, cleared = false, bodies = false, packets = false, evicted = false;
   const captureId = 'a'.repeat(32);
   const documentHtml = '<html><head><title>Example checkout</title></head><body><script>globalThis.webViewResultExecuted=true</script>' +

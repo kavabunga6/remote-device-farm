@@ -1,3 +1,4 @@
+import { includeViewport } from './viewport';
 import { selectDeviceView } from './device-workspace';
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
@@ -305,7 +306,7 @@ test('floating device text preserves its draft and sends once through the connec
   await expect(page.locator('.device-text-popover:popover-open')).toHaveCount(0);
 });
 
-test('floating device text stays inside a narrow RTL viewport at 150% text size', async ({ page }, info) => {
+test('floating device text stays inside a narrow RTL viewport at 150% text size', { tag: '@narrow' }, async ({ page }, info) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.route('**/api/me/preferences', route => route.fulfill({ json: {
     preferences: { theme: 'dark', fontScale: 1.5, fontFamily: 'system', defaultAdbKeyId: null },
@@ -588,6 +589,7 @@ for (const language of languages) for (const theme of ['light', 'dark']) {
     })).toEqual({ peers: 0, offers: 0 });
     await page.evaluate(() => document.fonts.ready);
     for (const width of [1440, 420]) {
+      if (!includeViewport(width)) continue;
       await page.setViewportSize({ width, height: 1000 });
       await expect.poll(() => selector.evaluate(element => {
         const panel = element.closest('.session-menu') as HTMLElement;

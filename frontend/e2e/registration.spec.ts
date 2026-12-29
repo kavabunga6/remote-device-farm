@@ -1,3 +1,4 @@
+import { includeViewport } from './viewport';
 import { expect, test, type Page } from '@playwright/test';
 const roleId = '00000000-0000-4000-8000-000000000002';
 async function signOut(page: Page, enabled = true) {
@@ -91,6 +92,7 @@ for (const theme of ['light', 'dark']) test(`registration geometry and language 
   const before = await page.locator('.login-card').boundingBox(); await page.keyboard.press('Escape');
   expect(await page.locator('.login-card').boundingBox()).toEqual(before);
   for (const [width, scale] of [[1366, 1], [1366, 1.5], [390, 1]]) {
+    if (!includeViewport(width)) continue;
     await page.setViewportSize({ width, height: 1100 });
     await page.evaluate(scale => document.documentElement.style.fontSize = `${16 * scale}px`, scale);
     const geometry = await page.locator('.login-form').evaluate(form => {

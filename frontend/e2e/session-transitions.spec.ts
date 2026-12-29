@@ -1,3 +1,4 @@
+import { viewportCase } from './viewport';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 
@@ -254,7 +255,7 @@ test('a delayed failure replaces the missing toast for the same session and pres
 });
 
 for (const [width, theme, fontScale] of [[1440, 'light', 1], [390, 'dark', 1.5]] as const) {
-  test(`startup failure notification layout at ${width} ${theme} ${fontScale}`, async ({ page }) => {
+  test(`startup failure notification layout at ${width} ${theme} ${fontScale}`, viewportCase(width), async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await observeTransitions(page);
     await page.route('**/api/me/preferences', route => route.fulfill({ json: { preferences: {

@@ -1,3 +1,4 @@
+import { includeViewport } from './viewport';
 import { test, expect } from '@playwright/test';
 const A = 'sha256:' + 'a'.repeat(64), B = 'sha256:' + 'b'.repeat(64);
 for (const language of ['ru', 'en'] as const) for (const theme of ['light', 'dark'] as const) {
@@ -94,6 +95,7 @@ test('the node cache explains each real dependency and registry copies a runnabl
   await expect(page.getByRole('button', { name: 'Скопировать ссылку для профиля' })).toHaveCount(0);
   await page.evaluate(() => document.fonts.ready);
   for (const [width, theme, scale] of [[1440, 'dark', 1], [390, 'light', 1.25]] as const) {
+    if (!includeViewport(width)) continue;
     await page.emulateMedia({ colorScheme: theme });
     await expect(page.locator('html')).toHaveAttribute('data-effective-theme', theme);
     await page.setViewportSize({ width, height: 900 });

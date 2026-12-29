@@ -1,8 +1,9 @@
+import { viewportCase } from './viewport';
 import { expect, test } from '@playwright/test';
 import messages from '../../shared/messages.json' with { type: 'json' };
 
 for (const [width, theme] of [[390, 'dark'], [1366, 'light']] as const) {
-  test('Android reports only safe APK errors ' + width + ' ' + theme, async ({ page }, info) => {
+  test('Android reports only safe APK errors ' + width + ' ' + theme, viewportCase(width), async ({ page }, info) => {
     const id = '12345678-aaaa-4bbb-8ccc-000000000001';
     await page.setViewportSize({ width, height: 850 });
     await page.route('**/api/me/preferences', route => route.fulfill({ json: { preferences: { theme, fontScale: 1.25, fontFamily: 'system' } } }));

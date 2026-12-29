@@ -1,3 +1,4 @@
+import { viewportCase } from './viewport';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { SessionLaunchOptions } from '../src/api';
 import { openLaunchSection } from './launch-controls';
@@ -204,7 +205,7 @@ for (const [name, width, height, theme, scale] of [
   ['laptop-light', 1366, 768, 'light', 1], ['laptop-dark', 1366, 768, 'dark', 1],
   ['desktop-light', 1920, 1080, 'light', 1], ['desktop-dark', 1920, 1080, 'dark', 1],
   ['phone', 390, 844, 'light', 1], ['scale-125', 1366, 768, 'dark', 1.25], ['scale-150', 1366, 768, 'light', 1.5],
-] as const) test(`launch settings preserve field hierarchy and alignment: ${name}`, async ({ page }) => {
+] as const) test(`launch settings preserve field hierarchy and alignment: ${name}`, viewportCase(width), async ({ page }) => {
   await page.setViewportSize({ width, height });
   const { modal } = await fixture(page, { theme, scale, cpuCores: 12 });
   await page.evaluate(() => document.fonts.ready);

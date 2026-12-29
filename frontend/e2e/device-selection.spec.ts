@@ -1,3 +1,4 @@
+import { viewportCase } from './viewport';
 import { openLaunchSection } from './launch-controls';
 import { expect, test, type Page } from '@playwright/test';
 import type { Profile } from '../src/api';
@@ -103,7 +104,7 @@ test('administrator changes the farm default and the profile can explicitly over
 
 for (const [width, height, theme, scale] of [
   [1440, 1000, 'light', 1], [1440, 1000, 'dark', 1], [390, 844, 'light', 1], [390, 844, 'dark', 1], [1280, 1000, 'dark', 1.5],
-] as const) test(`device dialog geometry ${width} ${theme} ${scale}`, async ({ page }) => {
+] as const) test(`device dialog geometry ${width} ${theme} ${scale}`, viewportCase(width), async ({ page }) => {
   await page.setViewportSize({ width, height });
   const { modal } = await fixture(page, 'admin', theme, scale);
   await openLaunchSection(modal, 'connection');
@@ -146,7 +147,7 @@ test('failed farm permission save rolls the switch back and reports the error', 
   await expect(page.locator('.launch-settings-error')).toContainText('Не удалось сохранить разрешение');
 });
 
-for (const [width, height, theme, scale] of [[1440,1000,'light',1],[1440,1000,'dark',1],[390,844,'dark',1],[1280,1000,'light',1.5]] as const) test(`permission controls geometry ${width} ${theme} ${scale}`, async ({ page }) => {
+for (const [width, height, theme, scale] of [[1440,1000,'light',1],[1440,1000,'dark',1],[390,844,'dark',1],[1280,1000,'light',1.5]] as const) test(`permission controls geometry ${width} ${theme} ${scale}`, viewportCase(width), async ({ page }) => {
   await page.setViewportSize({ width, height }); await fixture(page, 'admin', theme, scale);
   await page.getByRole('dialog').getByRole('button', { name: 'Отмена', exact: true }).click();
   await page.goto('/#/admin/profiles'); await page.locator('.admin-launch-settings > summary').click();

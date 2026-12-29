@@ -1,3 +1,4 @@
+import { includeViewport } from './viewport';
 import { test, expect } from '@playwright/test';
 
 const current = 'sha256:' + 'b'.repeat(64), previous = 'sha256:' + 'a'.repeat(64), token = 'c'.repeat(64);
@@ -34,6 +35,7 @@ for (const theme of ['light', 'dark'] as const) {
     expect(submitted).toBe(0);
     await trigger.click();
     for (const width of [1440, 960, 390]) {
+      if (!includeViewport(width)) continue;
       await page.setViewportSize({ width, height: 850 });
       await page.evaluate(async w => { document.documentElement.style.fontSize = w === 1440 ? '16px' : '20px'; await document.fonts.ready; }, width);
       const geometry = await confirm.evaluate(element => {

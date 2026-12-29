@@ -1,3 +1,4 @@
+import { includeViewport } from './viewport';
 import { selectDeviceView } from './device-workspace';
 import { readFileSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -1424,12 +1425,14 @@ test('oversized Desk tools keep camera movement, Logcat scrolling and command fo
   await expect.poll(async () => Number(await view.viewport.getAttribute('data-desk-zoom'))).toBeLessThan(1);
   await page.screenshot({ path: testInfo.outputPath('desk-zoom-out-rtl.png') });
 
-  await page.setViewportSize({ width: 390, height: 740 });
-  await expect(commandBar).toBeInViewport({ ratio: 1 });
-  const commandButtons = await commandBar.getByRole('button').evaluateAll(buttons => buttons.map(button => {
-    const { top, bottom } = button.getBoundingClientRect();
-    return { top, bottom };
-  }));
-  expect(Math.max(...commandButtons.map(button => button.top)) - Math.min(...commandButtons.map(button => button.top))).toBeLessThanOrEqual(1);
-  expect(Math.max(...commandButtons.map(button => button.bottom)) - Math.min(...commandButtons.map(button => button.bottom))).toBeLessThanOrEqual(1);
+  if (includeViewport(390)) {
+    await page.setViewportSize({ width: 390, height: 740 });
+    await expect(commandBar).toBeInViewport({ ratio: 1 });
+    const commandButtons = await commandBar.getByRole('button').evaluateAll(buttons => buttons.map(button => {
+      const { top, bottom } = button.getBoundingClientRect();
+      return { top, bottom };
+    }));
+    expect(Math.max(...commandButtons.map(button => button.top)) - Math.min(...commandButtons.map(button => button.top))).toBeLessThanOrEqual(1);
+    expect(Math.max(...commandButtons.map(button => button.bottom)) - Math.min(...commandButtons.map(button => button.bottom))).toBeLessThanOrEqual(1);
+  }
 });

@@ -1,3 +1,4 @@
+import { includeViewport } from './viewport';
 import { expect, test, type Page } from '@playwright/test';
 
 const id = 'cbd55091-aaaa-bbbb-cccc-000000000001';
@@ -82,6 +83,7 @@ for (const theme of ['light', 'dark']) {
       else await expect(page.locator('.session-startup-progress')).toContainText('Экран откроется автоматически');
       await page.evaluate(() => document.fonts.ready);
       for (const width of [1440, 900, 390]) {
+        if (!includeViewport(width)) continue;
         await page.setViewportSize({ width, height: 970 });
         const layout = await group.evaluate(element => {
           const badge = element.querySelector('.status-badge')!.getBoundingClientRect();

@@ -1,3 +1,4 @@
+import { viewportCase } from './viewport';
 import { expect, test } from '@playwright/test';
 
 const phone = {
@@ -17,7 +18,7 @@ const legacy = { ...phone, id: 'legacy', name: 'Legacy', displayDefaults: undefi
 const physical = { ...phone, id: 'device-real', name: 'Физический телефон' };
 
 for (const theme of ['light', 'dark']) for (const width of [390, 1366]) {
-  test('Android display follows profile, validates and aligns controls: ' + theme + ' ' + width, async ({ page }, testInfo) => {
+  test('Android display follows profile, validates and aligns controls: ' + theme + ' ' + width, viewportCase(width), async ({ page }, testInfo) => {
     const busy = width === 390;
     const endpoint = busy ? 'queue' : 'sessions';
     await page.setViewportSize({ width, height: busy ? 844 : 850 });

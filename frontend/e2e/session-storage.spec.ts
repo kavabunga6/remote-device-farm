@@ -1,3 +1,4 @@
+import { includeViewport } from './viewport';
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { selectDeviceView } from './device-workspace';
 
@@ -23,6 +24,7 @@ async function appearance(page: Page, theme: string) {
 async function inspect(group: Locator, info: TestInfo, tag: string) {
   const page = group.page();
   for (const width of [1440, 900, 390]) {
+    if (!includeViewport(width)) continue;
     await page.setViewportSize({ width, height: 980 });
     await page.evaluate(() => document.fonts.ready);
     await group.scrollIntoViewIfNeeded();

@@ -1,6 +1,7 @@
+import { viewportCase } from './viewport';
 import {expect,test} from '@playwright/test';
 
-for(const theme of ['light','dark'] as const)for(const width of [1366,390])test(`new build remains checking before publication: ${theme} ${width}`,async({page})=>{
+for(const theme of ['light','dark'] as const)for(const width of [1366,390])test(`new build remains checking before publication: ${theme} ${width}`, viewportCase(width), async ({page})=>{
   await page.setViewportSize({width,height:900});
   let done=false, catalogReads=0, snapshotReads=0;
   await page.route('**/api/me/notifications',route=>route.fulfill({json:{notifications:[]}}));

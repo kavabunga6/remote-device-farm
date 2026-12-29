@@ -1,6 +1,7 @@
+import { viewportCase } from './viewport';
 import { expect, test } from '@playwright/test';
 
-for (const width of [1366, 390]) test(`catalog profile keeps 6 GB requirement and explains a 4 GB slot at ${width}px`, async ({ page }) => {
+for (const width of [1366, 390]) test(`catalog profile keeps 6 GB requirement and explains a 4 GB slot at ${width}px`, viewportCase(width), async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
   const profile = { id: 'catalog-api33', name: 'Android 13 · Google APIs', androidVersion: '13', apiLevel: 33,
     abi: 'x86_64', image: 'registry.example.test/android:api33', imageFlavor: 'google_apis',

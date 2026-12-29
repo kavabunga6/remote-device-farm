@@ -1,3 +1,4 @@
+import { includeViewport, viewportCase } from './viewport';
 import { expect, test, type Page } from '@playwright/test';
 
 test('the brand opens the overview and every sidebar click reloads the page even when it is already open', async ({ page }) => {
@@ -151,12 +152,14 @@ test('compact sidebar keeps navigation and account actions accessible and rememb
   await expect(expand).toBeVisible();
   await expect(sidebar.getByRole('link', { name: 'Пользователи', exact: true })).toHaveAttribute('aria-current', 'page');
   await page.screenshot({ path: info.outputPath('compact-sidebar.png') });
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('button', { name: 'Открыть меню' }).click();
-  await expect(expand).toBeHidden();
-  await expect(sidebar.getByRole('link', { name: 'Пользователи', exact: true }).locator('span')).toBeVisible();
-  await expect(sidebar.locator('.side-profile-name')).toBeVisible();
-  await expect(sidebar.getByRole('button', { name: 'Выйти' })).toBeVisible();
+  if (includeViewport(390)) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole('button', { name: 'Открыть меню' }).click();
+    await expect(expand).toBeHidden();
+    await expect(sidebar.getByRole('link', { name: 'Пользователи', exact: true }).locator('span')).toBeVisible();
+    await expect(sidebar.locator('.side-profile-name')).toBeVisible();
+    await expect(sidebar.getByRole('button', { name: 'Выйти' })).toBeVisible();
+  }
 });
 
 test('sidebar separates own/all sessions, displays zero and refreshes on focus', async ({ page }) => {
@@ -185,7 +188,7 @@ test('counter failure leaves navigation and the session list usable, and ordinar
   await expect(page.getByRole('link', { name: 'API-токены', exact: true }).locator('small')).toHaveText('3');
 });
 
-for (const [width, theme, scale] of [[1366, 'light', 1], [1366, 'dark', 1], [390, 'light', 1], [390, 'dark', 1], [1366, 'light', 1.5]] as const) test(`sidebar count alignment at ${width} ${theme} ${scale}`, async ({ page }) => {
+for (const [width, theme, scale] of [[1366, 'light', 1], [1366, 'dark', 1], [390, 'light', 1], [390, 'dark', 1], [1366, 'light', 1.5]] as const) test(`sidebar count alignment at ${width} ${theme} ${scale}`, viewportCase(width), async ({ page }) => {
   await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
   await sidebarFixture(page, theme, scale);
   if (width === 390) await page.getByRole('button', { name: 'Открыть меню' }).click();

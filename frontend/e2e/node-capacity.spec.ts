@@ -1,3 +1,4 @@
+import { includeViewport } from './viewport';
 import { expect, test } from '@playwright/test';
 
 test('slot CPU cannot exceed the emulator capacity after rounding up the system reserve', async ({ page }) => {
@@ -65,6 +66,7 @@ for (const theme of ['light', 'dark']) {
     }
     await manual.fill('128');
     for (const width of [1440, 920, 390]) {
+      if (!includeViewport(width)) continue;
       await page.setViewportSize({ width, height: 900 });
       if (width === 390) await page.evaluate(() => { document.documentElement.style.fontSize = '125%'; });
       const boxes = await page.locator('.node-limit-grid input, #node-manual-slots').evaluateAll(elements =>

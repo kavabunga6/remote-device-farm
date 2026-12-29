@@ -1,3 +1,4 @@
+import { viewportCase } from './viewport';
 import { expect, test, type Page } from '@playwright/test';
 const epoch = '44444444-4444-4444-8444-444444444444';
 async function fixture(page: Page, theme = 'light', scale = 1) {
@@ -56,7 +57,7 @@ test('runtime log is plain text, updates, pauses, filters, exports and reconnect
   await page.getByRole('tab', { name: 'Действия', exact: true }).click();
   await expect(page.locator('.admin-journal-table')).toBeVisible();
 });
-for (const [width, theme, scale] of [[1366, 'light', 1], [1366, 'dark', 1], [390, 'light', 1], [390, 'dark', 1], [1366, 'light', 1.5]] as const) test(`log stream alignment at ${width} ${theme} ${scale}`, async ({ page }) => {
+for (const [width, theme, scale] of [[1366, 'light', 1], [1366, 'dark', 1], [390, 'light', 1], [390, 'dark', 1], [1366, 'light', 1.5]] as const) test(`log stream alignment at ${width} ${theme} ${scale}`, viewportCase(width), async ({ page }) => {
   await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
   await fixture(page, theme, scale); await page.evaluate(() => document.fonts.ready);
   const geometry = await page.locator('.application-log-toolbar').evaluate(element => {

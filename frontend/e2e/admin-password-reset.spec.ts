@@ -1,3 +1,4 @@
+import { viewportCase } from './viewport';
 import { expect, test, type Page } from '@playwright/test';
 const id = '44444444-4444-4444-8444-444444444444';
 const person = { id, username: 'ivan', displayName: 'Иван Петров', provider: 'local', role: 'user', createdAt: '2026-01-01T00:00:00Z' };
@@ -46,7 +47,7 @@ for (const theme of ['light', 'dark']) test(`admin password reset validates, ret
   await expect(dialog).toHaveCount(0);
 });
 for (const [width, theme, scale] of [[1366, 'light', 1], [1366, 'dark', 1], [390, 'light', 1], [390, 'dark', 1], [1366, 'light', 1.5]] as const) {
-  test(`password reset fields align at ${width} ${theme} ${scale}`, async ({ page }) => {
+  test(`password reset fields align at ${width} ${theme} ${scale}`, viewportCase(width), async ({ page }) => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     await fixture(page, theme, scale);
     await page.getByRole('button', { name: 'Сбросить пароль пользователя «Иван Петров»', exact: true }).click();

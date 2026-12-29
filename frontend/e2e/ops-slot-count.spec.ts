@@ -86,7 +86,7 @@ test('charts expose counts directly and hide nodes that never used a slot', asyn
   await page.locator('.ops-panels').screenshot({ path: testInfo.outputPath('ops-light.png') });
 });
 
-test('the narrow dark RTL view distinguishes idle slots from missing readings', async ({ page }, testInfo) => {
+test('the narrow dark RTL view distinguishes idle slots from missing readings', { tag: '@narrow' }, async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 900 });
   await page.addInitScript(() => localStorage.setItem('rdf.language', 'ar'));
   await page.route('**/api/me/preferences*', route => route.fulfill({ json: {

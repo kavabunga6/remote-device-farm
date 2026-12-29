@@ -1,3 +1,4 @@
+import { viewportCase } from './viewport';
 import { selectDeviceView } from './device-workspace';
 import { expect, test } from '@playwright/test';
 const id = 'cbd55091-aaaa-bbbb-cccc-000000000001';
@@ -5,7 +6,7 @@ for (const variant of [
   { language: 'ru', theme: 'light', scale: 1, width: 1440 },
   { language: 'en', theme: 'dark', scale: 1.5, width: 1440 },
   { language: 'ru', theme: 'dark', scale: 1, width: 768 },
-]) test('virtual camera upload, state, reset and alignment ' + JSON.stringify(variant), async ({ page }, info) => {
+]) test('virtual camera upload, state, reset and alignment ' + JSON.stringify(variant), viewportCase(variant.width), async ({ page }, info) => {
   const actions: string[] = [];
   let imageSet = false;
   await page.addInitScript(language => localStorage.setItem('rdf.language', language), variant.language);

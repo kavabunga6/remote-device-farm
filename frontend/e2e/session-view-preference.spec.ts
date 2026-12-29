@@ -1,3 +1,4 @@
+import { includeViewport } from './viewport';
 import { expect, test } from '@playwright/test';
 
 const sessionId = 'cbd55091-aaaa-bbbb-cccc-000000000001';
@@ -108,7 +109,7 @@ test('Desk camera zoom and pan survive exit, reentry and reload until reset', as
 });
 
 test('Side by Side keeps both panels accessible at compact and desktop widths', async ({ page }) => {
-  await page.setViewportSize({ width: 900, height: 900 });
+  await page.setViewportSize(includeViewport(900) ? { width: 900, height: 900 } : desktop);
   await page.goto(sessionUrl);
   const layout = page.locator('.session-layout');
   const grid = layout.locator('.workspace-grid');
@@ -122,7 +123,7 @@ test('Side by Side keeps both panels accessible at compact and desktop widths', 
   await expect(layout).toHaveAttribute('data-workspace-mode', 'split');
   await expect(grid.locator('.viewer-panel')).toBeVisible();
   await expect(grid.locator('.terminal-panel')).toBeVisible();
-  await expect.poll(async () => (await separation()).down).toBeGreaterThanOrEqual(0);
+  if (includeViewport(900)) await expect.poll(async () => (await separation()).down).toBeGreaterThanOrEqual(0);
   await page.setViewportSize(desktop);
   await expect(layout).toHaveAttribute('data-workspace-mode', 'split');
   await expect.poll(async () => (await separation()).across).toBeGreaterThanOrEqual(0);

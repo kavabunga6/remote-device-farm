@@ -1,3 +1,4 @@
+import { viewportCase } from './viewport';
 import { expect, test, type Page } from '@playwright/test';
 
 async function fixture(page: Page, theme: 'light' | 'dark') {
@@ -23,7 +24,7 @@ async function fixture(page: Page, theme: 'light' | 'dark') {
   await page.evaluate(() => document.fonts.ready);
 }
 
-for (const theme of ['light', 'dark'] as const) for (const width of [1366, 390]) test(`live node meters use reported samples: ${theme} ${width}`, async ({ page }) => {
+for (const theme of ['light', 'dark'] as const) for (const width of [1366, 390]) test(`live node meters use reported samples: ${theme} ${width}`, viewportCase(width), async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
   await fixture(page, theme);
   const card = (id: string) => page.locator('.node-overview').filter({ has: page.getByRole('link', { name: 'Настройки узла: ' + id, exact: true }) });

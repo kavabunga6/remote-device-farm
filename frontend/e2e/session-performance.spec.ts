@@ -1,3 +1,4 @@
+import { includeViewport } from './viewport';
 import { selectDeviceView } from './device-workspace';
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
@@ -162,7 +163,7 @@ test('changing the process interval applies the new cadence without overlapping 
   await expect(interval).toHaveValue('2');
 });
 
-test('live Android processes remain readable in a narrow RTL workspace and recover after a failed sample', async ({ page }, testInfo) => {
+test('live Android processes remain readable in a narrow RTL workspace and recover after a failed sample', { tag: '@narrow' }, async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 430, height: 900 });
   await page.route(base, route => route.fulfill({ json: { sample } }));
   let attempts = 0;
@@ -200,7 +201,7 @@ test('live Android processes remain readable in a narrow RTL workspace and recov
   await monitor.screenshot({ path: testInfo.outputPath('performance-live-dark-rtl.png') });
 });
 
-test('a retained crash snapshot fits a narrow RTL workspace without polling the stopped device', async ({ page }, testInfo) => {
+test('a retained crash snapshot fits a narrow RTL workspace without polling the stopped device', { tag: '@narrow' }, async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 900, height: 850 });
   let samples = 0;
   await page.route(base, route => { samples++; return route.fulfill({ json: { sample } }); });
@@ -221,7 +222,7 @@ test('a retained crash snapshot fits a narrow RTL workspace without polling the 
 });
 
 test('rental history opens a crash snapshot after the device has been released', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize(includeViewport(390) ? { width: 390, height: 844 } : { width: 1366, height: 844 });
   await page.addInitScript(() => localStorage.setItem('rdf.language', 'ru'));
   await page.route('**/api/me/rentals*', route => route.fulfill({ json: {
     nextCursor: null, rentals: [{ id: '1', sessionId: id, hostName: 'Node', profileName: 'Android 16',

@@ -1,3 +1,4 @@
+import { includeViewport, viewportCase } from './viewport';
 import { selectDeviceView, openDeviceActions } from './device-workspace';
 import { expect, test } from '@playwright/test';
 import { writeFileSync } from 'node:fs';
@@ -50,6 +51,7 @@ for (const [theme, fontScale] of [['light', 1], ['dark', 1.25]] as const) {
     await page.evaluate(() => document.fonts.ready);
     const header = page.locator('.session-heading');
     for (const width of [1440, 1024, 390, 320]) {
+      if (!includeViewport(width)) continue;
       await page.setViewportSize({ width, height: 820 });
       const layout = await header.evaluate(el => {
         const rect = (selector: string) => el.querySelector(selector)!.getBoundingClientRect();
@@ -79,7 +81,7 @@ for (const [theme, fontScale] of [['light', 1], ['dark', 1.25]] as const) {
 }
 
 for (const [width, height, theme, scale] of [[1366, 768, 'light', 1], [1920, 1080, 'dark', 1], [1366, 800, 'dark', 1.25], [1920, 1080, 'light', 1.25], [390, 844, 'light', 1], [390, 844, 'dark', 1.25]] as const) {
-  test(`compact session header keeps every layout within ${width}x${height} ${theme} ${scale}`, async ({ page }) => {
+  test(`compact session header keeps every layout within ${width}x${height} ${theme} ${scale}`, viewportCase(width), async ({ page }) => {
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ colorScheme: theme });
     await page.route('**/api/me/preferences*', route => route.fulfill({ json: { preferences: { theme, fontFamily: 'system', fontScale: scale, defaultAdbKeyId: null } } }));

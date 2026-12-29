@@ -1,3 +1,4 @@
+import { viewportCase } from './viewport';
 import { expect, test, type Page } from '@playwright/test';
 const id = '44444444-4444-4444-8444-444444444444';
 const person = { id, username: 'ivan', displayName: 'Иван Петров', provider: 'local', role: 'user', createdAt: '2026-01-01T00:00:00Z' };
@@ -72,7 +73,7 @@ test('new users can generate a password and a clipboard failure has a usable fal
   await expect(password).toHaveValue(''); await expect(password).toHaveAttribute('type', 'password');
 });
 
-for (const [width, theme, scale] of [[1366, 'light', 1], [1366, 'dark', 1], [390, 'light', 1], [390, 'dark', 1], [1366, 'light', 1.5]] as const) test(`own password controls align at ${width} ${theme} ${scale}`, async ({ page }) => {
+for (const [width, theme, scale] of [[1366, 'light', 1], [1366, 'dark', 1], [390, 'light', 1], [390, 'dark', 1], [1366, 'light', 1.5]] as const) test(`own password controls align at ${width} ${theme} ${scale}`, viewportCase(width), async ({ page }) => {
   await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
   await page.route('**/api/me/preferences', route => route.fulfill({ json: { preferences: { theme, fontScale: scale, fontFamily: 'system', defaultAdbKeyId: null } } }));
   await page.goto('/#/account/security');

@@ -1,3 +1,4 @@
+import { viewportCase } from './viewport';
 import { selectDeviceView } from './device-workspace';
 import { expect, test, type Page } from '@playwright/test';
 const sessionId = 'cbd55091-aaaa-bbbb-cccc-000000000001';
@@ -17,7 +18,7 @@ for (const variant of [
   { width: 390, height: 844, theme: 'dark', scale: 1.5, language: 'ar', split: false },
   { width: 320, height: 844, theme: 'dark', scale: 1.5, language: 'ar', split: false },
 ] as const) {
-  test(`environment headings and controls align at ${variant.width}px (${variant.language})`, async ({ page }, info) => {
+  test(`environment headings and controls align at ${variant.width}px (${variant.language})`, viewportCase(variant.width), async ({ page }, info) => {
     await page.setViewportSize({ width: variant.width, height: variant.height });
     await page.addInitScript(language => localStorage.setItem('rdf.language', language), variant.language);
     await page.route('**/api/me/preferences*', route => route.fulfill({ json: {
@@ -176,7 +177,7 @@ for (const theme of ['light', 'dark'] as const) {
 }
 
 for (const [theme, width] of [['dark', 1366], ['light', 390]] as const) {
-test(`a page error stays behind an open launch dialog in ${theme} theme at ${width}px`, async ({ page }, testInfo) => {
+test(`a page error stays behind an open launch dialog in ${theme} theme at ${width}px`, viewportCase(width), async ({ page }, testInfo) => {
   await page.route('**/api/me/preferences*', route => route.fulfill({ json: {
     preferences: { theme, fontFamily: 'system', fontScale: 1.25, defaultAdbKeyId: null },
   } }));

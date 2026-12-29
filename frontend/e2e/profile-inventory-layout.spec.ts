@@ -1,3 +1,4 @@
+import { viewportCase } from './viewport';
 import { expect, test } from '@playwright/test';
 
 const profiles = Array.from({ length: 10 }, (_, index) => ({
@@ -86,7 +87,7 @@ test('profile tools return focus after import and dismiss with Escape or an outs
 });
 
 for (const [width, theme, fontScale] of [[2048, 'light', 1], [1366, 'dark', 1], [390, 'dark', 1.5]] as const) {
-  test('profile table does not resize on primary hover or keyboard focus at ' + width, async ({ page }, testInfo) => {
+  test('profile table does not resize on primary hover or keyboard focus at ' + width, viewportCase(width), async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: width < 700 ? 844 : 1100 });
     await page.route('**/api/me/preferences', route => route.fulfill({ json: {
       preferences: { theme, fontFamily: 'system', fontScale, defaultAdbKeyId: null },

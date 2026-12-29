@@ -1,3 +1,4 @@
+import { includeViewport } from './viewport';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { AuditRecord, RentalRecord, ServiceLogRecord } from '../src/settings-api';
 
@@ -96,7 +97,7 @@ test('ended rental has readable summary, preserves technical data and fits deskt
   await expectContained(dialog, page);
   await dialog.screenshot({ path: '../.tmp-ui/journal-details-dark.png' });
 
-  await page.setViewportSize({ width: 390, height: 700 });
+  if (includeViewport(390)) await page.setViewportSize({ width: 390, height: 700 });
   await expectContained(dialog, page);
   await technical.locator('summary').click();
   await expectContained(dialog, page);
@@ -169,9 +170,11 @@ test('archived session diagnostic is a readable text log, filters by session and
   await expect(stream.locator('pre').last()).toContainText('Слот освобождён');
   await expect(stream.locator('[data-severity=error]')).toContainText('Exit code: 139');
   await expect(page.getByRole('button',{name:'Обновить',exact:true})).toBeVisible();
-  await page.setViewportSize({width:390,height:844});
-  if(await page.locator('.sidebar').evaluate(el=>el.classList.contains('mobile-open')))await page.getByRole('button',{name:'Закрыть меню'}).click();
-  await expect.poll(()=>page.locator('.sidebar').evaluate(el=>el.getBoundingClientRect().right)).toBeLessThanOrEqual(1);
-  await page.screenshot({path:'../.tmp-ui/device-proxy/session-diagnostics-mobile.png'});
+  if (includeViewport(390)) {
+    await page.setViewportSize({width:390,height:844});
+    if(await page.locator('.sidebar').evaluate(el=>el.classList.contains('mobile-open')))await page.getByRole('button',{name:'Закрыть меню'}).click();
+    await expect.poll(()=>page.locator('.sidebar').evaluate(el=>el.getBoundingClientRect().right)).toBeLessThanOrEqual(1);
+    await page.screenshot({path:'../.tmp-ui/device-proxy/session-diagnostics-mobile.png'});
+  }
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
 });

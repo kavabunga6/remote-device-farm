@@ -1,3 +1,4 @@
+import { viewportCase } from './viewport';
 import { expect, test } from '@playwright/test';
 
 for (const [name, theme, width, height, scale, language] of [
@@ -5,7 +6,7 @@ for (const [name, theme, width, height, scale, language] of [
   ['laptop', 'dark', 1366, 768, 1, 'en'], ['large-german', 'light', 1280, 1000, 1.5, 'de'],
   ['arabic', 'dark', 1440, 1000, 1, 'ar'], ['narrow', 'light', 390, 844, 1, 'ru'],
 ] as const) {
-  test('launch dialog disclosures preserve hierarchy and frame in ' + name, async ({ page }, testInfo) => {
+  test('launch dialog disclosures preserve hierarchy and frame in ' + name, viewportCase(width), async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.route('**/api/profiles', route => route.fulfill({ json: { profiles: [{

@@ -1,3 +1,4 @@
+import { viewportCase } from './viewport';
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { gunzipSync } from 'node:zlib';
@@ -65,7 +66,7 @@ test('failed token issuance can retry and an unsaved issued credential warns bef
 });
 
 for (const [language, theme, width, scale] of [['ru', 'light', 1366, 1], ['en', 'dark', 1440, 1.5], ['de', 'light', 390, 1.3], ['ar', 'dark', 1000, 1.5]] as const) {
-  test(`onboarding controls align in ${language} ${theme} at ${width}`, async ({ page }) => {
+  test(`onboarding controls align in ${language} ${theme} at ${width}`, viewportCase(width), async ({ page }) => {
     await page.setViewportSize({ width, height: 900 }); await setup(page, { language, theme, scale });
     await page.evaluate(() => document.fonts.ready);
     const geometry = await page.locator('.agent-package-row').evaluate(element => {

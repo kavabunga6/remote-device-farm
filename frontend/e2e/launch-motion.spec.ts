@@ -1,12 +1,14 @@
+import { viewportCase } from './viewport';
 import { expect, test } from '@playwright/test';
 
 for (const [theme, width, fontScale, reducedMotion] of [
   ['light', 1440, 1, 'no-preference'],
   ['dark', 1366, 1.5, 'no-preference'],
+  ['light', 1366, 1, 'reduce'],
   ['light', 390, 1, 'reduce'],
   ['dark', 390, 1, 'no-preference'],
 ] as const) {
-  test(`launch disclosure remains aligned and interruptible in ${theme} at ${width}px`, async ({ page }, testInfo) => {
+  test(`launch disclosure remains aligned and interruptible in ${theme} at ${width}px`, viewportCase(width), async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ reducedMotion });
     await page.route('**/api/me/preferences', route => route.fulfill({ json: { preferences: {

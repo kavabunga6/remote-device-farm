@@ -1,6 +1,7 @@
+import { viewportCase } from './viewport';
 import { expect, test } from '@playwright/test';
 
-for (const theme of ['light', 'dark'] as const) for (const width of [1366, 390]) test(`catalog prewarm reports queue, failures and completed downloads: ${theme} ${width}`, async ({ page }) => {
+for (const theme of ['light', 'dark'] as const) for (const width of [1366, 390]) test(`catalog prewarm reports queue, failures and completed downloads: ${theme} ${width}`, viewportCase(width), async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
   let requested = false, readsAfterRequest = 0;
   const requests: unknown[] = [];

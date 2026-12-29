@@ -1,3 +1,4 @@
+import { includeViewport } from './viewport';
 import { expect, test } from '@playwright/test';
 
 const groups = [
@@ -36,6 +37,7 @@ for (const [theme, language, fontScale] of [
       await search.fill('a');
       await page.evaluate(() => document.fonts.ready);
       for (const width of [1440, 390]) {
+        if (!includeViewport(width)) continue;
         await page.setViewportSize({ width, height: 950 });
         await group.scrollIntoViewIfNeeded();
         const metrics = await search.evaluate(node => {

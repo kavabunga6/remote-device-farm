@@ -1,3 +1,4 @@
+import { viewportCase } from './viewport';
 import { selectDeviceView } from './device-workspace';
 import { expect, test, type Page } from '@playwright/test';
 const id = 'cbd55091-aaaa-bbbb-cccc-000000000001';
@@ -169,7 +170,7 @@ test('Logcat aligns compact tools with the output and wraps search as the floati
   await expect(page.locator('.workspace-grid[data-desk]')).toBeVisible();
 });
 
-test('Large Arabic Logcat controls fit the workspace and keep the minimum widget usable', async ({ page }) => {
+test('Large Arabic Logcat controls fit the workspace and keep the minimum widget usable', { tag: '@narrow' }, async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('rdf.language', 'ar');
     localStorage.setItem('rdf-session-desk-widget-v1:u1:profile%3Aa11-gpu:logs', JSON.stringify({
@@ -220,7 +221,7 @@ test('Large Arabic Logcat controls fit the workspace and keep the minimum widget
 });
 
 for (const [width, height, theme, scale] of [[1366,768,'light',1],[1440,900,'dark',1.25],[390,844,'light',1.25],[390,844,'dark',1]] as const) {
-  test(`log controls and space at ${width} ${theme} ${scale}`, async ({ page }) => {
+  test(`log controls and space at ${width} ${theme} ${scale}`, viewportCase(width), async ({ page }) => {
     await fixture(page, width, height, theme, scale);
     const panel = page.locator('.log-panel');
     const geometry = await panel.evaluate(e => {

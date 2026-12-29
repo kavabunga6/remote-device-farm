@@ -1,3 +1,4 @@
+import { viewportCase } from './viewport';
 import { expect, test, type Page } from '@playwright/test';
 import type { BuildJob } from '../src/images-api';
 
@@ -216,7 +217,7 @@ test('a new builder can reuse a job ID without inheriting the old job log or pen
 });
 
 for (const theme of ['light', 'dark']) for (const [width, scale] of [[1440, 1], [390, 1], [900, 1.5]]) {
-  test('build controls align at ' + width + 'px, ' + theme + ', scale ' + scale, async ({ page }) => {
+  test('build controls align at ' + width + 'px, ' + theme + ', scale ' + scale, viewportCase(width), async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
     const { list, rows } = await setup(page, queue(), theme, scale);
     await expect(page.locator('html')).toHaveAttribute('data-effective-theme', theme);

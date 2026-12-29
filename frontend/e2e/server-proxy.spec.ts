@@ -1,3 +1,4 @@
+import { includeViewport } from './viewport';
 import { test, expect } from '@playwright/test';
 
 test('proxy password is write-only, retained by omission, and cleared explicitly', async ({ page }) => {
@@ -49,12 +50,14 @@ for (const [theme, language, scale] of [['light', 'ru', 1], ['dark', 'ru', 1.5],
       return Math.max(Math.abs(a.top - b.top), Math.abs(a.bottom - b.bottom));
     })).toBeLessThanOrEqual(1);
     await page.screenshot({ path: `../.tmp-ui/proxy/${theme}-${language}-desktop.png`, fullPage: true, animations: 'disabled' });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await expect.poll(() => fields.evaluateAll(elements => {
-      const [a, b] = elements.map(x => x.getBoundingClientRect());
-      return Math.abs(a.left - b.left) + Math.abs(a.width - b.width);
-    })).toBeLessThanOrEqual(1);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
-    await page.screenshot({ path: `../.tmp-ui/proxy/${theme}-${language}-mobile.png`, fullPage: true, animations: 'disabled' });
+    if (includeViewport(390)) {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect.poll(() => fields.evaluateAll(elements => {
+        const [a, b] = elements.map(x => x.getBoundingClientRect());
+        return Math.abs(a.left - b.left) + Math.abs(a.width - b.width);
+      })).toBeLessThanOrEqual(1);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+      await page.screenshot({ path: `../.tmp-ui/proxy/${theme}-${language}-mobile.png`, fullPage: true, animations: 'disabled' });
+    }
   });
 }

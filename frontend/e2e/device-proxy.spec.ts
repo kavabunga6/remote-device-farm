@@ -1,9 +1,10 @@
+import { viewportCase } from './viewport';
 import { selectDeviceView } from './device-workspace';
 import { expect, test } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 const sessionId = 'cbd55091-aaaa-bbbb-cccc-000000000001';
 for (const variant of [{ width: 1440, theme: 'light', scale: 1 }, { width: 1440, theme: 'dark', scale: 1.25 }, { width: 390, theme: 'light', scale: 1 }, { width: 390, theme: 'dark', scale: 1.5 }]) {
-  test('device proxy applies and resets with aligned fields at '+variant.width+' '+variant.theme, async ({ page }) => {
+  test('device proxy applies and resets with aligned fields at '+variant.width+' '+variant.theme, viewportCase(variant.width), async ({ page }) => {
     const changes: any[] = [];
     let proxy = { enabled: false, host: '', port: 0 };
     await page.route('**/api/me/preferences', route => route.fulfill({ json: { preferences: { theme: variant.theme, fontFamily: 'system', fontScale: variant.scale, defaultAdbKeyId: null } } }));

@@ -1,3 +1,4 @@
+import { includeViewport } from './viewport';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 const id = '11111111-1111-4111-8111-111111111111';
@@ -76,6 +77,7 @@ for (const theme of ['light', 'dark']) {
 
     async function checkLayout(view: string, card: Locator) {
       for (const width of [1440, 900, 390]) {
+        if (!includeViewport(width)) continue;
         await page.setViewportSize({ width, height: 950 });
         await page.evaluate(() => document.fonts.ready);
         const bounds = await card.evaluate(node => {
