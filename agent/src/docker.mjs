@@ -219,9 +219,9 @@ export class DockerClient extends DockerTransport {
     return this.request('GET', `/containers/json?all=1&filters=${filters}`, undefined, options);
   }
 
-  async listManagedNetworks(agentId) {
+  async listManagedNetworks(agentId, options) {
     const filters = encodeURIComponent(JSON.stringify({ label: [`remote-device-farm.agent=${agentId}`, 'remote-device-farm.managed=true'] }));
-    return this.request('GET', `/networks?filters=${filters}`);
+    return this.request('GET', `/networks?filters=${filters}`, undefined, options);
   }
 
   async captureDiagnostics(containerId, sessionId, agentId, onLog, signal) {

@@ -98,6 +98,55 @@ test('a protected session needs a verified control response before ADB, includin
   }
 });
 
+test('protected recovery registers first and limits simultaneous Docker checks without starving healthy leases', async () => {
+  for (const count of [1, 2, 3, 24, 31, 32, 33]) {
+    const { provider, registry, control } = fixture();
+    provider.sessions.clear();
+    const leases = Array.from({ length: count }, (_, i) => ({
+      sessionId: 'session-' + i, name: 'rdf-session-' + i, containerId: (i + 1).toString(16).padStart(64, '0'),
+      proxyOnly: true, networkEnabled: null, revalidate: true,
+    }));
+    const stalled = new Set(leases.slice(0, Math.min(2, count - 1)).map(x => x.sessionId));
+    const attempted = new Set(), adb = [];
+    let active = 0, peak = 0;
+    control.recover = async () => leases;
+    control.verifyRecovery = async (id, cid) => {
+      peak = Math.max(peak, ++active);
+      attempted.add(id);
+      await new Promise(resolve => setImmediate(resolve));
+      active--;
+      if (stalled.has(id)) throw Error('guard timed out');
+      return { proxyOnly: true, proxyGuard: 'nft-v1', networkEnabled: false, containerId: cid };
+    };
+    control.inventory = async ({ sessionId: id }) => [{
+      containerId: leases.find(item => item.sessionId === id).containerId, running: true,
+    }];
+    provider.setupJournal = { recover: async () => new Set() };
+    provider.inspector = { command: async () => {} };
+    provider.adb.connect = async serial => adb.push(serial);
+    await provider.recover();
+    assert.equal(attempted.size, 0);
+    assert.deepEqual(adb, []);
+    assert.equal(registry.activeSessions().length, count);
+    for (let pass = 0; pass < Math.ceil(count / 2); pass++) {
+      await Promise.all([provider.maintain(), provider.maintain()]);
+      assert.ok(peak <= 2);
+      for (const item of registry.activeSessions()) {
+        const ready = attempted.has(item.sessionId) && !stalled.has(item.sessionId);
+        assert.equal(item.bootReady, ready);
+        assert.equal(item.proxyGuard, ready ? 'nft-v1' : undefined);
+        if (!ready) assert.throws(() => registry.require(item.sessionId));
+      }
+    }
+    assert.equal(attempted.size, count);
+    assert.equal(adb.length, count - stalled.size);
+    stalled.clear();
+    await provider.maintain();
+    assert.ok(registry.activeSessions().every(item => item.bootReady && item.proxyGuard === 'nft-v1'));
+    assert.equal(adb.length, count);
+  }
+});
+
 test('stop with no in-memory owner still requires Docker confirmation', async () => {
   const { provider, registry, setFault, calls } = fixture();
   provider.sessions.clear();

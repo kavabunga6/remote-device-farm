@@ -111,10 +111,10 @@ export class AgentControl {
       }
       case 'virtualDeviceDelete': return this.withDisk(request.virtualDevice, () => deleteDisk(this.docker, this.config.agentId, request));
       case 'hostInfo': return this.hostInfo();
-      case 'recover': return this.recover(onLog);
+      case 'recover': return this.recover(onLog, signal);
       case 'verifyRecovery': return this.withSessionLock(request.sessionId, () => {
         signal?.throwIfAborted();
-        return verifyRecovery(this, request.sessionId, request.containerId);
+        return verifyRecovery(this, request.sessionId, request.containerId, signal);
       });
       case 'inventory': return this.inventory(request.sessionId, signal);
       case 'start': {
@@ -251,9 +251,15 @@ export class AgentControl {
     return recoveredEntry(sessionId, container, detail, cleanupPending);
   }
 
-  async recover(onLog) {
-    const recovery = new SessionRecovery(this, await this.ioContainerId(), onLog);
-    return recovery.run();
+  recover(onLog, signal) {
+    // A disconnected IPC client may retry while Docker finishes a cleanup.
+    // Never let two inventory passes race over the same reservations.
+    this.recoveryLock ??= new Map();
+    return runKeyed(this.recoveryLock, 'inventory', async () => {
+      signal?.throwIfAborted();
+      const recovery = new SessionRecovery(this, await this.ioContainerId(), onLog, signal);
+      return recovery.run();
+    });
   }
 
   async runningContainerId(sessionId, unavailable = () => agentMessage('agent.a14b4d584e08'), signal) {
@@ -312,7 +318,7 @@ export class AgentControl {
     const existing = await this.sessionContainers(sessionId, signal);
     if (existing.length) {
       if (existing.length !== 1 || existing[0].State !== 'running') throw new Error(diagnostic('agent-control.4a4ef4befd'));
-      const verified = await verifyRecovery(this, sessionId, existing[0].Id);
+      const verified = await verifyRecovery(this, sessionId, existing[0].Id, signal);
       if (Boolean(verified.proxyOnly) !== Boolean(profile.proxyOnly) || verified.proxyGuard !== profile.proxyGuard) throw proxyError();
       if (!sameDisk(verified.virtualDevice, profile.virtualDevice)) throw new Error('virtual_device_mount_mismatch');
       this.knownContainers.set(sessionId, { id: existing[0].Id, disk: Boolean(verified.virtualDevice) });
@@ -383,17 +389,19 @@ export class AgentControl {
     const { agentId } = this.config;
     const name = proxyNetwork(sessionId);
     if (detail.Id !== id || !labels?.[PROXY_ONLY] || labels['remote-device-farm.agent'] !== agentId ||
-        labels['remote-device-farm.session'] !== sessionId || !networks?.[name] ||
-        !networks['rdf-m-' + sessionId] || Object.keys(networks).length !== 2) throw proxyError();
-    if (params.op === 'set') {
+        labels['remote-device-farm.session'] !== sessionId || labels['remote-device-farm.managed'] !== 'true') throw proxyError();
+    const attached = networks?.[name] && networks['rdf-m-' + sessionId] && Object.keys(networks).length === 2;
+    if (params.op === 'status' && !attached) throw proxyError();
+    const verify = async () => {
+      if (!attached) throw proxyError();
       const bridge = await this.docker.inspectNetwork(name, { signal, timeoutMs: 5000 });
       signal.throwIfAborted();
       this.docker.validateNetwork(bridge, name, sessionId, agentId, 'proxy');
       if (!bridge.Containers?.[id] || !bridge.Containers[labels[PROXY_ONLY]] ||
           Object.keys(bridge.Containers).length !== 2) throw proxyError();
       await verifyGuard(this.docker, detail, sessionId, agentId, this.config.selfContainerId, signal);
-    }
-    return gatewayOperation(this.docker, sessionId, agentId, labels[PROXY_ONLY], params, { signal, deadline });
+    };
+    return gatewayOperation(this.docker, sessionId, agentId, labels[PROXY_ONLY], params, { signal, deadline, verify });
   }
 
   async setEgress(sessionId, enabled) {

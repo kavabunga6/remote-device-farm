@@ -51,21 +51,53 @@ function checkWorker(detail, ticket, id, image, agent) {
       host.Binds?.length || host.Mounts?.length || detail.Mounts?.some(m => m.Type !== 'tmpfs')) throw proxyError();
 }
 
+const CREATE_MS = 12_000;
+const REMOVE_MS = 9_000;
+
+async function removeDormant(docker, row, ticket, guest, image, agent) {
+  if (row?.State?.Status !== 'created' || row.State.Running !== false) return;
+  try { checkWorker(row, ticket, guest, image, agent); } catch { return; }
+  // A concurrent start wins. Never force-remove or remove any volume.
+  try { await docker.request('DELETE', '/containers/' + row.Id + '?force=false&v=false', undefined, { timeoutMs: REMOVE_MS }); }
+  catch (error) { if (![404, 409].includes(error.statusCode)) throw error; }
+}
+
+// The daemon can commit a create *after* the HTTP request times out. A first
+// 404 therefore isn't conclusive. Retry only discovery and safe cleanup,
+// never create/start, and don't hold the session lock while Docker settles.
+async function reconcileCreate(docker, ticket, id, image, agent, expectedId) {
+  const delays = [0, 500, 2000, 8000, 30_000];
+  for (const delay of delays) {
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay).unref?.());
+    try {
+      const row = await docker.inspect(expectedId ?? 'rdf-guard-' + ticket, { timeoutMs: 3000 });
+      if (!ID.test(row?.Id) || (expectedId && row.Id !== expectedId)) return;
+      expectedId ??= row.Id;
+      await removeDormant(docker, row, ticket, id, image, agent);
+      return;
+    } catch (error) {
+      if (delay === delays.at(-1) && error?.statusCode !== 404) {
+        console.warn(JSON.stringify({ event: 'guard.cleanup_deferred', ticket }));
+      }
+    }
+  }
+}
+
 // AutoRemove handles workers that reached start. A crash between create
 // and start leaves no process to time out. Reap only our exact dormant jobs.
-export async function recoverGuardWorkers(docker, agent) {
+export async function recoverGuardWorkers(docker, agent, createdBeforeSeconds) {
   const filters = encodeURIComponent(JSON.stringify({ label: [GUARD_LABEL, OWNER + '=' + agent], status: ['created'] }));
   const items = await docker.request('GET', '/containers/json?all=1&filters=' + filters, undefined, { timeoutMs: 3000 });
   for (const item of items) {
+    if (createdBeforeSeconds !== undefined && (!Number.isSafeInteger(item.Created) || item.Created <= 0 ||
+        item.Created >= createdBeforeSeconds)) continue;
     const ticket = item.Labels?.[GUARD_LABEL];
     if (!ID.test(item.Id) || item.State !== 'created' || item.Labels?.[OWNER] !== agent || !TICKET.test(ticket)) continue;
     try {
       const row = await docker.inspect(item.Id, { timeoutMs: 3000 });
-      if (row.Id !== item.Id || row.State?.Status !== 'created' || row.State.Running !== false) continue;
+      if (row.Id !== item.Id) continue;
       const guest = row.HostConfig?.NetworkMode?.match(/^container:([a-f0-9]{64})$/)?.[1];
-      try { checkWorker(row, ticket, guest, item.ImageID, agent); } catch { continue; }
-      // A concurrent start wins. Never force-remove or remove any volume.
-      await docker.request('DELETE', '/containers/' + row.Id + '?force=false&v=false', undefined, { timeoutMs: 3000 });
+      await removeDormant(docker, row, ticket, guest, item.ImageID, agent);
     } catch (error) {
       if (![404, 409].includes(error.statusCode)) throw error;
     }
@@ -78,16 +110,17 @@ export async function recoverGuardWorkers(docker, agent) {
 export async function checkGuard(docker, image, id, target, mode, agent, signal) {
   const ticket = randomUUID();
   const name = 'rdf-guard-' + ticket;
-  let worker;
+  signal?.throwIfAborted();
+  const spec = workerSpec(image, id, ticket, agent);
+  let acknowledged, worker;
   try {
-    signal?.throwIfAborted();
-    const created = await docker.request('POST', '/containers/create?name=' + name,
-      workerSpec(image, id, ticket, agent), { timeoutMs: 5000 });
+    const created = await docker.request('POST', '/containers/create?name=' + name, spec, { timeoutMs: CREATE_MS });
     if (!ID.test(created?.Id) || created.Id === id) throw proxyError();
-    const detail = await docker.inspect(created.Id, { timeoutMs: 4000 });
-    if (detail.Id !== created.Id || !ownedWorker(detail, ticket, agent, id)) throw proxyError();
-    worker = detail.Id;
+    acknowledged = created.Id;
+    const detail = await docker.inspect(acknowledged, { timeoutMs: 4000 });
+    if (detail.Id !== acknowledged) throw proxyError();
     checkWorker(detail, ticket, id, image, agent);
+    worker = detail.Id;
     signal?.throwIfAborted();
     await docker.request('POST', '/containers/' + worker + '/start', undefined, { timeoutMs: 5000 });
     signal?.throwIfAborted();
@@ -101,13 +134,16 @@ export async function checkGuard(docker, image, id, target, mode, agent, signal)
     signal?.throwIfAborted();
   } finally {
     if (!worker) {
-      // Even if the create reply was lost, never remove an unrelated container.
-      const candidate = await docker.inspect(name, { timeoutMs: 4000 }).catch(() => null);
-      if (ownedWorker(candidate, ticket, agent, id)) worker = candidate.Id;
-    }
-    if (worker) {
-      try { await docker.request('DELETE', '/containers/' + worker + '?force=true&v=false', undefined, { timeoutMs: 5000 }); }
-      catch (error) { if (error.statusCode !== 404) throw error; }
+      void reconcileCreate(docker, ticket, id, image, agent, acknowledged);
+    } else {
+      try { await docker.request('DELETE', '/containers/' + worker + '?force=true&v=false', undefined, { timeoutMs: REMOVE_MS }); }
+      catch (error) {
+        if (error.statusCode !== 404) {
+          void reconcileCreate(docker, ticket, id, image, agent, worker);
+          throw error;
+        }
+      }
     }
   }
+  signal?.throwIfAborted();
 }

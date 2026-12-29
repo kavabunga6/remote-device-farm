@@ -2,7 +2,7 @@ import { recoveredIdentity } from './emulator-identity.mjs';
 import { diagnostic } from './diagnostics.mjs';
 import { agentMessage } from './messages.mjs';
 import { gatewayOperation, PROXY_ONLY, proxyNetwork } from './proxy-only/container.mjs';
-import { verifyGuard } from './proxy-only/guard-gate.mjs';
+import { checkGate, verifyGuard } from './proxy-only/guard-gate.mjs';
 import { SESSION_GUARD } from './proxy-only/policy.mjs';
 import { sessionNetworks } from './docker-networks.mjs';
 import { persistentContainer, verifyDisk } from './virtual-disk.mjs';
@@ -44,10 +44,10 @@ function requireIdentity(detail, containerId, sessionId, agentId) {
   }
 }
 
-async function checkSessionGuard(control, detail, sessionId, gateway) {
+async function checkSessionGuard(control, detail, sessionId, gateway, signal) {
   const { docker, config } = control;
   try {
-    await verifyGuard(docker, detail, sessionId, config.agentId, config.selfContainerId);
+    await verifyGuard(docker, detail, sessionId, config.agentId, config.selfContainerId, signal);
   } catch (error) {
     // Invalidate only the gateway pinned to this lease. A failed reset is
     // unconfirmed, never evidence that Android is offline or can be resumed.
@@ -58,22 +58,27 @@ async function checkSessionGuard(control, detail, sessionId, gateway) {
 
 // Reconnect has no authority to adopt a different writer or create a lease.
 // The caller holds the session lock, so a concurrent stop fences this check.
-export async function verifyRecovery(control, sessionId, containerId) {
+export async function verifyRecovery(control, sessionId, containerId, signal) {
   const { docker, config } = control;
-  const items = await docker.listManaged(config.agentId, sessionId);
+  signal?.throwIfAborted();
+  const items = await docker.listManaged(config.agentId, sessionId, { signal });
   if (items.length !== 1 || items[0].Id !== containerId) throw new Error(diagnostic('docker.72a60ce6d9'));
-  const detail = await docker.inspect(containerId);
+  const detail = await docker.inspect(containerId, { signal });
   requireIdentity(detail, containerId, sessionId, config.agentId);
   if (detail.State?.Status !== 'running') throw new Error(diagnostic('agent-control.recoveryNotRunning'));
   const disk = persistentContainer(detail)
     ? await verifyDisk(docker, detail, config.agentId, undefined, config.trustedPrefixes) : undefined;
   const attachments = sessionAttachments(detail, sessionId);
   if (!attachments) throw new Error(diagnostic('agent-control.recoveryUnexpectedNetworks'));
-  if (attachments.gateway) await checkSessionGuard(control, detail, sessionId, attachments.gateway);
+  signal?.throwIfAborted();
+  if (attachments.gateway) await checkSessionGuard(control, detail, sessionId, attachments.gateway, signal);
+  signal?.throwIfAborted();
   const network = await ensureSessionAttachments(docker, sessionId, config.agentId, attachments);
+  signal?.throwIfAborted();
   await docker.connectAgentToManagement(attachments.management, await control.ioContainerId(), {
     network, emulator: detail, sessionId, agentId: config.agentId,
   });
+  signal?.throwIfAborted();
   return { containerId, ...recoveredIdentity(detail.Config.Labels, sessionId, disk), ...(attachments.gateway && { proxyOnly: true, proxyGuard: SESSION_GUARD }), networkEnabled: attachments.networkEnabled, virtualDevice: disk };
 }
 
@@ -101,7 +106,8 @@ export function recoveredEntry(sessionId, container, detail, cleanupPending = fa
 // A sweep owns its inventory and diagnostics. Concurrent starts, stops and
 // retries use the control process's existing per-session locks.
 export class SessionRecovery {
-  constructor(control, ioContainerId, onLog) {
+  constructor(control, ioContainerId, onLog, signal) {
+    this.signal = signal;
     this.control = control;
     this.agentId = control.config.agentId;
     this.docker = control.docker;
@@ -112,7 +118,9 @@ export class SessionRecovery {
   }
 
   async run() {
-    const existing = await this.docker.listManaged(this.agentId);
+    this.signal?.throwIfAborted();
+    const existing = await this.docker.listManaged(this.agentId, undefined, { signal: this.signal });
+    this.signal?.throwIfAborted();
     for (const item of existing) {
       const id = item.Labels?.['remote-device-farm.session'];
       this.counts.set(id, (this.counts.get(id) ?? 0) + 1);
@@ -120,22 +128,28 @@ export class SessionRecovery {
       this.control.knownContainers.delete(id);
     }
     for (const container of existing) {
+      this.signal?.throwIfAborted();
       const id = container.Labels?.['remote-device-farm.session'];
       if (validSessionId(id)) await this.control.withSessionLock(id, () => this.restore(container, id));
     }
     const seen = new Set(this.recovered.map(entry => entry.sessionId));
-    const networks = await this.docker.listManagedNetworks(this.agentId);
+    this.signal?.throwIfAborted();
+    const networks = await this.docker.listManagedNetworks(this.agentId, { signal: this.signal });
     const candidates = new Set(networks.map(item => item.Labels?.['remote-device-farm.session']));
     for (const id of candidates) {
+      this.signal?.throwIfAborted();
       if (!validSessionId(id) || seen.has(id)) continue;
       await this.control.withSessionLock(id, () => this.reconcileNetwork(id));
     }
+    this.signal?.throwIfAborted();
     return this.recovered;
   }
 
   async reconcileNetwork(sessionId) {
     // A start may have created its networks after our first container listing.
-    const late = await this.docker.listManaged(this.agentId, sessionId);
+    this.signal?.throwIfAborted();
+    const late = await this.docker.listManaged(this.agentId, sessionId, { signal: this.signal });
+    this.signal?.throwIfAborted();
     if (late.length) {
       for (const container of late) {
         if (container.Labels?.['remote-device-farm.session'] !== sessionId) {
@@ -170,7 +184,9 @@ export class SessionRecovery {
   }
 
   async restore(container, sessionId) {
-    const detail = await this.docker.inspect(container.Id);
+    this.signal?.throwIfAborted();
+    const detail = await this.docker.inspect(container.Id, { signal: this.signal });
+    this.signal?.throwIfAborted();
     requireIdentity(detail, container.Id, sessionId, this.agentId);
     if ((detail.State?.Status ?? container.State) !== 'running') {
       return this.cleanup(sessionId, container, diagnostic('agent-control.recoveryNotRunning'));
@@ -191,14 +207,15 @@ export class SessionRecovery {
       ...(virtualDevice && { virtualDevice }),
     };
     if (attachments.gateway) {
-      try {
-        await checkSessionGuard(this.control, detail, sessionId, attachments.gateway);
-      } catch {
-        // Keep the reservation without adopting a legacy writer. The I/O
-        // process must obtain a fresh proof before its first ADB command.
-        this.recovered.push({ ...entry, networkEnabled: null, revalidate: true });
-        return;
+      // Inventory must not serialize a Docker worker per lease. Reject a
+      // legacy gate immediately. Even a well-formed gate needs a fresh proof
+      // in verifyRecovery before the I/O agent can connect to Android.
+      try { checkGate(detail, sessionId, this.agentId, container.Id); }
+      catch {
+        await gatewayOperation(this.docker, sessionId, this.agentId, attachments.gateway, { op: 'clear' }).catch(() => {});
       }
+      this.recovered.push({ ...entry, networkEnabled: null, revalidate: true });
+      return;
     }
     let network;
     try {
@@ -214,8 +231,6 @@ export class SessionRecovery {
     if (this.counts.get(sessionId) === 1) {
       this.control.knownContainers.set(sessionId, { id: container.Id, disk: Boolean(virtualDevice) });
     }
-    this.recovered.push({
-      ...entry, networkEnabled: attachments.networkEnabled, ...(attachments.gateway && { proxyGuard: SESSION_GUARD }),
-    });
+    this.recovered.push({ ...entry, networkEnabled: attachments.networkEnabled });
   }
 }

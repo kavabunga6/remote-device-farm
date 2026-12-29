@@ -333,7 +333,8 @@ function connect() {
     clearTimeout(welcomeTimer);
     reconnectDelayMs = 1000;
     resendAlerts();
-    if (reconnecting && emulator.sessions.size) {
+    if ((reconnecting && emulator.sessions.size) ||
+        [...emulator.sessions.values()].some(s => s.proxyOnly && s.recoveryPending)) {
       void runMaintenance().then(() => {
         if (socket === connection && connection.readyState === WebSocket.OPEN) return announce('heartbeat', connection);
       }).catch(error => console.warn(diagnostic('main.8a5781451e', { p0: error.message })));

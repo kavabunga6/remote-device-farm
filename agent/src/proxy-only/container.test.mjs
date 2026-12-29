@@ -236,6 +236,55 @@ test('reject unsupported images, injected credentials and malformed private brid
   assert.equal(calls.filter(c => c.path.includes('create')).length, 0);
 });
 
+test('switching a route revokes old tunnels before checking the bridge or waiting on Docker', async t => {
+  for (const stage of ['guest', 'bridge', 'namespace', 'worker-timeout', 'worker-reply', 'success', 'stale-helper']) {
+    const { docker, calls, state, bridge, guest, helper } = fixture();
+    await docker.createEmulator(input);
+    Object.assign(state, { configured: true, protocol: 'http' });
+    const control = Object.assign(Object.create(AgentControl.prototype), {
+      docker, config: { agentId: agent, selfContainerId: 'control' }, sessionLocks: new Map(),
+      runningContainerId: async () => guestId,
+    });
+    const request = docker.request, raw = docker.requestRaw;
+    const steps = [];
+    const inputs = await execPipe(t, docker, { configured: true, protocol: 'socks5' });
+    if (stage === 'guest') guest.NetworkSettings.Networks[egress] = {};
+    if (stage === 'bridge') bridge.Internal = false;
+    if (stage === 'stale-helper') helper.Id = 'f'.repeat(64);
+    calls.length = 0;
+    docker.request = async (method, path, ...args) => {
+      if (path.startsWith('/containers/create?name=rdf-guard-')) {
+        steps.push('verify');
+        if (stage === 'worker-timeout') throw Object.assign(Error('late'), { statusCode: 504 });
+      }
+      return request(method, path, ...args);
+    };
+    docker.requestRaw = async (...args) => {
+      const cmd = calls.at(-1)?.body?.Cmd;
+      if (cmd?.[2] === 'clear') {
+        steps.push('clear');
+        state.configured = false;
+      }
+      if (stage === 'namespace' && cmd?.[3] === 'rdf-probe') return stdout('invalid');
+      if (stage === 'worker-reply' && cmd?.[3]?.endsWith('guard-cli.mjs')) return stdout('no proof');
+      return raw(...args);
+    };
+    const pending = control.handle({ op: 'androidProxy', sessionId: session, params: { op: 'set', proxy }, deadline: Date.now() + 20000 });
+    if (stage === 'success') {
+      assert.deepEqual(await pending, { configured: true, protocol: 'socks5' });
+      assert.deepEqual(inputs, [proxy]);
+    } else {
+      await assert.rejects(pending, /android_proxy_unavailable/, stage);
+      assert.deepEqual(inputs, [], stage);
+      assert.equal(calls.some(c => c.body?.Cmd?.[2] === 'apply'), false, stage);
+    }
+    assert.equal(state.configured, stage === 'stale-helper');
+    assert.deepEqual(steps, stage === 'stale-helper' ? [] : ['worker-timeout', 'worker-reply', 'success'].includes(stage)
+      ? ['clear', 'verify'] : ['clear'], stage);
+    assert.equal(calls.some(c => c.path.endsWith('/kill') || c.path.endsWith('/connect')), false);
+  }
+});
+
 test('a set cancelled while waiting on a lock or inspect cannot open an outbound connection', async () => {
   for (const step of ['expired', 'lock', 'container', 'bridge', 'helper', 'clear', 'exec']) {
     const { docker, calls, guest, helper, bridge } = fixture();
@@ -271,11 +320,11 @@ test('a set cancelled while waiting on a lock or inspect cannot open an outbound
     await blocker;
     assert.ok(abort.signal.aborted || step === 'expired', step);
     assert.equal(calls.some(c => c.body?.Cmd?.[2] === 'apply'), step === 'exec');
-    if (!['clear', 'exec'].includes(step)) {
-      assert.deepEqual(calls.filter(c => c.path.includes(helperId)), [], step);
-      if (step !== 'helper') assert.deepEqual(calls, [], step);
-    }
-    else assert.equal(calls.at(-1)?.path, '/containers/' + helperId + '/kill');
+    if (['bridge', 'clear'].includes(step)) {
+      assert.deepEqual(calls.filter(c => c.body?.Cmd).map(c => c.body.Cmd[2]), ['clear'], step);
+      assert.ok(!calls.some(c => c.path.endsWith('/kill') || c.path.endsWith('/connect')), step);
+    } else if (step === 'exec') assert.equal(calls.at(-1)?.path, '/containers/' + helperId + '/kill');
+    else assert.deepEqual(calls, [], step);
   }
 });
 
@@ -397,6 +446,54 @@ test('recovery cannot open the boot gate again, replace missing rules or grant e
   await assert.rejects(verifyGuard(docker, guest, session, agent, 'control'));
   assert.ok(!calls.some(c => c.body?.Cmd?.[3] === 'rdf-open' || c.path.endsWith('/connect')));
   assert.equal(calls.filter(c => c.method === 'DELETE' && c.path.includes(workerId)).length, 2);
+});
+
+test('a protected inventory defers per-lease verification and never attaches ADB during discovery', async () => {
+  const { docker, calls, guest } = fixture();
+  await docker.createEmulator(input);
+  guest.State.Status = 'running';
+  const control = new AgentControl({ agentId: agent, slots: 2, selfContainerId: 'control', ioContainerOverride: 'io' }, docker);
+  docker.listManaged = async () => [{ Id: guest.Id, State: 'running', Labels: guest.Config.Labels }];
+  docker.listManagedNetworks = async () => [];
+  const attached = [];
+  docker.connectAgentToManagement = async name => attached.push(name);
+  docker.ensureNetwork = async () => ({});
+  calls.length = 0;
+  const [reservation] = await control.handle({ op: 'recover' });
+  assert.equal(reservation.revalidate, true);
+  assert.equal(reservation.proxyGuard, undefined);
+  assert.equal(reservation.networkEnabled, null);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(attached, []);
+  const proof = await control.handle({ op: 'verifyRecovery', sessionId: session, containerId: guestId });
+  assert.equal(proof.proxyGuard, 'nft-v1');
+  assert.deepEqual(attached, [management]);
+  assert.equal(calls.filter(c => c.path.startsWith('/containers/create?name=rdf-guard-')).length, 1);
+});
+
+test('retrying a disconnected inventory cannot overlap the first pass or continue adopting guests', async () => {
+  const { docker, guest } = fixture();
+  await docker.createEmulator(input);
+  const control = new AgentControl({ agentId: agent, slots: 2, selfContainerId: 'control', ioContainerOverride: 'io' }, docker);
+  const cancel = new AbortController();
+  const hold = Promise.withResolvers(), entered = Promise.withResolvers();
+  let active = 0, peak = 0, calls = 0;
+  docker.listManaged = async () => {
+    peak = Math.max(peak, ++active);
+    if (++calls === 1) { entered.resolve(); await hold.promise; }
+    active--;
+    return [{ Id: guest.Id, State: 'running', Labels: guest.Config.Labels }];
+  };
+  docker.listManagedNetworks = async () => [];
+  const first = control.handle({ op: 'recover' }, { signal: cancel.signal });
+  await entered.promise;
+  cancel.abort();
+  const second = control.handle({ op: 'recover' });
+  hold.resolve();
+  await assert.rejects(first, { name: 'AbortError' });
+  assert.equal((await second)[0].revalidate, true);
+  assert.equal(peak, 1);
+  assert.equal(calls, 2);
 });
 
 test('an old protected container stays pending without blocking another lease or losing a disk', async () => {

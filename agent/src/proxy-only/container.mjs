@@ -78,15 +78,14 @@ function confinedGateway(detail) {
     host.Sysctls?.['net.ipv4.ip_forward'] === '0' && host.Sysctls['net.ipv6.conf.all.disable_ipv6'] === '1';
 }
 
-async function change(docker, id, params, budget) {
-  if (params.op === 'status') return command(docker, id, 'status');
-  // Revoke first, including existing tunnels. The one-use epoch prevents
-  // an old Docker exec completing a replacement after a later reset.
-  const { epoch } = await command(docker, id, 'clear');
-  if (!/^[a-f0-9-]{36}$/.test(epoch)) throw proxyError();
-  if (params.op === 'clear') return { configured: false };
-  budget.signal?.throwIfAborted();
-  return sendProxy(docker, id, CLI, epoch, params.proxy, budget);
+async function isolateGateway(docker, id, egress) {
+  try { await docker.request('POST', '/containers/' + id + '/kill', undefined, { timeoutMs: 5000 }); }
+  catch {
+    // If the daemon rejected the stop, isolate this exact helper. Never
+    // report success to the user on an ambiguous mutation.
+    await docker.request('POST', '/networks/' + egress + '/disconnect',
+      { Container: id, Force: false }, { timeoutMs: 5000 }).catch(() => {});
+  }
 }
 
 export async function gatewayOperation(docker, session, agent, expectedId, request, budget = {}) {
@@ -94,29 +93,36 @@ export async function gatewayOperation(docker, session, agent, expectedId, reque
   budget.signal?.throwIfAborted();
   const helper = await inspectGateway(docker, session, agent, budget.signal);
   budget.signal?.throwIfAborted();
-  if (budget.deadline <= Date.now()) throw proxyError();
+  if (budget.deadline <= Date.now() || helper.Id !== expectedId || helper.State?.Running !== true) throw proxyError();
   const nets = helper.NetworkSettings?.Networks;
   const egress = 'rdf-e-' + session;
-  if (helper.Id !== expectedId || helper.State?.Running !== true || !nets?.[proxyNetwork(session)] ||
-      !nets[egress] || Object.keys(nets).length !== 2) throw proxyError();
-  try {
-    if (params.op !== 'clear' && !confinedGateway(helper)) throw proxyError();
-    const result = await change(docker, helper.Id, params, budget);
-    if (params.op === 'set') budget.signal?.throwIfAborted();
-    return result;
+  const confined = nets?.[proxyNetwork(session)] && nets[egress] && Object.keys(nets).length === 2 && confinedGateway(helper);
+  if (params.op === 'status') {
+    if (!confined) throw proxyError();
+    try { return await command(docker, helper.Id, 'status'); } catch { throw proxyError(); }
   }
-  catch {
-    // When a mutation cannot be confirmed, fail closed even if the worker
-    // stopped responding. No container other than this helper has an exit.
-    if (params.op !== 'status') {
-      try { await docker.request('POST', '/containers/' + helper.Id + '/kill', undefined, { timeoutMs: 5000 }); }
-      catch {
-        // If the daemon rejected the stop, isolate this exact helper. Never
-        // report success to the user on an ambiguous mutation.
-        await docker.request('POST', '/networks/' + egress + '/disconnect',
-          { Container: helper.Id, Force: false }, { timeoutMs: 5000 }).catch(() => {});
-      }
-    }
+
+  // Revoke the old route and every open tunnel BEFORE touching a potentially
+  // slow Docker guard. A single-use epoch prevents a late apply after reset.
+  let offline = false;
+  try {
+    const { epoch } = await command(docker, helper.Id, 'clear');
+    if (!/^[a-f0-9-]{36}$/.test(epoch)) throw proxyError();
+    if (params.op === 'clear') return { configured: false };
+    offline = true;
+    if (!confined) throw proxyError();
+    budget.signal?.throwIfAborted();
+    await budget.verify?.();
+    budget.signal?.throwIfAborted();
+    if (budget.deadline <= Date.now()) throw proxyError();
+    offline = false;
+    const result = await sendProxy(docker, helper.Id, CLI, epoch, params.proxy, budget);
+    budget.signal?.throwIfAborted();
+    return result;
+  } catch {
+    // If the only failure was verification after an acknowledged reset,
+    // the gateway is safely offline and can accept a subsequent retry.
+    if (!offline) await isolateGateway(docker, helper.Id, egress);
     throw proxyError();
   }
 }

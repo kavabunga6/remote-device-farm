@@ -7,12 +7,14 @@ import { probeAndroid } from './android-capabilities.mjs';
 
 const RECOVERING = { startupPending: true, recoveryPending: true, bootReady: false };
 const PROBE_TIMEOUT_MS = 3000;
+const GUARD_BATCH = 2;
 
 export async function recoverEmulators(provider) {
   const onLog = event => {
     if (provider.recoveryDiagnostics.length < 4000) provider.recoveryDiagnostics.push(event);
   };
-  // Control has already verified the disk, image and networks during agent startup.
+  // Protected leases report their reservation first. Verify their network
+  // separately after registration so a slow node can still send hello.
   const entries = await provider.control.recover({ onLog });
   const pending = await provider.setupJournal.recover(entries);
   for (const entry of entries) {
@@ -20,7 +22,7 @@ export async function recoverEmulators(provider) {
       ...entry, ...RECOVERING, setupPending: pending.has(entry.sessionId), serial: `${entry.name}:5555`, inspectorRecovery: true, captureDisplay: true,
     });
   }
-  await provider.maintain({ onLog });
+  await provider.maintain({ onLog, deferGuards: true });
 }
 
 // A new broker socket must not inherit the previous socket's proof of readiness.
@@ -30,15 +32,25 @@ export function beginEmulatorReconnect(sessions) {
     if (entry.cleanupPending || (entry.startupPending && !entry.recoveryPending)) continue;
     entry.recoveryAbort?.abort();
     delete entry.proxyGuard;
+    if (entry.proxyOnly) entry.networkEnabled = null;
     Object.assign(entry, RECOVERING, { revalidate: true });
   }
 }
 
-export async function probeRecoveredEmulators(provider, { onLog } = {}) {
+export async function probeRecoveredEmulators(provider, { onLog, deferGuards = false } = {}) {
   const probes = [];
-  for (const [sessionId, entry] of [...provider.sessions]) {
-    if (!entry.recoveryPending || entry.cleanupPending) continue;
+  const pending = [...provider.sessions].filter(([, entry]) => entry.recoveryPending && !entry.cleanupPending);
+  // A broken lease must not keep winning the first two places on every pass.
+  pending.sort(([, a], [, b]) => (a.guardAttempts ?? 0) - (b.guardAttempts ?? 0));
+  let available = GUARD_BATCH - pending.filter(([, entry]) => entry.proxyOnly && entry.recoveryProbe).length;
+  for (const [sessionId, entry] of pending) {
+    if (entry.proxyOnly && deferGuards) continue;
     if (!entry.recoveryProbe) {
+      if (entry.proxyOnly) {
+        if (available <= 0) continue;
+        available--;
+        entry.guardAttempts = (entry.guardAttempts ?? 0) + 1;
+      }
       entry.recoveryAbort = new AbortController();
       entry.recoveryProbe = probe(provider, sessionId, entry, entry.recoveryAbort.signal, onLog)
         .catch(() => { /* Keep preparing. The next heartbeat retries the check. */ })
@@ -94,6 +106,7 @@ async function probe(provider, sessionId, entry, reconnectSignal, onLog) {
   if (sessions.get(sessionId) !== entry || entry.cleanupPending || inventory.length !== 1 ||
       inventory[0].containerId !== entry.containerId || inventory[0].running !== true) return;
   entry.revalidate = false;
+  delete entry.guardAttempts;
   onLog?.({ sessionId, code: 'session.android_ready', message: agentMessage('agent.androidReady'), severity: 'info', service: 'agent' });
   entry.bootReady = true;
   entry.startupPending = false;
