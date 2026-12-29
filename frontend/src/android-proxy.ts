@@ -7,7 +7,8 @@ export type ProxyChoice = { presetId: string } | ProxyEndpoint;
 export type ProxyPreset = { id: string; name: string; protocol: ProxyProtocol };
 export type AdminProxyPreset = ProxyPreset & { host: string | null; port: number | null; hasCredentials: boolean | null; revision: string };
 export type ProxyEdit = { name: string; proxy: ProxyEndpoint; revision: string; credentials: 'keep' | 'replace' | 'clear' };
-export type ProxyStatus = { configured: false } | { configured: true; protocol: ProxyProtocol };
+export type ProxySelection = { presetId: string; name: string } | { host: string; port: number; hasCredentials: boolean };
+export type ProxyStatus = { configured: false } | { configured: true; protocol: ProxyProtocol; selection?: ProxySelection };
 export type ProxyDraft = {
   source: string; protocol: ProxyProtocol; host: string; port: string;
   authenticate: boolean; username: string; password: string;
@@ -15,6 +16,14 @@ export type ProxyDraft = {
 
 export function blankProxy(source = 'manual'): ProxyDraft {
   return { source, protocol: 'http', host: '', port: '', authenticate: false, username: '', password: '' };
+}
+
+export function sessionProxyDraft(status: ProxyStatus): ProxyDraft {
+  if (!status.configured) return blankProxy('offline');
+  const { protocol, selection } = status;
+  if (!selection) return { ...blankProxy(), protocol };
+  if ('presetId' in selection) return { ...blankProxy(selection.presetId), protocol };
+  return { ...blankProxy(), protocol, host: selection.host, port: String(selection.port), authenticate: selection.hasCredentials };
 }
 
 export function profileProxyDraft(network: ProfileNetwork = 'direct'): ProxyDraft | null {
@@ -46,7 +55,7 @@ export const proxyApi = {
     { method: 'POST', body: jsonBody({ name, proxy }) }),
   remove: ({ id, revision }: AdminProxyPreset) => apiRequest<{ ok: boolean }>('/admin/android-proxies/' + encodeURIComponent(id),
     { method: 'DELETE', headers: { 'If-Match': '"' + revision + '"' } }),
-  read: (id: string, signal: AbortSignal) => apiRequest<ProxyStatus>(`/sessions/${encodeURIComponent(id)}/proxy`, { signal, timeoutMs: 45_000 }),
-  set: (id: string, proxy: ProxyChoice) => apiRequest<ProxyStatus>(`/sessions/${encodeURIComponent(id)}/proxy`, { method: 'PUT', timeoutMs: 45_000, body: jsonBody({ proxy }) }),
+  read: (id: string, signal: AbortSignal) => apiRequest<ProxyStatus>(`/sessions/${encodeURIComponent(id)}/proxy?details=1`, { signal, timeoutMs: 45_000 }),
+  set: (id: string, proxy: ProxyChoice) => apiRequest<ProxyStatus>(`/sessions/${encodeURIComponent(id)}/proxy?details=1`, { method: 'PUT', timeoutMs: 45_000, body: jsonBody({ proxy }) }),
   clear: (id: string) => apiRequest<ProxyStatus>(`/sessions/${encodeURIComponent(id)}/proxy`, { method: 'DELETE', timeoutMs: 90_000 }),
 };

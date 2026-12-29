@@ -28,7 +28,9 @@ Proxy-only sessions use a cold boot. Quick Boot and named snapshots depend on th
 
 ## Change or clear the proxy
 
-The session owner with control permission can click the network icon beside the screen or open **Environment → Network → Emulator proxy**. Select a different preset or enter new details and click **Apply**. The gateway closes existing connections before changing the route. An app may need to retry a request.
+Open **Environment → Network** to see the route for your session. If you kept the profile default at launch, the panel shows that preset. If you selected a different proxy, it shows your choice. Editing the profile or the preset later does not change the active route.
+
+Click **Edit proxy** or the network icon beside the screen. The form selects the active preset or fills in the protocol, address, port and authentication checkbox for a manual proxy. To apply changes with authentication, enter the username and password again. Select a different preset or enter new details and click **Apply**. The gateway closes existing connections before changing the route. An app may need to retry a request.
 
 **Clear proxy** closes existing connections and blocks new ones. Reopen the dialog to check the status. If the server cannot confirm the state with the node, treat it as unknown. Wait for confirmation before handling sensitive data. If the gateway has stopped, end the session and start it again.
 
@@ -83,6 +85,7 @@ For HTTP, use `"protocol": "http"`. Both protocols support anonymous access. In 
 | Operation | Request | Result |
 | --- | --- | --- |
 | Check | `GET /api/sessions/{id}/proxy` | `{"configured":false}` or, for example, `{"configured":true,"protocol":"socks5"}` |
+| Read form values | `GET /api/sessions/{id}/proxy?details=1` | When available, `selection` contains `presetId` and `name` for a preset or `host`, `port` and `hasCredentials` for a manual proxy. The username and password are never returned |
 | Clear | `DELETE /api/sessions/{id}/proxy` | `{"configured":false}` once confirmed |
 | List presets | `GET /api/android-proxies` | A `proxies` array with `id`, `name` and `protocol` |
 | Save a preset | `POST /api/admin/android-proxies` | Send `name` and a manual `proxy` object. The response exposes only the public fields |

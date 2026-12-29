@@ -41,7 +41,7 @@ The [Bash CLI](docs/en/api/README.md#ci-helper) queues device requests, connects
 
 ## Quick start
 
-For a new farm on one Linux host, follow the [installation guide](docs/en/deployment/first-run.md). The example below uses Docker Engine 28 or later, Compose 2.30 or later with BuildKit, Node.js 24, Git, OpenSSL and access to `/dev/kvm`. To build an image from the catalog, allow at least 35 GiB of free space on the Docker storage partition and 12 GiB of available memory. For an existing installation, use the [upgrade procedure](docs/en/deployment/maintenance.md).
+For a new farm on one Linux host, follow the [installation guide](docs/en/deployment/first-run.md). The example below uses Docker Engine 28 or later, Compose 2.30 or later with BuildKit, Node.js 24, Git, OpenSSL and access to `/dev/kvm`. For catalog builds, plan for 35 GiB of free Docker storage and 12 GiB of available memory. These are sizing recommendations. For an existing installation, use the [upgrade procedure](docs/en/deployment/maintenance.md).
 
 ```bash
 git clone https://github.com/kavabunga6/remote-device-farm.git &&

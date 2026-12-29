@@ -58,7 +58,7 @@ export class AgentControl {
     this.images = new EmulatorImages({
       docker, stateDir: config.imageBuildStateDir,
       builder: new BoundedImageBuilder({
-        docker, agentId: config.agentId, stateDir: config.imageBuildStateDir, diskPath: config.imageBuildDiskPath,
+        docker, agentId: config.agentId, stateDir: config.imageBuildStateDir,
       }),
       verify: (image, options) => this.verifyArtifact(image, options),
     });

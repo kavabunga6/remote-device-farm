@@ -1,6 +1,10 @@
 {
   "node.remove.unassign": "Batalkan penetapan node ini sebagai pembuat image",
   "node.builder.unsupported": "Node ini tidak dapat membuat image Android.",
+  "androidProxy.editRoute": "Edit proksi",
+  "androidProxy.reenter": "Untuk menerapkan perubahan dengan autentikasi, masukkan kembali nama pengguna dan kata sandi.",
+  "androidProxy.networkDescription": "Kecepatan, latensi, dan proksi emulator",
+  "images.pendingRefresh": "Image baru belum muncul di registri. Segarkan daftar dalam beberapa detik.",
   "androidProxy.edit": "Edit proksi “{name}”",
   "androidProxy.keepLogin": "Kosongkan kedua kolom untuk mempertahankan nama pengguna dan kata sandi.",
   "androidProxy.newLogin": "Alamat atau protokol berubah. Masukkan kembali nama pengguna dan kata sandi atau nonaktifkan autentikasi.",

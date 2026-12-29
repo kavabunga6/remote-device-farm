@@ -7,6 +7,22 @@
     "ru": "Этот узел не поддерживает сборку образов Android.",
     "en": "This node cannot build Android images."
   },
+  "androidProxy.editRoute": {
+    "ru": "Изменить прокси",
+    "en": "Edit proxy"
+  },
+  "androidProxy.reenter": {
+    "ru": "Чтобы применить новые настройки с авторизацией, введите логин и пароль заново.",
+    "en": "To apply changes with authentication, enter the username and password again."
+  },
+  "androidProxy.networkDescription": {
+    "ru": "Скорость, задержка и прокси эмулятора",
+    "en": "Speed, latency and emulator proxy"
+  },
+  "images.pendingRefresh": {
+    "ru": "Новый образ пока не появился в Registry. Обновите список через несколько секунд.",
+    "en": "The new image is not visible in the registry yet. Refresh the list in a few seconds."
+  },
   "androidProxy.edit": {
     "ru": "Изменить прокси «{name}»",
     "en": "Edit proxy “{name}”"

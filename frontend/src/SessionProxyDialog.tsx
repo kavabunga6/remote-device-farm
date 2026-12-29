@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { blankProxy, proxyApi, proxyChoice, type ProxyStatus } from './android-proxy';
+import { blankProxy, proxyApi, proxyChoice, sessionProxyDraft, type ProxyStatus } from './android-proxy';
+import { proxySummary } from './SessionProxyStatus';
 import { ProxySelector } from './ProxyFields';
 import { t, localizeText } from './i18n';
 import { Icon } from './icons';
@@ -14,7 +15,19 @@ export function SessionProxyDialog({ sessionId, onClose, onChanged }: {
   const [error, setError] = useState('');
   const [reading, setReading] = useState(true);
   const [attempt, setAttempt] = useState(0);
-  const choice = proxyChoice(value);
+  const [edited, setEdited] = useState(false);
+  const choice = edited ? proxyChoice(value) : undefined;
+  const selection = status?.configured ? status.selection : undefined;
+  const current = !edited && status?.configured && selection && 'presetId' in selection
+    ? { id: selection.presetId, name: selection.name, protocol: status.protocol } : undefined;
+  const authHint = selection && 'hasCredentials' in selection && selection.hasCredentials ? t('androidProxy.reenter') : undefined;
+
+  function accept(result: ProxyStatus) {
+    setStatus(result);
+    setValue(sessionProxyDraft(result));
+    setEdited(false);
+  }
+
   useEffect(() => {
     const el = dialog.current!;
     el.showModal();
@@ -23,9 +36,12 @@ export function SessionProxyDialog({ sessionId, onClose, onChanged }: {
   useEffect(() => {
     const controller = new AbortController();
     setReading(true);
+    setStatus(undefined);
+    setValue(blankProxy());
+    setEdited(false);
     setError('');
     void proxyApi.read(sessionId, controller.signal).then(result => {
-      if (!controller.signal.aborted) setStatus(result);
+      if (!controller.signal.aborted) accept(result);
     }).catch(() => { if (!controller.signal.aborted) setError(t('androidProxy.unconfirmed')); })
       .finally(() => { if (!controller.signal.aborted) setReading(false); });
     return () => controller.abort();
@@ -36,11 +52,11 @@ export function SessionProxyDialog({ sessionId, onClose, onChanged }: {
     setBusy(true); setError('');
     try {
       const result = await (clear ? proxyApi.clear(sessionId) : proxyApi.set(sessionId, choice!));
-      setStatus(result);
-      setValue(blankProxy());
+      accept(result);
       onChanged();
     } catch (e) {
       setStatus(undefined);
+      setValue(previous => ({ ...previous, username: '', password: '' }));
       setError(e instanceof Error ? localizeText(e.message) : t('androidProxy.unconfirmed'));
     } finally { setBusy(false); }
   }
@@ -53,11 +69,11 @@ export function SessionProxyDialog({ sessionId, onClose, onChanged }: {
         <button type="button" className="icon-button" disabled={busy} onClick={onClose} aria-label={t('ui.a7a4033657e8')}><Icon name="close"/></button>
       </header>
       <div role="status" className="android-proxy-status">
-        {status?.configured ? t('androidProxy.configured', { protocol: status.protocol.toUpperCase() })
-          : status ? t('androidProxy.offline') : t('androidProxy.only')}
+        {reading ? t('ui.7808adc50f5f') : proxySummary(status)}
       </div>
       <small>{t('androidProxy.changeHelp')}</small>
-      <ProxySelector value={value} disabled={busy || reading} onChange={setValue}/>
+      {!reading && <ProxySelector value={value} disabled={busy} current={current} authHint={authHint}
+        offline={status?.configured === false} onChange={next => { setEdited(true); setValue(next); }}/>}
       {error && <div className="inline-error" role="alert">{error} <button type="button" className="text-button" disabled={busy || reading} onClick={() => setAttempt(n => n + 1)}>{t('ui.5189135a6110')}</button></div>}
       <footer>
         <button type="button" className="button outline danger-text" disabled={busy || reading || status?.configured === false}

@@ -183,24 +183,95 @@ test('profile editor stores a route or preset id without copying credentials', a
   expect(JSON.stringify(changes)).not.toContain(auth.password);
 });
 
+for (const variant of variants.filter(v => v.lang === 'ru')) {
+  test('Network reflects the effective preset, manual change and loss of confirmation · ' + variant.theme, async ({ page }, info) => {
+    await prepare(page, variant);
+    const path = '**/api/sessions/' + sessionId;
+    let active: Record<string, unknown> = {
+      configured: true, protocol: 'socks5', selection: { presetId: preset.id, name: 'Исходный маршрут' },
+    };
+    let failed = false;
+    const methods: string[] = [];
+    await page.route(path, async route => {
+      const data = await (await route.fetch()).json();
+      data.session.launchOptions = { proxyOnly: true, emulatorParams: '-netspeed hsdpa -netdelay umts' };
+      data.session.networkEnabled = true;
+      return route.fulfill({ json: data });
+    });
+    await page.route(path + '/env', route => route.fulfill({ json: {
+      env: { networkConditions: { speed: 'hsdpa', delay: 'umts' }, proxy: null, battery: null },
+    } }));
+    await page.route(path + '/proxy*', route => {
+      methods.push(route.request().method());
+      if (failed) return route.fulfill({ status: 503, json: { error: { code: 'android_proxy_unconfirmed' } } });
+      if (route.request().method() === 'PUT') {
+        active = { configured: true, protocol: 'http', selection: { ...endpoint, hasCredentials: true } };
+      }
+      return route.fulfill({ json: active });
+    });
+    await page.goto('/#/session/' + sessionId);
+    await selectDeviceView(page, 'tools');
+    await page.getByRole('tab', { name: 'Среда', exact: true }).click();
+    const card = page.locator('.env-card').filter({ has: page.locator('summary strong').filter({ hasText: /^Сеть$/ }) });
+    await card.locator('summary').click();
+    const state = card.locator('.env-proxy-state');
+    const edit = state.locator('button[aria-haspopup=dialog]');
+    await expect(card.getByRole('combobox', { name: 'Профиль сети' })).toHaveValue('3g');
+    await expect(state).toContainText('Исходный маршрут · SOCKS5');
+    await card.scrollIntoViewIfNeeded();
+    const [field, button] = await card.locator('.env-select-row').first().locator('select,button').evaluateAll(nodes =>
+      nodes.map(node => node.getBoundingClientRect().toJSON()));
+    expect(Math.abs(field.height - button.height)).toBeLessThanOrEqual(1);
+    expect(Math.abs(field.top - button.top)).toBeLessThanOrEqual(1);
+    await expect.poll(() => state.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await card.screenshot({ path: info.outputPath('network-' + variant.theme + '.png') });
+    await edit.click();
+    const modal = page.locator('.android-proxy-dialog');
+    const source = modal.locator('.android-proxy-fields > label select');
+    await expect(source).toHaveValue(preset.id);
+    await expect(source.locator('option:checked')).toHaveText('Исходный маршрут · SOCKS5');
+    await source.selectOption('manual');
+    await fill(modal, 'http');
+    await modal.locator('button[type=submit]').click();
+    await expect(modal.locator('.android-proxy-status')).toContainText(endpoint.host);
+    await page.keyboard.press('Escape');
+    await expect(state).toContainText(endpoint.host + ':' + endpoint.port + ' · HTTP');
+    await expect(state).toContainText('Прокси требует авторизации');
+    await edit.click();
+    await expect(source).toHaveValue('manual');
+    await expect(modal.locator('.android-proxy-endpoint input').first()).toHaveValue(endpoint.host);
+    await expect(modal.locator('.android-proxy-endpoint input').last()).toHaveValue(String(endpoint.port));
+    await expect(modal.getByRole('checkbox')).toBeChecked();
+    await expect(modal.locator('input[type=password]')).toHaveValue('');
+    await layout(modal, info, 'restored-' + variant.theme);
+    failed = true;
+    await page.keyboard.press('Escape');
+    await expect(state).toContainText('Состояние прокси неизвестно');
+    await expect(state).not.toContainText(endpoint.host);
+    expect(methods.filter(m => m !== 'GET')).toEqual(['PUT']);
+  });
+}
+
 for (const variant of variants) {
   const name = variant.theme + ' ' + variant.width + ' ' + variant.lang;
   test('edit protected route, switch protocol, remove auth and clear · ' + name, async ({ page }, info) => {
     await prepare(page, variant);
     const writes: unknown[] = [];
-    let status: { configured: boolean; protocol?: string } = { configured: false };
+    let status: { configured: boolean; protocol?: string; selection?: object } = { configured: false };
     await page.route('**/api/sessions/' + sessionId, async route => {
       const data = await (await route.fetch()).json();
       data.session.launchOptions = { proxyOnly: true };
       data.session.networkEnabled = status.configured;
       await route.fulfill({ json: data });
     });
-    await page.route('**/api/sessions/' + sessionId + '/proxy', route => {
+    await page.route('**/api/sessions/' + sessionId + '/proxy*', route => {
       const req = route.request();
+      if (req.method() !== 'DELETE') expect(new URL(req.url()).searchParams.get('details')).toBe('1');
       if (req.method() === 'PUT') {
         const { proxy } = req.postDataJSON();
         writes.push(proxy);
-        status = { configured: true, protocol: proxy.protocol ?? preset.protocol };
+        status = { configured: true, protocol: proxy.protocol ?? preset.protocol, selection: proxy.presetId
+          ? { presetId: preset.id, name: preset.name } : { host: proxy.host, port: proxy.port, hasCredentials: !!proxy.username } };
       } else if (req.method() === 'DELETE') {
         writes.push(null); status = { configured: false };
       }
@@ -215,11 +286,20 @@ for (const variant of variants) {
     const clear = modal.locator('footer button[type=button]');
     await expect(clear).toBeDisabled();
     await expect(submit).toBeDisabled();
+    const source = modal.locator('.android-proxy-fields > label select');
+    await expect(source).toHaveValue('offline');
+    await source.selectOption('manual');
     await fill(modal);
+    const offline = await modal.locator('.android-proxy-status').innerText();
     await layout(modal, info, 'session');
     await submit.click();
     await expect(modal.locator('.android-proxy-status')).toContainText('SOCKS5');
-    await expect(modal.locator('input[type=password]')).toHaveCount(0);
+    await expect(modal.locator('.android-proxy-endpoint select')).toHaveValue('socks5');
+    await expect(modal.locator('.android-proxy-endpoint input').first()).toHaveValue(endpoint.host);
+    await expect(modal.getByRole('checkbox')).toBeChecked();
+    await expect(modal.locator('input[type=password]')).toHaveValue('');
+    await expect(modal.locator('input[autocomplete=off]').last()).toHaveValue('');
+    await expect(submit).toBeDisabled();
     await fill(modal, 'http');
     await modal.getByRole('checkbox').uncheck();
     await expect(modal.locator('input[type=password]')).toHaveCount(0);
@@ -229,7 +309,12 @@ for (const variant of variants) {
     await expect(modal.locator('.android-proxy-endpoint')).toHaveCount(0);
     await submit.click();
     await expect(modal.locator('.android-proxy-status')).toContainText('SOCKS5');
+    await expect(source).toHaveValue(preset.id);
     await clear.click();
+    // The button is also disabled during DELETE, when Escape must not close the dialog.
+    await expect(modal.locator('form')).toHaveAttribute('aria-busy', 'false');
+    await expect(modal.locator('.android-proxy-status')).toHaveText(offline);
+    await expect(source).toHaveValue('offline');
     await expect(clear).toBeDisabled();
     expect(writes).toEqual([{ protocol: 'socks5', ...endpoint, ...auth }, { protocol: 'http', ...endpoint }, { presetId: preset.id }, null]);
     expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(auth.password);
@@ -241,6 +326,7 @@ for (const variant of variants) {
       await page.getByRole('tab', { name: 'Среда', exact: true }).click();
       await page.locator('.env-card').filter({ has: page.locator('summary strong').filter({ hasText: /^Сеть$/ }) }).locator('summary').click();
       await expect(page.locator('.env-proxy-fields')).toHaveCount(0);
+      await expect(page.locator('.env-proxy-state')).toContainText('Без интернета');
       await page.locator('.env-proxy button[aria-haspopup=dialog]').click();
       await expect(modal).toBeVisible();
     }

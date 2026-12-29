@@ -1,6 +1,10 @@
 {
   "node.remove.unassign": "Retirer à ce nœud la création des images",
   "node.builder.unsupported": "Ce nœud ne peut pas créer d’images Android.",
+  "androidProxy.editRoute": "Modifier le proxy",
+  "androidProxy.reenter": "Pour appliquer les modifications avec authentification, saisissez à nouveau votre identifiant et votre mot de passe.",
+  "androidProxy.networkDescription": "Débit, latence et proxy de l’émulateur",
+  "images.pendingRefresh": "La nouvelle image ne figure pas encore dans le registre. Actualisez la liste dans quelques secondes.",
   "androidProxy.edit": "Modifier le proxy « {name} »",
   "androidProxy.keepLogin": "Laissez les deux champs vides pour conserver le nom d’utilisateur et le mot de passe.",
   "androidProxy.newLogin": "L’adresse ou le protocole a changé. Saisissez à nouveau les identifiants ou désactivez l’authentification.",

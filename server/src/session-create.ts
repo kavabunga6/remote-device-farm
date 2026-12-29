@@ -16,7 +16,8 @@ import { hostGpuBackend } from './gpu-modes.js';
 import { launchDisplay } from './profile-hardware.js';
 import { assertHostLaunchOptions, assertLaunchOptionsAccess, normalizeProfileResources, mergeLaunchStorage, resolveLaunchOptions, streamOptions, type LaunchOptions } from './launch-options.js';
 import { selectNetwork } from './profile-network.js';
-import { invalidProxy, prepareProxy, profileProxy, type ProxyChoice } from './android-proxy.js';
+import { invalidProxy, prepareProxy, selectedProxy, type ProxyChoice } from './android-proxy.js';
+import { rememberProxy } from './session-network.js';
 import { getSecretBox, openEnv } from './secrets.js';
 import { registryAuthFor } from './registry.js';
 import { initializeSessionLease, parseLeaseTtlSeconds } from './session-lease.js';
@@ -132,7 +133,7 @@ export async function createSession(
     profileResult.rows[0] = normalizeProfileResources(profileResult.rows[0]);
     assertProfileHostArchitecture(profileResult.rows[0], host.rows[0].metrics ?? {});
     const network = selectNetwork(profileResult.rows[0], requestedLaunchOptions, {
-      direct: input.directNetwork, choice: upstream?.choice, frozen: Boolean(input.sessionId || input.virtualDeviceId),
+      direct: input.directNetwork, choice: upstream, frozen: Boolean(input.sessionId || input.virtualDeviceId),
     });
     await assertLaunchOverridesAllowed(client, user, profileResult.rows[0], requestedLaunchOptions, network.override);
     const launchOptions = resolveLaunchOptions(profileResult.rows[0], network.effective, user);
@@ -193,9 +194,14 @@ export async function createSession(
     if (config.adbPorts && selectedKey) {
       await allocateAdbPortAccess(client, config, id, user.id, selectedKey, null);
     }
-    const proxy = network.preset
-      ? (await profileProxy(client, config, network.preset.presetId)).proxy
-      : await upstream?.resolve(client);
+    const choice = network.preset ?? upstream;
+    let proxy;
+    if (choice) {
+      const box = await getSecretBox(client, config.secretsKey);
+      const selected = await selectedProxy(client, box, choice);
+      await rememberProxy(client, id, box, selected);
+      proxy = selected.proxy;
+    }
     return { ...profileResult.rows[0], proxy, virtualDevice: disk?.virtualDevice, image: launch.image, gpu_mode: launch.gpuMode, gpuBackend, memory_mb: launch.memoryMb, launchOptions, timeoutMs };
   });
   await sessionLog(pool, hostId, id, 'session.reserved', uiMessage('ui.03ec908e4216') + profileId);

@@ -1,4 +1,5 @@
 import { diagnostic } from '../diagnostics.js';
+import { networkConditions, rememberConditions } from '../session-network.js';
 import { uiMessage } from '../messages.js';
 import type { Express } from 'express';
 import type { ServerContext } from '../server-context.js';
@@ -29,6 +30,8 @@ export function envParams(value: unknown): Record<string, string | number | bool
 export function registerEnvRoutes(app: Express, context: ServerContext): void {
   const { pool, hub, requireAuth, current, ownedSession, activity } = context;
 
+  const networkUpdates = new Set<string>();
+
   async function agentCall(session: { hostId: string; id: string }, params: Record<string, unknown>, timeoutMs: number) {
     try { return await hub.command(session.hostId, session.id, 'env', params, timeoutMs); }
     catch (error) {
@@ -41,7 +44,9 @@ export function registerEnvRoutes(app: Express, context: ServerContext): void {
   app.get('/api/sessions/:id/env', requireAuth, route(async (req, res) => {
     const session = await ownedSession(req.params.id!, current(res), true);
     activity.touch(session.id);
-    res.json({ env: await agentCall(session, { op: 'read' }, 45_000) });
+    const env = await agentCall(session, { op: 'read' }, 45_000);
+    const conditions = await networkConditions(pool, session.id, session.launchOptions?.emulatorParams);
+    res.json({ env: { ...env, networkConditions: conditions } });
   }));
 
   app.post('/api/sessions/:id/env', requireAuth, route(async (req, res) => {
@@ -53,7 +58,18 @@ export function registerEnvRoutes(app: Express, context: ServerContext): void {
     }
     const params = envParams(req.body?.params);
     activity.touch(session.id);
-    const result = await agentCall(session, { op, params }, 45_000);
+    let result;
+    if (op === 'network') {
+      // The emulator applies speed and delay as two console commands.
+      if (networkUpdates.has(session.id)) throw new ApiError(409, 'env_busy', uiMessage('ui.b001f5d8019b'));
+      networkUpdates.add(session.id);
+      try {
+        await rememberConditions(pool, session.id, null);
+        result = await agentCall(session, { op, params }, 45_000);
+        if (result?.applied !== true) throw new ApiError(502, 'env_failed', uiMessage('ui.5afc15d57400'));
+        await rememberConditions(pool, session.id, params);
+      } finally { networkUpdates.delete(session.id); }
+    } else result = await agentCall(session, { op, params }, 45_000);
     const user = current(res).user;
     await pool.query(
       'INSERT INTO audit_events(actor_user_id,actor_username,subject_user_id,action,target_type,target_id,detail) ' +

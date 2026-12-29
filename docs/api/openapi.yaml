@@ -4850,6 +4850,10 @@ paths:
       description: Only the owner of a running proxy-only emulator can use this operation. A configured proxy does not imply reachability.
       parameters:
         - $ref: "#/components/parameters/SessionId"
+        - in: query
+          name: details
+          description: Set to 1 to request the confirmed selection for the owner. Older sessions without stored metadata may return only the protocol.
+          schema: { type: string, enum: [ "1" ] }
       responses:
         "200":
           description: Confirmed gateway configuration
@@ -4870,6 +4874,10 @@ paths:
       description: Only the owner of a running proxy-only emulator can use this operation. A configured proxy does not imply reachability.
       parameters:
         - $ref: "#/components/parameters/SessionId"
+        - in: query
+          name: details
+          description: Set to 1 to request the confirmed selection for the owner. Older sessions without stored metadata may return only the protocol.
+          schema: { type: string, enum: [ "1" ] }
       requestBody:
         required: true
         content:
@@ -5901,6 +5909,22 @@ components:
           properties:
             configured: { type: boolean, enum: [ true ] }
             protocol: { $ref: "#/components/schemas/AndroidProxyProtocol" }
+            selection:
+              description: Available to the owner on request. The preset name is captured when the route is applied. Credentials are never returned.
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [ presetId, name ]
+                  properties:
+                    presetId: { type: string, format: uuid }
+                    name: { type: string, minLength: 1, maxLength: 64 }
+                - type: object
+                  additionalProperties: false
+                  required: [ host, port, hasCredentials ]
+                  properties:
+                    host: { type: string, format: ipv4 }
+                    port: { type: integer, minimum: 1, maximum: 65535 }
+                    hasCredentials: { type: boolean }
     OutboundProxyResponse:
       type: object
       additionalProperties: false
@@ -8575,6 +8599,25 @@ components:
     getSessionsByidEnvResponse2Env:
       type: object
       properties:
+        networkConditions:
+          description: Network shaping selected at launch or last applied through the farm.
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [ unknown ]
+              properties:
+                unknown: { type: boolean, enum: [ true ] }
+            - type: object
+              additionalProperties: false
+              required: [ profile ]
+              properties:
+                profile: { type: string }
+            - type: object
+              additionalProperties: false
+              required: [ speed, delay ]
+              properties:
+                speed: { type: string }
+                delay: { type: string }
         proxy:
           anyOf:
             - type: string

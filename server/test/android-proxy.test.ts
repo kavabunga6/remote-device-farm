@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseAndroidProxy, resolveProxy, splitProxyLaunch } from '../src/android-proxy.js';
+import { getSecretBox } from '../src/secrets.js';
 import { removePreset } from '../src/android-proxy-presets.js';
 import { assertHostLaunchOptions, parseLaunchOptions } from '../src/launch-options.js';
 import { fixture, OWNER, OTHER, phone } from './fixtures/android-session.js';
@@ -91,6 +92,7 @@ test('direct API blocks unsupported agents and old controls, checks ownership an
   for (const method of ['PUT', 'DELETE', 'GET']) await request(path + '/proxy', method, method === 'PUT' ? { proxy: manual } : undefined, 404);
   f.as(OTHER, 'admin');
   await request(path + '/proxy', 'PUT', { proxy: endpoint }, 403);
+  await request(path + '/proxy?details=1', 'GET', undefined, 403);
   assert.equal(calls, 0);
   f.as(OWNER);
   for (const proxy of [manual, endpoint, null, null, endpoint, manual, null]) {
@@ -118,14 +120,103 @@ test('direct API blocks unsupported agents and old controls, checks ownership an
   const clear = request(path + '/proxy', 'DELETE');
   try {
     await request(path + '/proxy', 'PUT', { proxy: manual }, 503);
+    await request(path + '/proxy?details=1', 'GET', undefined, 503);
     assert.deepEqual(order, ['set']);
   } finally { release(); }
   await Promise.all([set, clear]);
   assert.deepEqual(order, ['set', 'clear']);
   assert.equal(active, undefined);
+  // A late status must not undo newer confirmations, including on failure.
+  for (const fail of [false, true]) {
+    context.hub.command = reply;
+    await request(path + '/proxy', 'PUT', { proxy: manual });
+    let sent!: () => void, finish!: () => void;
+    const sentStatus = new Promise<void>(resolve => { sent = resolve; });
+    const resume = new Promise<void>(resolve => { finish = resolve; });
+    context.hub.command = async (host, id, action, params) => {
+      const result = await reply(host, id, action, params);
+      if (params.op === 'status') {
+        sent();
+        await resume;
+        if (fail) throw new Error('lost');
+      }
+      return result;
+    };
+    const pending = request(path + '/proxy?details=1', 'GET', undefined, 503);
+    await Promise.race([sentStatus, pending.then(() => assert.fail('status not sent'))]);
+    try { await request(path + '/proxy', 'DELETE'); } finally { finish(); }
+    noLeaks(await pending);
+    context.hub.command = reply;
+    assert.equal((await request(path)).session.proxyStatusKnown, true);
+    assert.deepEqual(await request(path + '/proxy?details=1'), { configured: false });
+  }
   broken = true;
   noLeaks(await request(path + '/proxy', 'PUT', { proxy: endpoint }, 503));
   assert.equal((await request(path)).session.proxyStatusKnown, false);
+  noLeaks(await request('!sessions'));
+  noLeaks((await db.query('SELECT * FROM audit_events')).rows);
+});
+
+test('owner sees the selected route from launch through generated changes, resets and lost replies', async t => {
+  const f = await ready();
+  t.after(() => f.close());
+  const { db, request, context } = f;
+  f.as(OWNER, 'admin');
+  const { proxy } = await request('!admin/android-proxies', 'POST', { name: 'Lab', proxy: endpoint }, 201);
+  await request('!admin/profiles/' + phone.profileId, 'PATCH', { defaultNetwork: { presetId: proxy.id } });
+  f.as(OWNER);
+  const { session } = await request('!sessions', 'POST', { ...base,
+    launchOptions: { proxy: endpoint, emulatorParams: '-netdelay umts -netspeed hsdpa' } }, 202);
+  await db.query("UPDATE sessions SET state='running' WHERE id=$1", [session.id]);
+  const path = '!sessions/' + session.id;
+  const detail = path + '/proxy?details=1';
+  const box = await getSecretBox(context.pool, context.config.secretsKey);
+  let live = f.launches[0]!.proxy;
+  let loseReply = false;
+  context.hub.command = async (_host, _id, action, params) => {
+    if (action === 'env') return params.op === 'read' ? { darkMode: 'no' } : { applied: true };
+    assert.equal(action, 'android-proxy');
+    if (params.op === 'set') live = (params.proxy as { host: string }).host === endpoint.host ? endpoint : params.proxy;
+    if (params.op === 'clear') live = undefined;
+    if (loseReply) throw Error(endpoint.password);
+    // An unexpected or overly verbose reply must never supply the selection.
+    return { configured: !!live, ...live, selection: endpoint };
+  };
+  assert.deepEqual((await request(detail)).selection, { host: endpoint.host, port: endpoint.port, hasCredentials: true });
+  assert.deepEqual((await request(path + '/env')).env.networkConditions, { speed: 'hsdpa', delay: 'umts' });
+  await request(path + '/env', 'POST', { op: 'network', params: { profile: 'edge' } });
+  let seed = 0xfe340ab;
+  const pick = () => (seed = Math.imul(1664525, seed) + 1013904223 >>> 0);
+  for (let i = 0; i < 32; i++) {
+    const value = [manual, endpoint, { presetId: proxy.id }, null, { ...manual, port: 1 }, { ...manual, port: 65535 }][pick() % 6];
+    loseReply = i % 7 === 0;
+    const result = await request(detail, value ? 'PUT' : 'DELETE', value ? { proxy: value } : undefined, loseReply ? 503 : 200);
+    const unknown = loseReply;
+    loseReply = false;
+    const expected = !value || unknown ? undefined : 'presetId' in value
+      ? { presetId: proxy.id, name: 'Lab' } : { host: value.host, port: value.port, hasCredentials: 'username' in value };
+    const basic = live ? { configured: true, protocol: live.protocol } : { configured: false };
+    const full = { ...basic, ...(expected && { selection: expected }) };
+    if (unknown) noLeaks(result);
+    else assert.deepEqual(result, full);
+    assert.deepEqual(await request(detail), full);
+    assert.deepEqual(await request(path + '/proxy'), basic);
+    const saved = (await db.query<{proxy_view: string | null}>('SELECT proxy_view FROM session_network WHERE session_id=$1', [session.id])).rows[0]!.proxy_view;
+    if (expected) {
+      assert.match(saved!, /^enc:v1:/);
+      assert.doesNotMatch(box.open(saved!), /test-login|never-echo-this|username|password/);
+    } else assert.equal(saved, null);
+  }
+  assert.deepEqual((await request(path + '/env')).env.networkConditions, { profile: 'edge' });
+  await request(detail, 'PUT', { proxy: endpoint });
+  live = manual;
+  assert.deepEqual(await request(detail), { configured: true, protocol: 'http' });
+  live = endpoint;
+  for (const sealed of ['enc:v1:bad', box.seal(JSON.stringify({ session: OTHER, protocol: live.protocol, selection: endpoint }))]) {
+    await db.query('UPDATE session_network SET proxy_view=$1 WHERE session_id=$2', [sealed, session.id]);
+    assert.deepEqual(await request(detail), { configured: true, protocol: 'socks5' });
+  }
+  await request(detail, 'DELETE');
   noLeaks(await request('!sessions'));
   noLeaks((await db.query('SELECT * FROM audit_events')).rows);
 });
@@ -156,6 +247,7 @@ test('queued credentials are sealed, bound to retries and erased on cancellation
     await db.query("UPDATE sessions SET state='running' WHERE id=$1", [id]);
     await request('!sessions/' + id, 'DELETE', { confirmId: id, dataAction: 'save' }, 202);
     await context.hub.releaseSession(id);
+    assert.equal((await db.query('SELECT session_id FROM session_network WHERE session_id=$1', [id])).rows.length, 0);
   }
   const [saved] = (await request()).devices;
   assert.equal(saved.proxyOnly, true);
@@ -260,6 +352,11 @@ test('queued launches use the edited endpoint, without redirecting already runni
   assert.equal(f.launches.length, 1);
   assert.deepEqual(f.launches[0]?.proxy, manual);
   assert.deepEqual(await resolveProxy(f.context, { presetId: proxy.id }), endpoint);
+  const id = (await f.db.query("UPDATE sessions SET state='running' RETURNING id")).rows[0]?.id;
+  f.context.hub.command = async () => ({ configured: true, ...manual });
+  const reply = await f.request('!sessions/' + id + '/proxy?details=1');
+  assert.deepEqual(reply, { configured: true, protocol: manual.protocol, selection: { presetId: proxy.id, name: 'Edited' } });
+  noLeaks(reply);
 });
 
 test('admin presets expose only public fields and removal never turns a queued launch into a direct launch', async t => {

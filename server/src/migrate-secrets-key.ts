@@ -30,13 +30,18 @@ export async function migrateSecretsKey(pool: Pool, newKey: string, previousKey?
     if (registry?.external_password) await client.query('UPDATE registry_settings SET external_password=$1, updated_at=now() WHERE id', [rewrap(registry.external_password)]);
     // Older databases may be rotated before upgrading the schema.
     const tables = (await client.query(`SELECT to_regclass('android_proxy_presets') AS android,
-      to_regclass('outbound_proxy_settings') AS outbound`)).rows[0];
+      to_regclass('session_network') AS network, to_regclass('outbound_proxy_settings') AS outbound`)).rows[0];
     if (tables.android) {
       await client.query('LOCK TABLE android_proxy_presets, queue_entries IN ACCESS EXCLUSIVE MODE');
       const presets = (await client.query('SELECT id,endpoint FROM android_proxy_presets')).rows;
       for (const row of presets) await client.query('UPDATE android_proxy_presets SET endpoint=$2 WHERE id=$1', [row.id, rewrap(row.endpoint)]);
       const queued = (await client.query('SELECT id,android_proxy_secret FROM queue_entries WHERE android_proxy_secret IS NOT NULL')).rows;
       for (const row of queued) await client.query('UPDATE queue_entries SET android_proxy_secret=$2 WHERE id=$1', [row.id, rewrap(row.android_proxy_secret)]);
+    }
+    if (tables.network) {
+      await client.query('LOCK TABLE session_network IN ACCESS EXCLUSIVE MODE');
+      const views = (await client.query('SELECT session_id,proxy_view FROM session_network WHERE proxy_view IS NOT NULL')).rows;
+      for (const row of views) await client.query('UPDATE session_network SET proxy_view=$2 WHERE session_id=$1', [row.session_id, rewrap(row.proxy_view)]);
     }
     if (tables.outbound) {
       const row = (await client.query('SELECT password FROM outbound_proxy_settings WHERE id FOR UPDATE')).rows[0];

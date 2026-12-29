@@ -1,6 +1,10 @@
 {
   "node.remove.unassign": "इस नोड से इमेज बनाने की ज़िम्मेदारी हटाएँ",
   "node.builder.unsupported": "यह नोड Android इमेज नहीं बना सकता।",
+  "androidProxy.editRoute": "प्रॉक्सी बदलें",
+  "androidProxy.reenter": "प्रमाणीकरण के साथ बदलाव लागू करने के लिए उपयोगकर्ता नाम और पासवर्ड दोबारा डालें।",
+  "androidProxy.networkDescription": "गति, विलंब और एमुलेटर का प्रॉक्सी",
+  "images.pendingRefresh": "नई इमेज अभी रजिस्ट्री में नहीं दिख रही है। कुछ सेकंड बाद सूची रीफ़्रेश करें।",
   "androidProxy.edit": "प्रॉक्सी “{name}” बदलें",
   "androidProxy.keepLogin": "मौजूदा उपयोगकर्ता नाम और पासवर्ड रखने के लिए दोनों फ़ील्ड खाली छोड़ें।",
   "androidProxy.newLogin": "पता या प्रोटोकॉल बदल गया है। उपयोगकर्ता नाम और पासवर्ड फिर से डालें या प्रमाणीकरण बंद करें।",

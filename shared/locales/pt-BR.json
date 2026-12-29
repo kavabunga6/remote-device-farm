@@ -1,6 +1,10 @@
 {
   "node.remove.unassign": "Desativar a criação de imagens neste nó",
   "node.builder.unsupported": "Este nó não pode criar imagens do Android.",
+  "androidProxy.editRoute": "Editar proxy",
+  "androidProxy.reenter": "Para aplicar as alterações com autenticação, insira o nome de usuário e a senha novamente.",
+  "androidProxy.networkDescription": "Velocidade, latência e proxy do emulador",
+  "images.pendingRefresh": "A nova imagem ainda não aparece no registro. Atualize a lista em alguns segundos.",
   "androidProxy.edit": "Editar o proxy “{name}”",
   "androidProxy.keepLogin": "Deixe os dois campos em branco para manter o usuário e a senha.",
   "androidProxy.newLogin": "O endereço ou protocolo mudou. Informe as credenciais novamente ou desative a autenticação.",

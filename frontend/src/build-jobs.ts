@@ -67,8 +67,38 @@ export function applyBuildUpdate(jobs: BuildJob[], update: BuildJob): BuildJob[]
   return jobs.map(job => job.id === update.id && activeBuild(job) ? update : job);
 }
 
-export function newlyRecordedBuild(previous: BuildSnapshot | null, next: BuildSnapshot) {
-  if (!previous || !next.builder || !next.recorded?.length) return false;
-  const known = new Set(previous.builder?.id === next.builder.id ? previous.recorded : []);
-  return next.recorded.some(id => !known.has(id));
+export type BuildPublication = { jobs: BuildJob[]; registered: boolean };
+
+// Inventory reads supersede each other. Keep all pending manifests and
+// the need to refresh profiles until one current read has finished.
+export function mergePublication(pending?: BuildPublication, next?: BuildPublication) {
+  if (!pending || !next) return pending ?? next;
+  const jobs = new Map([...pending.jobs, ...next.jobs].map(job => [job.digest || job.id, job]));
+  return { jobs: [...jobs.values()], registered: pending.registered || next.registered };
+}
+
+// A successful push changes the registry. The later server receipt changes the
+// catalog and profile links. Coalesce both events if they arrive in one poll.
+export function buildPublication(previous: BuildSnapshot | null, next: BuildSnapshot): BuildPublication | undefined {
+  if (!next.builder) return;
+  const prior = previous?.builder?.id === next.builder.id ? previous : null;
+  const done = new Set(prior?.jobs.filter(job => job.state === 'done').map(job => job.id));
+  const known = new Set(prior?.recorded);
+  const receipts = new Set(next.recorded);
+  const observed = Date.parse(next.observedAt);
+  const jobs = next.jobs.filter(job => {
+    if (job.state !== 'done') return false;
+    // The first status can arrive after a concurrent first inventory read.
+    // Avoid re-reading the whole repository for historical builds on every visit.
+    if (!previous) return !!job.finishedAt && Math.abs(observed - Date.parse(job.finishedAt)) <= 20_000;
+    return !done.has(job.id) || (receipts.has(job.id) && !known.has(job.id));
+  });
+  if (jobs.length) return { jobs, registered: jobs.some(job => receipts.has(job.id)) };
+}
+
+// The server reconciles a push every 15 seconds. Keep checking briefly after
+// the last active job leaves the queue, even when the initial snapshot was late.
+export function waitingForReceipt(snapshot: BuildSnapshot) {
+  const receipts = new Set(snapshot.recorded);
+  return snapshot.jobs.some(job => job.state === 'done' && !receipts.has(job.id));
 }

@@ -3,6 +3,7 @@ import { open, mkdir, unlink } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { DockerClient } from '../../agent/src/docker.mjs';
+import { BuildResourceGuard } from '../../agent/src/build-resource-guard.mjs';
 import { BoundedImageBuilder } from '../../agent/src/bounded-image-builder.mjs';
 import { parsePackage } from '../../agent/src/emulator-catalog.mjs';
 import { validateImage } from '../../agent/src/config.mjs';
@@ -25,7 +26,7 @@ try {
   const diskPath = process.env.AGENT_IMAGE_BUILD_DISK_PATH || info.DockerRootDir;
   if (typeof diskPath !== 'string' || !diskPath.startsWith('/')) throw new Error('build_metrics_unavailable');
   const agentId = 'cli-' + createHash('sha256').update(resolve('.')).digest('hex').slice(0, 16);
-  const builder = new BoundedImageBuilder({ docker, agentId, diskPath });
+  const builder = new BoundedImageBuilder({ docker, agentId, guard: () => new BuildResourceGuard({ path: diskPath }) });
   await builder.recover();
   const { tar } = await readImageContext();
   await builder.build(tag, target ? {} : { SYSTEM_IMAGE: systemImage }, { target: target || undefined, contextTar: tar, signal: controller.signal,

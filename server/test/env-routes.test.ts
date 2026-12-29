@@ -15,7 +15,7 @@ import { envParams, registerEnvRoutes } from '../src/routes/env-routes.js';
 
 const MIGRATIONS = ['001_init', '002_gpu_mode', '003_default_profile_resources', '004_guest_resources', '005_host_settings',
   '006_adb_port_access', '008_user_adb_keys', '009_uploaded_adb_public_keys', '010_user_settings_audit', '011_node_management',
-  '012_session_lifecycle', '016_env_tools'];
+  '012_session_lifecycle', '016_env_tools', '074_session_network'];
 const OWNER = '11111111-1111-4111-8111-111111111111';
 const STRANGER = '22222222-2222-4222-8222-222222222222';
 const ADMIN = '44444444-4444-4444-8444-444444444444';
@@ -37,6 +37,7 @@ test('env API: owner and admin operate, strangers get 404, audit event is writte
   let server: ReturnType<typeof createServer> | null = null;
   const commands: Array<{ action: string; params: Record<string, unknown> }> = [];
   let agentError: Error | null = null;
+  let networkReply: (() => Promise<Record<string, unknown>>) | undefined;
   try {
     for (const file of MIGRATIONS) await db.exec(await readFile(new URL(`../migrations/${file}.sql`, import.meta.url), 'utf8'));
     for (const [id, name, role] of [[OWNER, 'owner', 'user'], [STRANGER, 'stranger', 'user'], [ADMIN, 'root', 'admin']]) {
@@ -54,6 +55,7 @@ test('env API: owner and admin operate, strangers get 404, audit event is writte
     const hub = { hasAgent: () => true, command: async (_h: string, _s: string, action: string, params: Record<string, unknown>) => {
       commands.push({ action, params });
       if (agentError) throw agentError;
+      if (params.op === 'network' && networkReply) return networkReply();
       return params.op === 'read' ? { darkMode: 'no' } : { op: params.op, applied: true };
     } } as unknown as AgentHub;
     await db.exec('ALTER TABLE profiles ADD COLUMN IF NOT EXISTS device_type text');
@@ -119,6 +121,35 @@ test('env API: owner and admin operate, strangers get 404, audit event is writte
     // Admins may operate on any session; the actor is recorded.
     actor = ADMIN;
     assert.equal((await post(SESSION, { op: 'network', params: { profile: 'edge' } })).status, 200);
+    const readConditions = async () => {
+      const response = await fetch(`${base}/api/sessions/${SESSION}/env`);
+      return (await response.json() as { env: { networkConditions: unknown } }).env.networkConditions;
+    };
+    assert.deepEqual(await readConditions(), { profile: 'edge' });
+    agentError = new Error('agent offline');
+    assert.equal((await post(SESSION, { op: 'network', params: { profile: 'lte' } })).status, 503);
+    agentError = null;
+    assert.deepEqual(await readConditions(), { unknown: true });
+    for (const bad of [{}, { applied: false }]) {
+      networkReply = async () => bad;
+      assert.equal((await post(SESSION, { op: 'network', params: { profile: 'edge' } })).status, 502);
+      assert.deepEqual(await readConditions(), { unknown: true });
+    }
+    let started!: () => void, finish!: () => void;
+    const waiting = new Promise<void>(resolve => { started = resolve; });
+    const held = new Promise<void>(resolve => { finish = resolve; });
+    networkReply = async () => { started(); await held; return { applied: true }; };
+    const write = post(SESSION, { op: 'network', params: { profile: '3g' } });
+    await Promise.race([waiting, write.then(() => assert.fail('command not sent'))]);
+    try {
+      assert.equal((await post(SESSION, { op: 'network', params: { profile: 'full' } })).status, 409);
+      assert.deepEqual(await readConditions(), { unknown: true });
+    } finally { finish(); }
+    assert.equal((await write).status, 200);
+    assert.deepEqual(await readConditions(), { profile: '3g' });
+    networkReply = undefined;
+    assert.equal((await post(SESSION, { op: 'network', params: { speed: 'gprs', delay: 'edge' } })).status, 200);
+    assert.deepEqual(await readConditions(), { speed: 'gprs', delay: 'edge' });
     const adminAudit = await db.query("SELECT actor_username,detail FROM audit_events WHERE action='session.env_changed' ORDER BY id DESC LIMIT 1");
     assert.deepEqual(adminAudit.rows, [{ actor_username: 'root', detail: 'network' }]);
   } finally {

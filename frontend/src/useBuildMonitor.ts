@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
-import { activeBuild, validBuildSnapshot } from './build-jobs';
+import { activeBuild, validBuildSnapshot, waitingForReceipt } from './build-jobs';
 import { imagesApi, type BuildSnapshot } from './images-api';
 
 const activeInterval = 4000, idleInterval = 20_000;
@@ -24,6 +24,7 @@ export function useBuildMonitor(target: { builderId: string } | { refresh: numbe
     if (!watching) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    let receiptChecks = 0;
     const poll = async () => {
       const sentAtRevision = revision.current;
       let interval = activeInterval;
@@ -34,7 +35,13 @@ export function useBuildMonitor(target: { builderId: string } | { refresh: numbe
           if (!validBuildSnapshot(next, hostId)) throw Error('invalid_build_snapshot');
           confirmed();
           receive.current(next);
-          if (discoveryRefresh !== undefined && !next.jobs.some(activeBuild)) interval = idleInterval;
+          if (discoveryRefresh !== undefined) {
+            const running = next.jobs.some(activeBuild);
+            if (running || !waitingForReceipt(next)) receiptChecks = 0;
+            else receiptChecks++;
+            // An unimportable historical job must not keep an idle page polling rapidly.
+            if (!running && (!receiptChecks || receiptChecks > 5)) interval = idleInterval;
+          }
         }
       } catch {
         if (controller.signal.aborted) return;

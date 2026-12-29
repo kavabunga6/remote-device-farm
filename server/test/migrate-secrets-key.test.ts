@@ -28,8 +28,10 @@ test('offline key migration preserves profile and registry secrets and removes t
     await db.query('INSERT INTO profiles VALUES ($1,$2)', ['one', { TOKEN: oldBox.seal('sensitive-profile-value') }]);
     await db.query('UPDATE registry_settings SET external_password=$1', [oldBox.seal('sensitive-registry-value')]);
     await db.exec(`CREATE TABLE android_proxy_presets (id text PRIMARY KEY, endpoint text);
+      CREATE TABLE session_network (session_id text PRIMARY KEY, proxy_view text);
       CREATE TABLE queue_entries (id text PRIMARY KEY, android_proxy_secret text);
       CREATE TABLE outbound_proxy_settings (id boolean PRIMARY KEY, password text);`);
+    await db.query("INSERT INTO session_network VALUES ('a',$1),('b',NULL)", [oldBox.seal('selection')]);
     await db.query("INSERT INTO android_proxy_presets VALUES ('a',$1)", [oldBox.seal('preset')]);
     await db.query("INSERT INTO queue_entries VALUES ('b',$1)", [oldBox.seal('queued')]);
     await db.query("INSERT INTO outbound_proxy_settings VALUES (true,$1)", [oldBox.seal('outbound')]);
@@ -42,8 +44,9 @@ test('offline key migration preserves profile and registry secrets and removes t
     const registry = (await db.query<{ external_password: string }>('SELECT external_password FROM registry_settings')).rows[0]!;
     assert.equal(nextBox.open(registry.external_password), 'sensitive-registry-value');
     const proxies = await db.query<{ payload: string }>(`SELECT endpoint AS payload FROM android_proxy_presets
+      UNION ALL SELECT proxy_view FROM session_network WHERE proxy_view IS NOT NULL
       UNION ALL SELECT android_proxy_secret FROM queue_entries UNION ALL SELECT password FROM outbound_proxy_settings`);
-    assert.deepEqual(proxies.rows.map(row => nextBox.open(row.payload)).sort(), ['outbound', 'preset', 'queued']);
+    assert.deepEqual(proxies.rows.map(row => nextBox.open(row.payload)).sort(), ['outbound', 'preset', 'queued', 'selection']);
     assert.deepEqual((await db.query('SELECT name FROM app_secrets')).rows, [{ name: 'android-proxy-request-key' }]);
     const fresh = await proxyForQueue({ pool: { ...pool } as Pool, config: { secretsKey: nextKey } }, choice, 'retry');
     assert.ok(previous?.fingerprint);

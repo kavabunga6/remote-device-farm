@@ -146,6 +146,34 @@ test('a queued profile pins the preset, allows explicit direct access and never 
   assert.equal(f.launches[0]?.proxyOnly, true);
   assert.deepEqual(f.launches[0]?.proxy, endpoint);
   assert.doesNotMatch(JSON.stringify([accepted, (await db.query('SELECT * FROM sessions')).rows]), secrets);
+  await db.query("UPDATE sessions SET state='running' WHERE id=$1", [accepted.id]);
+  f.context.hub.command = async () => ({ configured: true, ...endpoint });
+  const reply = await request('!sessions/' + accepted.id + '/proxy?details=1');
+  assert.deepEqual(reply, { configured: true, protocol: endpoint.protocol, selection: { presetId: next.proxy.id, name: 'Lab' } });
+  assert.doesNotMatch(JSON.stringify(reply), secrets);
+});
+
+test('a direct launch inherits the profile selection even after the profile and proxy catalog change', async t => {
+  const f = await fixture();
+  t.after(() => f.close());
+  const { db, request } = f;
+  await db.query('UPDATE hosts SET metrics=$1', [supported]);
+  f.as(OWNER, 'admin');
+  const { proxy } = await request(presets, 'POST', { name: 'From profile', proxy: endpoint }, 201);
+  await request(admin, 'PATCH', { defaultNetwork: { presetId: proxy.id }, emulatorParams: '-netspeed 123:456 -netdelay 20' });
+  f.as(OWNER);
+  const { session } = await request('!sessions', 'POST', base, 202);
+  assert.deepEqual(f.launches[0]?.proxy, endpoint);
+  f.as(OWNER, 'admin');
+  await request(admin, 'PATCH', { defaultNetwork: 'direct', emulatorParams: '' });
+  await request(presets + '/' + proxy.id, 'DELETE');
+  f.as(OWNER);
+  await db.query("UPDATE sessions SET state='running' WHERE id=$1", [session.id]);
+  f.context.hub.command = async (_host, _id, action) => action === 'env' ? {} : { configured: true, ...endpoint };
+  const path = '!sessions/' + session.id;
+  assert.deepEqual((await request(path + '/env')).env.networkConditions, { speed: '123:456', delay: '20' });
+  assert.deepEqual(await request(path + '/proxy?details=1'),
+    { configured: true, protocol: 'http', selection: { name: 'From profile', presetId: proxy.id } });
 });
 
 test('a saved launch and a queued launch recheck permission to choose an upstream', async t => {

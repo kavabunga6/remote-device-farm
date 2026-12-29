@@ -1,7 +1,10 @@
 import { t } from './i18n';
 import { apiRequest, jsonBody } from './api';
 
+type NetworkConditions = { profile: string } | { speed: string; delay: string } | { unknown: true };
+
 export interface EnvState {
+  networkConditions?: NetworkConditions;
   proxy: { enabled: boolean; host: string; port: number } | null;
   darkMode: 'yes' | 'no' | 'auto' | null;
   fontScale: number | null;
@@ -26,15 +29,23 @@ export const applyEnv = (sessionId: string, op: EnvOp, params: Record<string, st
 
 export const PROXY_HOST_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/i;
 
-export const NETWORK_PRESETS: { id: string; label: string }[] = [
-  { id: 'full', get label() { return t('ui.2bf45ab33f8d'); } },
-  { id: 'lte', get label() { return t('ui.6e66e06c27e7'); } },
-  { id: '3g', get label() { return t('ui.0827bb6d51ef'); } },
-  { id: '3g-slow', get label() { return t('ui.d85e02c9c0f5'); } },
-  { id: 'edge', get label() { return t('ui.b5833faa1c49'); } },
-  { id: '2g', get label() { return t('ui.2dc5ad9961bc'); } },
-  { id: 'gsm', get label() { return t('ui.569a327df59b'); } },
+export const NETWORK_PRESETS: { id: string; speed: string; delay: string; label: string }[] = [
+  { id: 'full', speed: 'full', delay: 'none', get label() { return t('ui.2bf45ab33f8d'); } },
+  { id: 'lte', speed: 'lte', delay: 'none', get label() { return t('ui.6e66e06c27e7'); } },
+  { id: '3g', speed: 'hsdpa', delay: 'umts', get label() { return t('ui.0827bb6d51ef'); } },
+  { id: '3g-slow', speed: 'umts', delay: 'umts', get label() { return t('ui.d85e02c9c0f5'); } },
+  { id: 'edge', speed: 'edge', delay: 'edge', get label() { return t('ui.b5833faa1c49'); } },
+  { id: '2g', speed: 'gprs', delay: 'gprs', get label() { return t('ui.2dc5ad9961bc'); } },
+  { id: 'gsm', speed: 'gsm', delay: 'gprs', get label() { return t('ui.569a327df59b'); } },
 ];
+
+export function networkValue(current: NetworkConditions) {
+  if ('unknown' in current) return 'unknown';
+  if ('profile' in current) return current.profile === '4g' ? 'lte' : current.profile;
+  const { speed, delay } = current;
+  return NETWORK_PRESETS.find(p => p.speed === speed && p.delay === delay)?.id
+    ?? `-netspeed ${speed} · -netdelay ${delay}`;
+}
 
 export const CITIES: { id: string; label: string; lat: number; lon: number }[] = [
   { id: 'moscow', get label() { return t('ui.eb63f79a2297'); }, lat: 55.7558, lon: 37.6173 },

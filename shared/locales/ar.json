@@ -1,6 +1,10 @@
 {
   "node.remove.unassign": "إلغاء تعيين هذه العقدة لبناء الصور",
   "node.builder.unsupported": "لا تدعم هذه العقدة إنشاء صور Android.",
+  "androidProxy.editRoute": "تعديل الوكيل",
+  "androidProxy.reenter": "أعد إدخال اسم المستخدم وكلمة المرور لتطبيق التغييرات مع المصادقة.",
+  "androidProxy.networkDescription": "السرعة وزمن الاستجابة ووكيل المحاكي",
+  "images.pendingRefresh": "لم تظهر الصورة الجديدة في السجل بعد. حدِّث القائمة بعد بضع ثوانٍ.",
   "androidProxy.edit": "تعديل الوكيل «{name}»",
   "androidProxy.keepLogin": "اترك الحقلين فارغين للاحتفاظ باسم المستخدم وكلمة المرور.",
   "androidProxy.newLogin": "تغيّر العنوان أو البروتوكول. أدخل اسم المستخدم وكلمة المرور من جديد أو عطّل المصادقة.",

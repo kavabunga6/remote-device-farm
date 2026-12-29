@@ -22,7 +22,7 @@ df -h "$(docker info --format '{{.DockerRootDir}}')"
 ```
 
 - Look for the `/dev/kvm` character device and the server section of the Docker output. If KVM is missing, check virtualization in UEFI, the KVM modules and your hypervisor settings.
-- A catalog build needs at least 35 GiB free in Docker storage and 12 GiB of available memory. For new phone and tablet profiles, budget 4 CPUs and 6 GiB per slot in addition to the needs of other services. See [agent checks](agent.md) and [capacity testing](../validation/android-capacity.md).
+- For a catalog build, we recommend 35 GiB of free Docker storage and 12 GiB of available memory. For new phone and tablet profiles, budget 4 CPUs and 6 GiB per slot in addition to the needs of other services. See [agent checks](agent.md) and [capacity testing](../validation/android-capacity.md).
 - NVIDIA hardware is optional. First verify KVM and ADB with software graphics. Then [set up the GPU](agent.md) if you have one.
 
 ## 2. Get the code and create a configuration

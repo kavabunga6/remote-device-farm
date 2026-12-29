@@ -1,6 +1,10 @@
 {
   "node.remove.unassign": "Diesem Knoten die Aufgabe der Image-Erstellung entziehen",
   "node.builder.unsupported": "Dieser Knoten kann keine Android-Images erstellen.",
+  "androidProxy.editRoute": "Proxy bearbeiten",
+  "androidProxy.reenter": "Geben Sie Benutzername und Passwort erneut ein, um Änderungen mit Authentifizierung anzuwenden.",
+  "androidProxy.networkDescription": "Geschwindigkeit, Latenz und Emulator-Proxy",
+  "images.pendingRefresh": "Das neue Image ist noch nicht in der Registry sichtbar. Aktualisieren Sie die Liste in einigen Sekunden.",
   "androidProxy.edit": "Proxy „{name}“ bearbeiten",
   "androidProxy.keepLogin": "Lassen Sie beide Felder leer, um Benutzernamen und Passwort beizubehalten.",
   "androidProxy.newLogin": "Adresse oder Protokoll geändert. Geben Sie die Zugangsdaten erneut ein oder deaktivieren Sie die Authentifizierung.",

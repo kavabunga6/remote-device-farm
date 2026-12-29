@@ -1,6 +1,10 @@
 {
   "node.remove.unassign": "Dejar de usar este nodo para compilar imágenes",
   "node.builder.unsupported": "Este nodo no puede compilar imágenes de Android.",
+  "androidProxy.editRoute": "Editar proxy",
+  "androidProxy.reenter": "Para aplicar los cambios con autenticación, vuelve a introducir el usuario y la contraseña.",
+  "androidProxy.networkDescription": "Velocidad, latencia y proxy del emulador",
+  "images.pendingRefresh": "La nueva imagen aún no aparece en el registro. Actualiza la lista en unos segundos.",
   "androidProxy.edit": "Editar el proxy «{name}»",
   "androidProxy.keepLogin": "Deja ambos campos vacíos para conservar el usuario y la contraseña.",
   "androidProxy.newLogin": "Cambió la dirección o el protocolo. Vuelve a introducir las credenciales o desactiva la autenticación.",

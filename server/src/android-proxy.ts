@@ -65,10 +65,14 @@ export function readProxyEndpoint(box: SecretBox, sealed: unknown): AndroidProxy
 
 // Acquire the preset lock in the transaction which reserves the queue entry
 // or slot, after any external image probes and idempotent replay checks.
-async function endpoint(db: Pool | PoolClient, box: SecretBox, choice: ProxyChoice) {
-  if (!('presetId' in choice)) return choice;
-  const row = (await db.query('SELECT endpoint FROM android_proxy_presets WHERE id=$1 FOR SHARE', [choice.presetId])).rows[0];
-  return readProxyEndpoint(box, row?.endpoint);
+export async function selectedProxy(db: Pool | PoolClient, box: SecretBox, choice: ProxyChoice) {
+  if (!('presetId' in choice)) {
+    const { host, port, username } = choice;
+    return { proxy: choice, selection: { host, port, hasCredentials: !!username } };
+  }
+  const row = (await db.query('SELECT id,name,endpoint FROM android_proxy_presets WHERE id=$1 FOR SHARE', [choice.presetId])).rows[0];
+  const proxy = readProxyEndpoint(box, row?.endpoint);
+  return { proxy, selection: { presetId: String(row.id), name: String(row.name) } };
 }
 
 // Use the caller's connection while holding the profile lock. A second pool
@@ -76,20 +80,19 @@ async function endpoint(db: Pool | PoolClient, box: SecretBox, choice: ProxyChoi
 export async function profileProxy(client: PoolClient, config: ProxyContext['config'], presetId: string) {
   const box = await getSecretBox(client, config.secretsKey);
   const preset = { presetId };
-  const proxy = await endpoint(client, box, preset);
+  const { proxy } = await selectedProxy(client, box, preset);
   return { proxy, seal: () => box.seal(JSON.stringify(preset)) };
 }
 
 export async function prepareProxy({ pool, config }: ProxyContext, choice?: ProxyChoice, queued?: string) {
   if (!choice && queued === undefined) return undefined;
-  const box = await getSecretBox(pool, config.secretsKey);
-  const requested = queued === undefined ? parseProxyChoice(choice) : parseProxyChoice(open(box, queued));
-  return { choice: requested, resolve: (db: Pool | PoolClient) => endpoint(db, box, requested) };
+  if (queued === undefined) return parseProxyChoice(choice);
+  return parseProxyChoice(open(await getSecretBox(pool, config.secretsKey), queued));
 }
 
 export async function resolveProxy(context: ProxyContext, choice: ProxyChoice) {
   const box = await getSecretBox(context.pool, context.config.secretsKey);
-  return endpoint(context.pool, box, choice);
+  return (await selectedProxy(context.pool, box, choice)).proxy;
 }
 
 // Protect even a short password from offline guessing. This key is independent
@@ -115,6 +118,6 @@ export async function proxyForQueue(context: ProxyContext, choice?: ProxyChoice,
   return {
     sealed: box.seal(serialized),
     fingerprint: key ? await requestTag(context.pool, box, serialized) : undefined,
-    check: (client: PoolClient) => endpoint(client, box, choice),
+    check: (client: PoolClient) => selectedProxy(client, box, choice),
   };
 }

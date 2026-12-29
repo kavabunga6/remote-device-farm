@@ -22,7 +22,7 @@ async function setup(page: Page, jobs: BuildJob[], theme = 'light', fontScale = 
   await page.route('**/api/me/notifications', route => route.fulfill({ json: { notifications: [] } }));
   await page.route('**/api/admin/image-management/registry', async route => {
     mock.inventory++;
-    await route.continue();
+    await route.fallback();
   });
   await page.route(catalog, route => {
     mock.catalogs++;
@@ -75,6 +75,104 @@ test('active builds are independent of catalog, registry filters and tabs; compl
   expect(mock.inventory).toBe(before + 1);
   expect(mock.catalogs).toBe(0);
   expect(mock.logs).toBe(1);
+});
+
+const repository = 'registry.example.test/rdf-emulator';
+const digest = 'sha256:' + 'b'.repeat(64);
+const published = (): BuildJob => ({ ...running(), image: repository + ':auto', state: 'done', digest });
+const builtImage = (registered: boolean) => ({
+  digest, package: running().package, tags: ['auto'], sizeBytes: 2 * 1024 ** 3, blockers: [], known: registered,
+  uses: registered ? [
+    { kind: 'catalog', name: 'Auto', id: 'auto', image: repository + ':auto@' + digest },
+    { kind: 'profile', name: 'Test profile', id: 'test-profile', image: repository + '@' + digest },
+  ] : [],
+});
+const registryRoute = '**/api/admin/image-management/registry';
+
+test('Registry shows the pushed digest before registration and updates its profile without resetting filters', async ({ page }, info) => {
+  await page.clock.install();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  let pushed = false, registered = false;
+  const old = { ...builtImage(false), digest: 'sha256:' + 'a'.repeat(64), tags: ['old'] };
+  await page.route(registryRoute, route => route.fulfill({ json: { supported: true, repository, maintenance: false,
+    items: pushed ? [builtImage(registered), old] : [old] } }));
+  const { mock, list } = await setup(page, [running()], 'dark');
+  const table = page.locator('.image-inventory-table');
+  const search = page.locator('.image-search-field input');
+  await search.fill('Android');
+  await table.locator('tbody input[type=checkbox]').check();
+  const before = mock.inventory;
+  pushed = true;
+  mock.jobs = [published()];
+  await page.clock.runFor(4100);
+  await expect(list).toHaveCount(0);
+  const added = table.locator('tbody tr').filter({ has: page.locator('code[title="' + digest + '"]') });
+  await expect(added).toBeVisible();
+  await expect(added.locator('.is-current')).toHaveCount(0);
+  expect(mock.inventory).toBe(before + 1);
+  registered = true;
+  mock.recorded = ['active'];
+  await page.clock.runFor(4100);
+  await expect(added.locator('.is-current')).toBeVisible();
+  await expect(added.getByRole('link')).toHaveText('Test profile');
+  await expect(search).toHaveValue('Android');
+  await expect(table.locator('tbody input:checked')).toHaveCount(1);
+  await page.clock.runFor(20_100);
+  expect(mock.inventory).toBe(before + 2);
+  expect(mock.catalogs).toBe(0);
+  await page.screenshot({path: info.outputPath('published-registry.png')});
+});
+
+test('Registry recovers from a transient failure and a stale read when the catalog closes after publication', async ({ page }) => {
+  await page.clock.install();
+  let publishedReads = 0, pushed = false;
+  await page.route(registryRoute, route => {
+    if (pushed && ++publishedReads === 1) return route.fulfill({ status: 503, json: { error: 'unavailable' } });
+    return route.fulfill({ json: { supported: true, repository, maintenance: false,
+      items: publishedReads >= 3 ? [builtImage(true)] : [] } });
+  });
+  const { mock } = await setup(page, [running()]);
+  await page.getByRole('button', { name: 'Каталог образов', exact: true }).click();
+  const dialog = page.locator('.modal.emulator-catalog');
+  await expect(dialog.locator('.emulator-catalog-body')).toHaveAttribute('aria-busy', 'false');
+  pushed = true;
+  mock.jobs = [published()];
+  mock.recorded = ['active'];
+  await dialog.locator('.emulator-catalog-footer button.outline').click();
+  await expect.poll(() => publishedReads).toBe(1);
+  await expect.poll(async () => { await page.clock.runFor(500); return publishedReads; }).toBe(3);
+  await expect(page.locator('.image-inventory-table .is-current')).toBeVisible();
+  await expect(page.locator('.image-management [role=alert]')).toHaveCount(0);
+  await page.clock.runFor(20_100);
+  expect(publishedReads).toBe(3);
+});
+
+test('a concurrent refresh carries the pending digest until Registry serves it', async ({ page }) => {
+  await page.clock.install();
+  let publishedReads = 0, pushed = false;
+  await page.route(registryRoute, route => {
+    if (pushed) ++publishedReads;
+    return route.fulfill({ json: { supported: true, repository, maintenance: false,
+      items: publishedReads >= 5 ? [builtImage(true)] : [] } });
+  });
+  const { mock, list } = await setup(page, [running()]);
+  const refresh = page.locator('.image-refresh');
+  await expect(refresh).toBeEnabled();
+  pushed = true;
+  mock.jobs = [published()];
+  mock.recorded = ['active'];
+  await page.clock.runFor(4100);
+  await expect(list).toHaveCount(0);
+  await expect.poll(() => publishedReads).toBe(1);
+  await refresh.click();
+  await expect.poll(async () => {
+    await page.clock.runFor(1100);
+    return publishedReads;
+  }, { intervals: [100], timeout: 8000 }).toBe(5);
+  await expect(page.locator('.image-inventory-table .is-current')).toBeVisible();
+  await expect(page.locator('.image-management [role=alert]')).toHaveCount(0);
+  await page.clock.runFor(21_000);
+  expect(publishedReads).toBe(5);
 });
 
 test('idle page discovers work after closing the catalog, on refresh and in the background', async ({ page }) => {

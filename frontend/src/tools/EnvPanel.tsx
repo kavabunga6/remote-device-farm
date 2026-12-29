@@ -1,7 +1,8 @@
 import { TranslatedText } from '../TranslatedText';
 import { localizeText, t } from '../i18n';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CITIES, NETWORK_PRESETS, PACKAGE_RE, PROXY_HOST_RE, getTimeZones, applyEnv, loadEnv } from '../env-api';
+import { SessionProxyStatus } from '../SessionProxyStatus';
+import { CITIES, NETWORK_PRESETS, networkValue, PACKAGE_RE, PROXY_HOST_RE, getTimeZones, applyEnv, loadEnv } from '../env-api';
 import type { EnvOp, EnvState } from '../env-api';
 import { Icon } from '../icons';
 import '../Env.css';
@@ -23,8 +24,8 @@ const ERROR_TITLES: Record<EnvOp, string> = {
 };
 
 // Device environment: network conditions, location, appearance, device state, links, app helpers.
-export function EnvPanel({ sessionId, proxyOnly, onOpenProxy, active, running, readForViewer = false, onShowTouchesChange, nativeTouches = false, panelId }: {
-  proxyOnly?: boolean; onOpenProxy?: () => void;
+export function EnvPanel({ sessionId, proxyOnly, onOpenProxy, proxyDialogOpen, proxyState, active, running, readForViewer = false, onShowTouchesChange, nativeTouches = false, panelId }: {
+  proxyOnly?: boolean; onOpenProxy?: () => void; proxyDialogOpen?: boolean; proxyState?: string;
   sessionId: string; active: boolean; running: boolean; readForViewer?: boolean; onShowTouchesChange?: (enabled: boolean) => void; nativeTouches?: boolean; panelId?: string;
 }) {
   const { notify, notifyError } = useNotifications();
@@ -33,7 +34,12 @@ export function EnvPanel({ sessionId, proxyOnly, onOpenProxy, active, running, r
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState<Record<string, Status>>({});
   const [network, setNetwork] = useState<string | null>(null);
-  const [networkDraft, setNetworkDraft] = useState('full');
+  const conditionsRevision = useRef(0);
+  const [networkOpen, setNetworkOpen] = useState(false);
+  const [proxyRevision, setProxyRevision] = useState(0);
+  const [networkEdit, setNetworkEdit] = useState<string | null>(null);
+  const networkDraft = networkEdit ?? network ?? 'full';
+  const networkPreset = NETWORK_PRESETS.find(p => p.id === networkDraft);
   const [proxyHost, setProxyHost] = useState('');
   const [proxyPort, setProxyPort] = useState('8080');
   const [place, setPlace] = useState<string | null>(null);
@@ -54,6 +60,8 @@ export function EnvPanel({ sessionId, proxyOnly, onOpenProxy, active, running, r
   useEffect(() => {
     activeSession.current = sessionId;
     setEnv(null);
+    setNetwork(null);
+    setNetworkEdit(null);
     setStatus({});
     return () => { activeSession.current = null; readVersion.current++; loaded.current = null; };
   }, [sessionId]);
@@ -61,6 +69,7 @@ export function EnvPanel({ sessionId, proxyOnly, onOpenProxy, active, running, r
   const refresh = useCallback(async (reportError = active) => {
     if (activeSession.current !== sessionId) return null;
     const version = ++readVersion.current;
+    const revision = conditionsRevision.current;
     setLoading(true);
     try {
       const next = await loadEnv(sessionId);
@@ -70,6 +79,7 @@ export function EnvPanel({ sessionId, proxyOnly, onOpenProxy, active, running, r
       loadedSession.current = sessionId;
       loaded.current = sessionId;
       setEnv(next);
+      if (next.networkConditions && conditionsRevision.current === revision) setNetwork(networkValue(next.networkConditions));
       setProxyHost(next.proxy?.host ?? '');
       setProxyPort(next.proxy?.enabled ? String(next.proxy.port) : '8080');
       setLoadError('');
@@ -124,6 +134,11 @@ export function EnvPanel({ sessionId, proxyOnly, onOpenProxy, active, running, r
     } catch (error) {
       if (activeSession.current !== sessionId) return;
       setStatus(s => ({ ...s, [key]: undefined }));
+      if (op === 'network') {
+        conditionsRevision.current++;
+        setNetwork('unknown');
+        setNetworkEdit(null);
+      }
       notifyError(ERROR_TITLES[op], error);
     }
   };
@@ -158,7 +173,7 @@ export function EnvPanel({ sessionId, proxyOnly, onOpenProxy, active, running, r
   return <div className="env-panel" id={panelId} role={panelId ? 'tabpanel' : undefined} aria-labelledby={panelId ? 'tool-tab-env' : undefined} hidden={!active}>
     <header className="env-head">
       <h2>{t('ui.d606a9df2b84')}</h2>
-      <button type="button" className="button outline small" onClick={() => void refresh(true)} disabled={off || loading}><Icon name="refresh" size={16} />{loading ? t('ui.351273476c20') : t('ui.603e460bf59c')}</button>
+      <button type="button" className="button outline small" onClick={() => { setProxyRevision(n => n + 1); void refresh(true); }} disabled={off || loading}><Icon name="refresh" size={16} />{loading ? t('ui.351273476c20') : t('ui.603e460bf59c')}</button>
       <p>{t('ui.ad4afc27d623')}</p>
     </header>
     {off && <p className="env-note">{t('ui.0d5380a4cdb5')}</p>}
@@ -258,31 +273,27 @@ export function EnvPanel({ sessionId, proxyOnly, onOpenProxy, active, running, r
         </div>
       </EnvironmentSection>
 
-      <EnvironmentSection title={t('ui.8006cb7a4968')} description={t('ui.e5df65da8950')} icon="wifi" tone="connection"
+      <EnvironmentSection title={t('ui.8006cb7a4968')} description={t(proxyOnly ? 'androidProxy.networkDescription' : 'ui.e5df65da8950')} icon="wifi" tone="connection" onOpenChange={setNetworkOpen}
         badge={network ? NETWORK_PRESETS.find(p => p.id === network)?.label ?? t('ui.c89c773e603d') : undefined} pending={(status.network ?? status.proxy)?.text}>
         <div className="env-group">
           <h3>{t('environment.networkConditions')}</h3>
           <form className="env-row env-select-row" onSubmit={event => {
             event.preventDefault();
-            if (off || busy('network')) return;
-            const preset = NETWORK_PRESETS.find(p => p.id === networkDraft)!;
-            void run('network', 'network', { profile: preset.id }, t('copy.EnvPanel.052eb957', { p0: preset.label }), { reload: false, onOk: () => setNetwork(preset.id) });
+            if (off || busy('network') || !networkPreset || network === networkDraft) return;
+            void run('network', 'network', { profile: networkPreset.id }, t('copy.EnvPanel.052eb957', { p0: networkPreset.label }),
+              { reload: false, onOk: () => { conditionsRevision.current++; setNetwork(networkPreset.id); setNetworkEdit(null); } });
           }}>
-            <label>{t('ui.0021f16647e7')}<select value={networkDraft} disabled={off || busy('network')} onChange={event => setNetworkDraft(event.target.value)}>
+            <label>{t('ui.0021f16647e7')}<select value={networkDraft} disabled={off || busy('network')} onChange={event => setNetworkEdit(event.target.value)}>
+              {!networkPreset && <option disabled value={networkDraft}>{networkDraft === 'unknown' ? t('ui.6d8e839d9f67') : networkDraft}</option>}
               {NETWORK_PRESETS.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
             </select></label>
-            <button type="submit" className="button primary small" disabled={off || busy('network') || network === networkDraft}>{t('ui.e15f960d93eb')}</button>
+            <button type="submit" className="button primary small" disabled={off || busy('network') || !networkPreset || network === networkDraft}>{t('ui.e15f960d93eb')}</button>
           </form>
           <p className="env-hint">{t('ui.ebcf7730487a')}</p>
         </div>
-        {proxyOnly ? <section className="env-group env-proxy" aria-labelledby="env-proxy-title">
-          <h3 id="env-proxy-title">{t('androidProxy.only')}</h3>
-          <p className="env-hint">{t('androidProxy.changeHelp')}</p>
-          <div className="env-proxy-actions">
-            <button type="button" className="button outline small" aria-haspopup="dialog"
-              disabled={!onOpenProxy} onClick={onOpenProxy}>{t('androidProxy.title')}</button>
-          </div>
-        </section> : <section className="env-group env-proxy" aria-labelledby="env-proxy-title">
+        {proxyOnly ? <SessionProxyStatus key={sessionId + ':' + proxyRevision + ':' + proxyState}
+          sessionId={sessionId} active={active && running && networkOpen && !proxyDialogOpen} onEdit={onOpenProxy}/>
+        : <section className="env-group env-proxy" aria-labelledby="env-proxy-title">
           <div className="env-proxy-heading"><h3 id="env-proxy-title">{t('ui.101dbc6ce5fb')}</h3>
             <p className="env-hint">{t('ui.3363378664d9')}</p>
           </div>

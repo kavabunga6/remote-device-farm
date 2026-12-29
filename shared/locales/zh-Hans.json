@@ -1,6 +1,10 @@
 {
   "node.remove.unassign": "取消此节点的镜像构建任务分配",
   "node.builder.unsupported": "此节点不支持构建 Android 镜像。",
+  "androidProxy.editRoute": "编辑代理",
+  "androidProxy.reenter": "如需使用身份验证应用更改，请重新输入用户名和密码。",
+  "androidProxy.networkDescription": "速度、延迟和模拟器代理",
+  "images.pendingRefresh": "新镜像尚未出现在镜像仓库中。请在几秒后刷新列表。",
   "androidProxy.edit": "编辑代理“{name}”",
   "androidProxy.keepLogin": "将两项都留空，即可保留原有的用户名和密码。",
   "androidProxy.newLogin": "地址或协议已更改。请重新输入用户名和密码，或关闭身份验证。",

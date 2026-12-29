@@ -26,7 +26,6 @@ export function loadControlConfig(env = process.env) {
     networkProxyImage: env.RDF_NETWORK_PROXY_IMAGE || undefined,
     dockerSocket: env.DOCKER_SOCKET || '/var/run/docker.sock',
     imageBuildStateDir: env.AGENT_IMAGE_BUILD_STATE_DIR || '/var/lib/rdf-image-builds',
-    imageBuildDiskPath: env.AGENT_IMAGE_BUILD_DISK_PATH || '/',
     allowedPrefixes: (env.AGENT_ALLOWED_IMAGE_PREFIXES || '').split(',').map((x) => x.trim()).filter(Boolean),
     trustedPrefixes: [farmRegistryPrefix(agentBrokerUrl(env))].filter(Boolean),
     nvidiaXorgModuleDir: validateNvidiaXorgModuleDir(env.AGENT_NVIDIA_XORG_MODULE_DIR),

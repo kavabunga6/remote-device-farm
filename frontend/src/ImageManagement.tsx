@@ -8,6 +8,8 @@ import { AdminSearch } from './AdminSearch';
 import { ActivityIndicator } from './ActivityIndicator';
 import { EmulatorCatalogDialog } from './EmulatorCatalogDialog';
 import { ImageBuildList } from './ImageBuildList';
+import { missingManifest, registryAfterBuild } from './build-registry';
+import { mergePublication, type BuildPublication } from './build-jobs';
 import { ImageRollbackDialog } from './ImageRollbackDialog';
 import { ImageInventorySummary } from './ImageInventorySummary';
 import { HeadingSlot } from './HeadingSlot';
@@ -35,6 +37,9 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [buildRefresh, setBuildRefresh] = useState(0);
   const inventoryRevision = useRef(0);
+  const pending = useRef<BuildPublication | undefined>(undefined);
+  const buildRead = useRef<AbortController | null>(null);
+  useEffect(() => () => buildRead.current?.abort(), []);
   const [tab, setTab] = useState<'registry' | 'cache' | 'policy' | 'history'>('registry');
   const [registry, setRegistry] = useState<RegistryInventory | null>(null);
   const [cache, setCache] = useState<ManagedImage[]>([]), [policy, setPolicy] = useState<CleanupPolicy | null>(null), [jobs, setJobs] = useState<CleanupJob[]>([]);
@@ -48,13 +53,22 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
   const close = () => { if (!busy) setPlans(null); }, dialog = useAdminDialog(Boolean(plans), busy, close);
   const active = jobs.some(job => ['queued', 'running'].includes(job.state)) || Boolean(registry?.maintenance);
   useEffect(() => { setHostId(current => cacheHosts.some(host => host.id === current) ? current : cacheHosts[0]?.id ?? ''); }, [cacheHosts]);
-  const reload = async (signal?: AbortSignal) => {
+  const reload = async (signal?: AbortSignal, publication?: BuildPublication) => {
     // Cleanup polling, a published build and a node change can overlap.
     const revision = ++inventoryRevision.current;
+    buildRead.current?.abort();
+    const awaiting = pending.current = mergePublication(pending.current, publication);
+    const controller = buildRead.current = awaiting ? new AbortController() : null;
+    const inventory = controller && awaiting ? registryAfterBuild(awaiting.jobs, controller.signal) : api.registry(signal);
     setError('');
-    const results = await Promise.allSettled([api.registry(signal), api.policy(signal), api.jobs(signal), tab === 'cache' && hostId ? api.cache(hostId, signal) : Promise.resolve(null)]);
-    if (signal?.aborted || revision !== inventoryRevision.current) return;
-    if (results[0].status === 'fulfilled') setRegistry(results[0].value);
+    const results = await Promise.allSettled([inventory, api.policy(signal), api.jobs(signal), tab === 'cache' && hostId ? api.cache(hostId, signal) : Promise.resolve(null)]);
+    if (signal?.aborted || controller?.signal.aborted || revision !== inventoryRevision.current) return;
+    pending.current = undefined;
+    buildRead.current = null;
+    if (results[0].status === 'fulfilled') {
+      setRegistry(results[0].value);
+      if (awaiting && missingManifest(results[0].value, awaiting.jobs)) setError(t('images.pendingRefresh'));
+    }
     if (results[1].status === 'fulfilled') {
       const next = results[1].value.policy;
       setPolicy(current => !current || policySignature(current) === policySignature(savedPolicy) ? next : current); setSavedPolicy(next);
@@ -65,6 +79,7 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
     const failed = results.find(result => result.status === 'rejected');
     if (failed?.status === 'rejected') setError(failed.reason instanceof Error ? failed.reason.message : t('images.error.unavailable'));
     setLoading(false);
+    if (awaiting?.registered) onChanged();
   };
   useEffect(() => { const controller = new AbortController(); setLoading(true); setSelected([]); void reload(controller.signal); return () => controller.abort(); }, [tab, hostId]);
   useEffect(() => {
@@ -171,7 +186,9 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
       </details>}
     </div>
     {can('images.view') && <ImageBuildList paused={catalogOpen} refresh={buildRefresh}
-      onPublished={() => { void reload(); onChanged(); }}/>}
+      onPublished={publication => {
+        if (tab === 'registry' || publication.registered) void reload(undefined, publication);
+      }}/>}
     {(active || busy) && <div className="image-process" role="status"><ActivityIndicator />{busy ? t('images.working') : t('images.active')}</div>}
     {error && <div className="inline-error" role="alert">{localizeText(error)}</div>}
     {loading ? <div className="image-loading" role="status"><ActivityIndicator />{t('images.loading')}</div> : <>

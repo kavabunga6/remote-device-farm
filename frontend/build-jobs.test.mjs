@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const result = await build({ entryPoints: [fileURLToPath(new URL('./src/build-jobs.ts', import.meta.url))],
   bundle: true, write: false, format: 'esm', platform: 'node' });
-const { activeBuild, canCancelBuild, catalogBuild, buildQueue, applyBuildUpdate, newlyRecordedBuild, validBuildSnapshot } =
+const { activeBuild, canCancelBuild, catalogBuild, buildQueue, applyBuildUpdate, buildPublication, mergePublication, waitingForReceipt, validBuildSnapshot } =
   await import('data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].contents).toString('base64'));
 
 const job = (id, state) => Object.freeze({ id: String(id), package: 'image-' + (id % 3), state });
@@ -54,13 +54,17 @@ test('generated starts, cancellations, completions and late replies preserve FIF
         if (!terminal.includes(current.state)) model.set(current.id, update);
         const previous = snapshot(before);
         const pushed = snapshot(jobs);
-        assert.equal(newlyRecordedBuild(previous, pushed), false);
+        const event = buildPublication(previous, pushed);
+        assert.equal(event?.registered ?? false, false);
         if (update.state === 'done') {
+          assert.deepEqual(event, { jobs: [update], registered: false });
+          assert.equal(waitingForReceipt(pushed), true);
           const recorded = snapshot(jobs, [update.id]);
-          assert.equal(newlyRecordedBuild(pushed, recorded), true);
-          assert.equal(newlyRecordedBuild(recorded, recorded), false);
-          assert.equal(newlyRecordedBuild(recorded, snapshot(jobs, [update.id], 'node-2')), true);
-        }
+          assert.deepEqual(buildPublication(pushed, recorded), { jobs: [update], registered: true });
+          assert.deepEqual(buildPublication(previous, recorded), { jobs: [update], registered: true });
+          assert.equal(buildPublication(recorded, recorded), undefined);
+          assert.equal(buildPublication(recorded, snapshot(jobs, [update.id], 'node-2'))?.registered, true);
+        } else assert.equal(event, undefined);
       }
       const expected = [...model.values()].filter(item => !terminal.includes(item.state));
       const queued = expected.filter(item => item.state === 'queued');
@@ -73,6 +77,42 @@ test('generated starts, cancellations, completions and late replies preserve FIF
         assert.equal(canCancelBuild(item), !terminal.includes(item.state) && item.state !== 'cancelling');
       }
     }
+  }
+});
+
+test('a batch of pushes and late receipts invalidates once per transition, never from historical jobs', () => {
+  for (const size of [0, 1, 2, 31, 32, 33, 50]) {
+    const active = Array.from({ length: size }, (_, i) => job(i, 'pushing'));
+    const complete = active.map(({ id }) => job(id, 'done'));
+    const failed = [job('failed', 'failed'), job('cancelled', 'cancelled')];
+    const before = snapshot([...failed, ...active]);
+    const after = snapshot([...complete, ...failed], complete.map(row => row.id));
+    assert.equal(buildPublication(null, after), undefined);
+    assert.equal(buildPublication(after, snapshot([...after.jobs].reverse(), after.recorded)), undefined);
+    assert.equal(waitingForReceipt(after), false);
+    for (let split = 0; split <= size; split++) {
+      const current = snapshot([...failed, ...complete], after.recorded.slice(0, split));
+      assert.equal(waitingForReceipt(current), split < size);
+      assert.deepEqual(buildPublication(before, current), size ? { jobs: complete, registered: split > 0 } : undefined);
+      assert.deepEqual(buildPublication(current, after), split < size ? { jobs: complete.slice(split), registered: true } : undefined);
+    }
+  }
+});
+
+test('an inventory refresh retains pending manifests across supersession and filters historical completions', () => {
+  const now = Date.parse('2026-01-01T10:00:00Z');
+  for (const age of [0, 1, 19999, 20000, 20001, 86400000]) {
+    const recent = { ...job(1, 'done'), finishedAt: new Date(now - age).toISOString() };
+    const next = { ...snapshot([recent], [recent.id]), observedAt: new Date(now).toISOString() };
+    assert.equal(buildPublication(null, next)?.registered, age <= 20000 ? true : undefined);
+    assert.equal(buildPublication(next, next), undefined);
+  }
+  let pending;
+  for (let i = 0; i < 100; i++) {
+    pending = mergePublication(pending, { jobs: [{ ...job(i, 'done'), digest: 'digest-' + (i % 6) }], registered: i === 1 });
+    assert.equal(pending.registered, i >= 1);
+    assert.equal(pending.jobs.length, Math.min(i + 1, 6));
+    assert.deepEqual(mergePublication(pending, undefined), pending);
   }
 });
 

@@ -212,10 +212,10 @@ export function SessionView({ sessionId, initialSession, user, profiles, onBack,
     renderTools={(tools, actions) => session && <AndroidSessionTools tools={tools} workspace={workspace} session={session} user={user}
       sessionConsole={sessionConsole} uploading={uploading.length > 0} chooseDeviceFiles={chooseDeviceFiles}
       canReadEnvironment={canReadEnvironment} nativeTouches={stream.nativeTouches} onShowTouchesChange={onShowTouchesChange}
-      onOpenProxy={openProxy} onOpenApps={() => actions.openTool('apps')}
+      onOpenProxy={openProxy} proxyDialogOpen={proxySession === sessionId} onOpenApps={() => actions.openTool('apps')}
       onOpenAdb={() => { actions.revealDevice(); adbControlRef.current?.open(); }} />}
   />
   {canEditProxy && isRunning && proxySession === sessionId &&
-    <SessionProxyDialog sessionId={sessionId} onClose={() => setProxySession(null)} onChanged={() => void refresh()}/>}
+    <SessionProxyDialog key={sessionId} sessionId={sessionId} onClose={() => setProxySession(null)} onChanged={() => void refresh()}/>}
   </>;
 }

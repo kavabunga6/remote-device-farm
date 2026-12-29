@@ -93,15 +93,19 @@ export function ProfileNetworkField({ value, onChange }: { value: ProfileNetwork
   </>;
 }
 
-export function ProxySelector({ offline = false, ...props }: Props & { offline?: boolean }) {
+export function ProxySelector({ offline = false, current, ...props }: Props & {
+  offline?: boolean; current?: ProxyPreset; authHint?: string;
+}) {
   const { value, disabled, onChange } = props;
   const { presets, failed, loading, reload } = useProxyPresets(proxyApi.list);
+  // A preset may have been renamed or removed since this session started.
+  const options = current ? [current, ...presets.filter(item => item.id !== current.id)] : presets;
   return <div className="android-proxy-fields">
     <label><span>{t('networkInspector.proxyShort')}</span>
       <select value={value.source} disabled={disabled} onChange={event => onChange(blankProxy(event.target.value))}>
         {offline && <option value="offline">{t('androidProxy.offline')}</option>}
         <option value="manual">{t('androidProxy.manual')}</option>
-        <PresetOptions presets={presets} loading={loading} source={value.source}/>
+        <PresetOptions presets={options} loading={loading} source={value.source}/>
       </select>
     </label>
     {failed && <div role="alert">{t('androidProxy.listError')} <button type="button" className="text-button" onClick={reload}>{t('ui.5189135a6110')}</button></div>}

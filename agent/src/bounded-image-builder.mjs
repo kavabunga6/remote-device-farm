@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { tarArchive } from './tar-archive.mjs';
 import { parseDockerStream } from './emu-console.mjs';
-import { BuildResourceError, BuildResourceGuard } from './build-resource-guard.mjs';
+import { AgentBuildGuard, BuildResourceError } from './build-resource-guard.mjs';
 
 // Fixed Dockerfile context only. The worker has no Docker socket, host namespaces, published ports or host binds.
 export const BUILDKIT_IMAGE = 'moby/buildkit:v0.34.0@sha256:b059f8d7226d0b326bc871af489a5dddf65e36af4d20d14251b072974d9ee87c';
@@ -43,9 +43,9 @@ export function buildLogLines(previous, current) {
 }
 
 export class BoundedImageBuilder {
-  constructor({ docker, agentId, stateDir, diskPath = '/', guard = () => new BuildResourceGuard({ path: diskPath }), image = BUILDKIT_IMAGE, cpu = 4, memory = 6 * 1024 ** 3, readTrust = readProxyTrust }) {
+  constructor({ docker, agentId, stateDir, guard = () => new AgentBuildGuard(), image = BUILDKIT_IMAGE, cpu = 4, memory = 6 * 1024 ** 3, readTrust = readProxyTrust }) {
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(agentId)) throw new Error(diagnostic('bounded-image-builder.d748efa9df'));
-    Object.assign(this, { docker, agentId, stateDir, diskPath, guard, image, cpu, memory, readTrust });
+    Object.assign(this, { docker, agentId, stateDir, guard, image, cpu, memory, readTrust });
     this.active = null; this.cleanupBlocked = false;
   }
   labels(identity) { return { [managed]: 'true', [agent]: this.agentId, [role]: 'image-builder', [owner]: identity }; }

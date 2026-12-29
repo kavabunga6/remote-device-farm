@@ -1,6 +1,6 @@
 import { imageDisplay } from './registry-images';
-import { useMemo, useRef, useState } from 'react';
-import { applyBuildUpdate, buildQueue, newlyRecordedBuild } from './build-jobs';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { applyBuildUpdate, buildPublication, buildQueue, type BuildPublication } from './build-jobs';
 import { BuildCancelButton, BuildConnectionWarning, BuildProgress, BuildStatus } from './BuildJobControls';
 import { BuildJobDetails } from './BuildJobDetails';
 import { Icon } from './icons';
@@ -11,15 +11,23 @@ import { useBuildMonitor } from './useBuildMonitor';
 import './ImageBuildList.css';
 
 export function ImageBuildList({ paused, refresh, onPublished }: {
-  paused: boolean; refresh: number; onPublished: () => void;
+  paused: boolean; refresh: number; onPublished: (publication: BuildPublication) => void;
 }) {
   const [snapshot, setSnapshot] = useState<BuildSnapshot | null>(null);
   const builder = snapshot?.builder;
   const [expanded, setExpanded] = useState<string | null>(null);
   const revision = useRef(0);
+  // Only successful polls advance this baseline. A cancellation response can
+  // race with a completed push, and opening the catalog can abort the first GET.
+  const observed = useRef<BuildSnapshot | null>(null);
+  useEffect(() => {
+    if (paused) observed.current ??= { builder: null, jobs: [], recorded: [], observedAt: '' };
+  }, [paused]);
   const queue = useMemo(() => buildQueue(snapshot?.jobs ?? []), [snapshot]);
   const monitor = useBuildMonitor(paused ? undefined : { refresh }, queue.jobs.length > 0, revision, next => {
-    if (newlyRecordedBuild(snapshot, next)) onPublished();
+    const publication = buildPublication(observed.current, next);
+    observed.current = next;
+    if (publication) onPublished(publication);
     if (builder?.id !== next.builder?.id) setExpanded(null);
     setSnapshot(next);
   });

@@ -1,6 +1,10 @@
 {
   "node.remove.unassign": "اس نوڈ سے امیج بنانے کی ذمہ داری ہٹا دیں",
   "node.builder.unsupported": "یہ نوڈ Android امیجز نہیں بنا سکتا۔",
+  "androidProxy.editRoute": "پراکسی میں ترمیم کریں",
+  "androidProxy.reenter": "تصدیق کے ساتھ تبدیلیاں لاگو کرنے کے لیے صارف نام اور پاس ورڈ دوبارہ درج کریں۔",
+  "androidProxy.networkDescription": "رفتار، تاخیر اور ایمولیٹر کی پراکسی",
+  "images.pendingRefresh": "نئی امیج ابھی رجسٹری میں نظر نہیں آ رہی۔ چند سیکنڈ بعد فہرست ریفریش کریں۔",
   "androidProxy.edit": "پراکسی «{name}» میں ترمیم کریں",
   "androidProxy.keepLogin": "موجودہ صارف نام اور پاس ورڈ رکھنے کے لیے دونوں خانے خالی چھوڑیں۔",
   "androidProxy.newLogin": "پتہ یا پروٹوکول بدل گیا ہے۔ صارف نام اور پاس ورڈ دوبارہ درج کریں یا توثیق بند کریں۔",

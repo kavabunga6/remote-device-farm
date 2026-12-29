@@ -25,9 +25,9 @@ Budget CPU and memory for the chosen profiles and the host itself. Start with on
 
 ## Prepare a build node
 
-A catalog build needs at least 35 GiB of free disk space and 12 GiB of available RAM. The builder is capped at 4 CPUs and 6 GiB. Every five seconds the agent checks host resources and stops the build if capacity runs low. See [build limits, cache and Docker requirements](../../../deploy/emulator/README.md). Running a prebuilt image does not require the extra build reserve.
+For catalog builds, we recommend 35 GiB of free Docker storage and 12 GiB of available memory. The agent can prepare catalog tools and build images with less space or memory, including when disk I/O pressure is high. Monitor available storage and RAM during the build. If either runs out, Docker can fail the job.
 
-In the container setup, `AGENT_IMAGE_BUILD_DISK_PATH` defaults to `/`. If the agent runs directly on the host, point it at Docker's data root to monitor the filesystem that stores the images.
+The [BuildKit worker](../../../deploy/emulator/README.md) runs one job at a time with a limit of 4 CPUs and 6 GiB of RAM. The agent stops the job if it observes CPU utilization above 85% for 15 consecutive seconds.
 
 ## Option 1. Install from the repository
 
