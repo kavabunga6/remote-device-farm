@@ -1,37 +1,37 @@
-# CI worker requirements
+# Как подготовить машину CI
 
-[CI integrations](README.md)
+[Интеграции](README.md) · [Версии и совместимость](compatibility.md)
 
-Tests execute on the CI worker. The service supplies a device and an ADB endpoint; it does not execute the project's Gradle, Maestro or Appium commands.
+Тесты выполняются на машине CI. Ферма выдаёт устройство и адрес для подключения по ADB, поэтому Gradle, Maestro или Appium установите там, где запускается задание.
 
-## Worker and credentials
+## Окружение и учётные данные
 
-Use a Linux worker with Bash, curl, jq, GNU timeout, Python 3, ADB and Node.js 24 for the Orb/Pipe. GitHub and Azure provide their Action/task Node handler. TeamCity requires 2024.12+ and JDK 17 for building the plugin. Install the application SDK, JDK and test tools before allocating a device.
+Подготовьте Linux с Bash, curl, jq, GNU timeout, Python 3 и ADB. Для CircleCI Orb и Bitbucket Pipe понадобится Node.js 24. В GitHub и Azure среду Node.js предоставляет сама платформа. Для сборки плагина TeamCity нужны TeamCity 2024.12 или новее и JDK 17. Установите SDK приложения, JDK и инструменты тестирования до запроса устройства.
 
-Configure:
+Настройте параметры выбранной интеграции.
 
-| Option | Purpose |
+| Параметр | Что указать |
 | --- | --- |
-| `url`, `profile`, `adbKeyId` | Reachable HTTPS URL, enabled profile ID and public ADB key UUID |
-| `testScript` | Relative Bash script, default `ci/android-tests.sh` |
-| `prepareScript` | Optional build script, executed before device allocation |
-| `environmentScript` | Optional SDK/tool environment script |
-| `tokenVariable` | Name of a protected environment variable, default `RDF_TOKEN` |
-| `adbKeyFile` | Protected private key matching the selected public key |
-| `caFile` | Optional trusted PEM certificate bundle |
-| `artifactsDirectory` | Relative output parent; each run gets a UUID directory |
-| `startTimeoutSeconds`, `testTimeoutSeconds` | Defaults 900/1200; valid range 1–86400 seconds |
-| `junitReport` | Relative XML glob; fresh matching reports are collected after tests |
+| `url`, `profile`, `adbKeyId` | Доступный по HTTPS адрес фермы, ID включённого профиля и UUID открытого ключа ADB |
+| `testScript` | Относительный путь к сценарию Bash. По умолчанию используется `ci/android-tests.sh` |
+| `prepareScript` | Необязательный сценарий сборки, который выполнится до получения устройства |
+| `environmentScript` | Необязательный сценарий настройки SDK и инструментов |
+| `tokenVariable` | Имя защищённой переменной с токеном. По умолчанию это `RDF_TOKEN` |
+| `adbKeyFile` | Закрытый файл с ключом, который соответствует выбранному открытому ключу ADB |
+| `caFile` | Если у вас собственный центр сертификации, укажите файл доверенных сертификатов в формате PEM |
+| `artifactsDirectory` | Относительный путь к каталогу результатов. Для каждого запуска появится подкаталог с UUID |
+| `startTimeoutSeconds`, `testTimeoutSeconds` | Срок ожидания запуска и тестов в секундах. По умолчанию 900 и 1200 соответственно. Допустимо от 1 до 86400 |
+| `junitReport` | Относительная маска пути к XML. После теста в отчёт попадут только свежие файлы, подходящие под маску |
 
-Action/Orb names use kebab-case. Azure and TeamCity use camelCase. The Pipe uses `RDF_*` variables.
+В Action и Orb имена параметров пишутся через дефис, в Azure и TeamCity используется camelCase. В Pipe значения передаются через переменные `RDF_*`.
 
-For a supplied private key, the runtime starts an owned ADB server on a separate loopback port and stores its private files outside artifacts. A pre-existing `$HOME/.android/adbkey` is required to avoid ADB creating shared keys. Initialize it only in a job-owned worker home; never overwrite another worker's key. The Pipe creates its own temporary home. Without `adbKeyFile`, use an already isolated and correctly configured ADB environment.
+Если задать `adbKeyFile`, интеграция запустит собственный сервер ADB на отдельном порту обратной петли. Его закрытые файлы останутся за пределами каталога результатов. Чтобы ADB не создал общий ключ, в `$HOME/.android/adbkey` уже должен быть ключ. Создавайте его только в домашней папке, выделенной заданию, и не заменяйте чужие ключи. Pipe сам создаёт временную домашнюю папку. Если пропустить `adbKeyFile`, заранее настройте изолированное окружение ADB.
 
-Store private keys and certificates in CI secret files. Never include private keys in a repository, artifact path or cache. Only trusted application scripts may run with CI credentials. The test and preparation commands have the configured API token removed; unrelated CI credentials remain subject to the CI provider's access policy.
+Храните закрытые ключи и сертификаты в защищённых файлах CI. Проверьте, что ключи не попадут в репозиторий, кэш или результаты. Запускайте только доверенные сценарии. Перед сборкой и тестами интеграция убирает из окружения настроенный токен API. Доступ к остальным секретам определяется политиками вашей системы CI.
 
-`RDF_RELEASE_TIMEOUT_SECONDS` defaults to 180. Configure enough job cancellation grace for release and final cleanup. Hard termination or worker loss can prevent a post hook from executing; server lease expiration requests device cleanup. The slot remains unavailable until cleanup is confirmed.
+По умолчанию `RDF_RELEASE_TIMEOUT_SECONDS` даёт на освобождение устройства 180 секунд. Оставьте достаточно времени на завершение задания при отмене. Если машина отключится или процесс будет принудительно завершён, завершающий шаг может не выполниться. По истечении аренды сервер запросит очистку и вернёт слот в пул после подтверждения от агента.
 
-## Project scripts
+## Сценарии проекта
 
 ```bash
 # ci/build.sh
@@ -46,19 +46,19 @@ set -euo pipefail
 ./gradlew connectedDebugAndroidTest --no-daemon
 ```
 
-Use the correct tasks for the application. `ANDROID_SERIAL` and the private ADB socket/port are supplied to tests. Additional device settings use the [CLI environment variables](../api/README.md#память-устройства-sd-карта-и-аргументы-запуска).
+Подставьте задачи своего приложения. Интеграция передаёт тестам `ANDROID_SERIAL` и адрес или порт выделенного сервера ADB. Дополнительные параметры устройства задаются [переменными CLI](../api/README.md#память-устройства-sd-карта-и-аргументы-запуска).
 
-## Artifacts and recovery
+## Результаты и восстановление после сбоя
 
-Run directories contain test/farm logs, Logcat, a screenshot, fresh JUnit XML, `farm-result.json` and ADB cleanup status. They can contain application data; restrict CI artifact access and retention. A pending `session.json` is recovery evidence. It is not a new allocation.
+В каталоге запуска вы найдёте журналы тестов и фермы, Logcat, снимок экрана, новые отчёты JUnit XML, `farm-result.json` и результат очистки ADB. Ограничьте доступ и срок хранения этих файлов, поскольку в них могут оказаться данные приложения. Если остался незавершённый `session.json`, по нему можно восстановить исходный запрос.
 
-Normal completion and failure perform cleanup. GitHub, Azure and TeamCity also have controller finalization; CircleCI uses an always-running step and Bitbucket supports `after-script` recovery. These hooks preserve test failure and retry release for the original account. Fresh secret-file paths may be supplied to Pipe recovery.
+Интеграции запускают очистку и при успехе, и при ошибке. У GitHub, Azure и TeamCity предусмотрен дополнительный завершающий шаг, у CircleCI он выполняется при любом исходе, а в Bitbucket для восстановления служит `after-script`. Повторное освобождение выполняется от имени той же учётной записи и сохраняет исходный результат теста. Для Pipe можно указать новые пути к защищённым файлам.
 
-For Orb/Pipe recovery, keep the original workspace and output parent, restore the same account token and TLS trust, and run the package's recovery step. Do not reuse a workspace with a pending request. For manual CLI recovery:
+Чтобы повторить освобождение через Orb или Pipe, сохраните рабочую папку и каталог результатов. Восстановите доступ от той же учётной записи и доверие к сертификату сервера, затем запустите шаг восстановления. До его завершения не используйте рабочую папку для других задач. Вручную это можно сделать через CLI.
 
 ```bash
 export RDF_STATE_FILE="$PWD/rdf-artifacts/RUN_UUID/session.json"
 bash scripts/rdf.sh release 180
 ```
 
-Keep recovery evidence until device and private ADB cleanup are confirmed. [Recovery details](../api/README.md#если-запрос-или-освобождение-прервались).
+Сохраните файлы восстановления, пока не убедитесь, что устройство освобождено и выделенный сервер ADB остановлен. [Как проверить результат и повторить освобождение](../api/README.md#если-запрос-или-освобождение-прервались).

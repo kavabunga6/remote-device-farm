@@ -1,66 +1,49 @@
-# Документация Remote Device Farm
+---
+aside: false
+pageClass: wiki-index
+prev: false
+next: false
+---
 
-## Первая установка
+# Вики Device Farm
 
-Пройдите три шага:
+Уже получили доступ к ферме? [Запустите Android и проверьте своё приложение](guides/first-test.md). Если вы настраиваете ферму для команды, [начните с установки на Linux](deployment/first-run.md).
 
-1. [Сервер](deployment/server.md): запустите веб-интерфейс и базу, войдите администратором.
-2. [Агент](deployment/agent.md): подключите Linux-машину с Docker и KVM.
-3. [Первая сессия](guides/sessions.md): выберите готовый профиль и откройте устройство.
+## Что хотите сделать?
 
-**Сервер** обслуживает пользователей. **Узел** — машина с устройствами. **Агент** — программа на этом узле. **Слот** — место для одной сессии. **Профиль** описывает Android-окружение и его ресурсы. **Сессия** — ограниченный по времени доступ к устройству.
+- [**Установить ферму** Подготовить Linux, настроить сеть и запустить сервер с агентом.](deployment/first-run.md)
+- [**Собрать образ Android** Выбрать версию, опубликовать сборку и создать профиль.](guides/build-android.md)
+- [**Подключить свой образ** Добавить поддержку фермы к Android SDK поставщика двумя строками в Dockerfile.](guides/image-kit.md)
+- [**Протестировать APK** Запустить устройство, установить приложение и собрать отчёт.](guides/first-test.md)
+- [**Сохранить сессию** Продолжить работу после остановки или вернуться к снимку.](guides/boot-and-snapshots.md)
+- [**Настроить видео** Проверить GPU, воспроизведение VP9 и трансляцию экрана.](guides/nvenc.md)
+- [**Запустить автотесты** Подключить Maestro, Gradle, Appium или свою систему CI.](ci/README.md)
+- [**Обновить и восстановить** Обновить сервер и агент, проверить резервную копию и восстановить данные.](deployment/maintenance.md)
+- [**Освободить место** Удалить сессию, снимок, профиль, образ или всю установку.](deployment/removal.md)
 
-- [Скриншоты интерфейса](screenshots/README.md).
+## Частые вопросы
 
-## Для пользователей
+| Вопрос | Где посмотреть |
+| --- | --- |
+| Почему устройство ждёт запуска? | [Очередь и слоты](guides/sessions.md#запустить-сессию) · [Нагрузка](guides/node-scaling.md) |
+| Где найти адрес для `adb connect`? | [Подключение ADB](guides/sessions.md#подключить-adb-на-своём-компьютере) |
+| Как сохранить настройки и приложения? | [Сохранённая сессия](guides/virtual-phones.md) · [Quick Boot и снимки](guides/boot-and-snapshots.md) |
+| Как вернуться к предыдущему образу? | [Откат сборки](guides/images.md#откат-сборки) |
+| Как автоматизировать запуск и остановку? | [API и CLI](api/README.md) · [OpenAPI](api/openapi.yaml) · [MCP](ci/mcp.md) |
+| Что делать при сбое? | [Поиск неисправностей](troubleshooting.md) · [Диагностика сессии](guides/session-diagnostics.md) |
 
-- [Сессии, файлы, консоль, запись экрана и ADB](guides/sessions.md).
-- [Видео на NVIDIA. Как работают NVDEC и NVENC](guides/nvenc.md).
-- [Сетевой инспектор и WebView](guides/device-debugging.md).
-- [Установка наборов APK](guides/apk-sets.md).
-- [Какие образы можно запускать](guides/images.md).
-- [Если что-то не работает](troubleshooting.md).
+## Как устроена ферма
 
-## Для администраторов
+Когда вы запускаете устройство, **сервер** проверяет права и ищет **узел** с подходящим агентом. Для одной работающей **сессии** нужен один свободный **слот** на этом узле. Если все подходящие слоты заняты, запрос ждёт в очереди.
 
-- [Установка и обновление сервера](deployment/server.md).
-- [Установка и обновление агента](deployment/agent.md).
-- [Домашний старт, registry, HTTPS и каталог образов](deployment/registry.md).
-- [Узлы, слоты, профили и пользователи](guides/administration.md).
-- [Роли и разрешения на действия](guides/roles.md).
-- [Образы: registry, кэш узлов и автоматическая очистка](guides/image-management.md).
-- [Диагностика и журналы](troubleshooting.md).
+В **профиле** указано, какую сборку **образа** загрузит агент и сколько процессорных ядер, памяти и места на диске получит устройство. Если хотите продолжить с теми же приложениями и настройками, при завершении сохраните сессию.
 
-## Для разработчиков и CI
+- **Администратор** настраивает [HTTPS и вход](deployment/server.md), подключает [узлы](deployment/agent.md) и [реестр образов](deployment/registry.md), распределяет [права](guides/roles.md) и [проверяет, сколько устройств можно запускать одновременно](validation/android-capacity.md).
+- **Тестировщик** может [управлять устройством и записывать экран](guides/sessions.md), [устанавливать наборы APK](guides/apk-sets.md) и [проверять трафик и WebView](guides/device-debugging.md). Найти нужную панель помогут [снимки интерфейса](screenshots/README.md).
+- **Разработчик** может [запустить проект локально](development.md), [проверить версии интеграций](ci/compatibility.md), изучить [протокол сервера](reference/server.md), [перевести интерфейс](guides/localization.md) и [опубликовать вики](site.md).
 
-- [Локальная разработка с живым обновлением UI](development.md).
-- [Единый словарь и перевод интерфейса](guides/localization.md).
-- [Практические примеры API](api/README.md).
-- [Описание HTTP API в OpenAPI](api/openapi.yaml).
-- [Интеграции: быстрый запуск, состав и статус проверок](ci/README.md).
-- [GitHub Action](ci/github-actions.md), [GitLab CI Component](ci/gitlab-component.md) и [Azure Pipelines Task](ci/azure-pipelines.md).
-- [Maestro](ci/maestro.md) и [Appium](ci/appium.md) через CLI фермы.
-- [GitLab CI Component](ci/gitlab-component.md), [Jenkins Shared Library](ci/jenkins-library.md) и [Gradle-плагин](ci/gradle.md): пакеты автоматизации.
-- [TeamCity build runner](ci/teamcity.md), [CircleCI Orb](ci/circleci.md) и [Bitbucket Pipe](ci/bitbucket-pipelines.md).
-- [Требования CI и восстановление](ci/native-packages.md).
+## Проверки и исходники
 
-## Дополнительные материалы
+Перед выдачей устройств проверьте [сетевую изоляцию](../deploy/firewall/README.md), [условия использования USB](device-providers.md), [границы безопасности](../SECURITY.md) и [результаты испытаний](verification.md).
 
-Дополнительные сценарии:
-
-- [Устройство USB-провайдера](device-providers.md) и [очистка физических устройств](usb-reset-script.md).
-- [Разбор безопасности физических устройств](security-audit-devices.md).
-- [Границы безопасности сервиса](../SECURITY.md).
-- [Пример размещения в homelab](../deploy/homelab/README.md).
-- [Сетевые правила для изоляции устройств](../deploy/firewall/README.md) — отдельная настройка операционной системы, базовая установка её не выполняет.
-- [Технический справочник API и протокола](reference/server.md).
-- [Готовые и собственные Docker-образы](emulator-images.md).
-- [Чек-лист релиза](release-checklist.md) и [статус проверок](verification.md).
-- [Участие в разработке](../CONTRIBUTING.md), [лицензия](../LICENSE) и [сторонние компоненты](../THIRD_PARTY.md).
-- [Secret scan](security/secret-scan.md) и [список лицензий зависимостей](security/dependency-licenses.json).
-
-Команды развёртывания рассчитаны на Bash в Linux. Для разработки интерфейса подходят также Windows и macOS. Адреса `farm.example.com` и `192.0.2.10` в примерах нужно заменить своими. Команды с `docker compose` выполняются из каталога репозитория, если не указано другое.
-
-## AI-ассистенты
-
-[MCP: подключение, права и работа с устройствами](ci/mcp.md).
+[English edition](en/README.md) · [Чек-лист релиза](release-checklist.md) · [Участие в разработке](../CONTRIBUTING.md) · [Лицензия](../LICENSE) · [Сторонние компоненты](../THIRD_PARTY.md) · [Зависимости](security/dependency-licenses.json)

@@ -46,6 +46,7 @@ jobs:
           npm ci --prefix docs --ignore-scripts
           npm audit --prefix docs --audit-level=moderate
           npm run build --prefix docs
+          node scripts/check-wiki.mjs
       - name: Check integration examples and contracts
         run: |
           for tool in bash curl jq timeout; do command -v "$tool"; done
@@ -85,8 +86,10 @@ jobs:
           for script in adb-auth-gate rdf-emulator rdf-video; do bash -n "agent/emulator-image/$script.sh"; done
           sh -n agent/emulator-image/build-vp9.sh
           python -B -m unittest discover -s agent/emulator-image -p 'test_*.py'
-      - name: Test Android VP9 parser and launcher libraries without a GPU
-        run: docker build --target nvdec agent/emulator-image
+      - name: Build Image Kit, run CPU library tests and import an inert SDK
+        run: |
+          node scripts/package-image-kit.mjs
+          bash deploy/emulator/test-image-kit.sh
       - name: Verify registry uploads through real nginx
         run: |
           docker build --build-context web_config=frontend -f scripts/test/registry-proxy.Dockerfile --tag rdf-registry-proxy-ci scripts/test
@@ -97,6 +100,20 @@ jobs:
           docker compose -f compose.yaml -f compose.agent.yaml -f compose.override.yaml config --quiet
       - name: Validate OpenAPI specification
         run: npx --yes @apidevtools/swagger-cli@4.0.4 validate docs/api/openapi.yaml
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: device-farm-wiki
+          path: docs/.vitepress/dist/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-image-kit
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            build/image-kit/rdf-image-kit-v1.tar.gz
+            build/image-kit/rdf-image-kit-v1.tar.gz.sha256
 
   ci-packages:
     runs-on: ubuntu-24.04

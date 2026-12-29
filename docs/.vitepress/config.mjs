@@ -1,3 +1,4 @@
+import { englishSidebar, sidebar } from './sidebar.mjs';
 import { defineConfig } from 'vitepress';
 import { copyFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -12,16 +13,67 @@ await prepareDownloads(docsRoot);
 const slugify = text => text.normalize('NFC').trim().toLowerCase()
   .replace(/[^\p{L}\p{N}\p{M}\s_-]/gu, '').replace(/\s/g, '-');
 
+const russian = {
+  label: 'Русский',
+  lang: 'ru-RU',
+  titleTemplate: ':title · Документация',
+  description: 'Пошаговые руководства по установке, работе с Android и автоматизации тестов.',
+  themeConfig: {
+    langMenuLabel: 'Выбрать язык',
+    siteTitle: 'Device Farm · Вики',
+    nav: [
+      { text: 'Карта вики', link: '/' },
+      { text: 'Установка', link: '/deployment/first-run' },
+      { text: 'Интеграции', link: '/ci/' },
+      { text: 'GitHub', link: repository },
+    ],
+    sidebar,
+    outline: { level: [2, 3], label: 'На этой странице' },
+    docFooter: { prev: 'Предыдущая страница', next: 'Следующая страница' },
+    editLink: { pattern: `${repository}/edit/main/docs/:path`, text: 'Изменить страницу на GitHub' },
+    sidebarMenuLabel: 'Разделы',
+    returnToTopLabel: 'Наверх',
+    darkModeSwitchLabel: 'Тема',
+    lightModeSwitchTitle: 'Светлая тема',
+    darkModeSwitchTitle: 'Тёмная тема',
+    skipToContentLabel: 'Перейти к содержимому',
+    notFound: { title: 'Страница не найдена', quote: 'Выберите раздел слева или найдите нужную тему через поиск.', linkLabel: 'Открыть документацию', linkText: 'К началу' },
+  },
+};
+
+const english = {
+  label: 'English',
+  lang: 'en-US',
+  titleTemplate: ':title · Device Farm',
+  description: 'Set up a device farm, run Android sessions and automate tests.',
+  themeConfig: {
+    siteTitle: 'Device Farm · Wiki',
+    langMenuLabel: 'Change language',
+    nav: [
+      { text: 'Wiki home', link: '/en/' },
+      { text: 'Installation', link: '/en/deployment/first-run' },
+      { text: 'Automation', link: '/en/ci/' },
+      { text: 'GitHub', link: repository },
+    ],
+    sidebar: englishSidebar,
+    sidebarMenuLabel: 'Sections',
+    outline: { level: [2, 3], label: 'On this page' },
+    editLink: { pattern: `${repository}/edit/main/docs/:path`, text: 'Edit on GitHub' },
+    notFound: { title: 'Page not found', quote: 'Search for a topic or browse the wiki.', link: '/en/', linkText: 'Wiki home' },
+  },
+};
+
 export default defineConfig({
   lang: 'ru-RU',
   title: 'Device Farm',
-  titleTemplate: ':title · Документация',
-  description: 'Руководства по установке, работе с Android-устройствами и автоматизации тестов.',
+  locales: { root: russian, en: english },
   head: [['link', { rel: 'icon', type: 'image/svg+xml', href: '/logo.svg' }]],
   appearance: true,
   cleanUrls: false,
+  srcExclude: ['public/**'],
   ignoreDeadLinks: "localhostLinks",
-  rewrites: { 'README.md': 'index.md', 'api/README.md': 'api/index.md', 'ci/README.md': 'ci/index.md', 'screenshots/README.md': 'screenshots/index.md' },
+  rewrites: Object.fromEntries(['', 'en/'].flatMap(prefix =>
+    ['', 'api/', 'ci/', 'screenshots/'].map(dir => [prefix + dir + 'README.md', prefix + dir + 'index.md']))),
   markdown: {
     anchor: { slugify },
     headers: { slugify },
@@ -36,7 +88,11 @@ export default defineConfig({
         if (href) {
           const rewritten = rewriteDocumentationLink(href, env.relativePath);
           token.attrSet('href', rewritten);
-          if (rewritten.startsWith('/downloads/') && !rewritten.endsWith('/index.html')) token.attrSet('download', '');
+          // Standalone indexes have no VitePress page module. Bypass its SPA router.
+          if (rewritten.startsWith('/downloads/')) {
+            if (rewritten.endsWith('.html')) token.attrSet('target', '_self');
+            else token.attrSet('download', '');
+          }
         }
         return renderLink(tokens, index, options, env, renderer);
       };
@@ -44,75 +100,18 @@ export default defineConfig({
   },
   themeConfig: {
     logo: '/logo.svg',
-    siteTitle: 'Device Farm / Docs',
-    nav: [
-      { text: 'Руководства', link: '/' },
-      { text: 'Интеграции', link: '/ci/' },
-      { text: 'Исходники', link: repository },
-    ],
-    sidebar: [
-      { text: 'Начало работы', items: [
-        { text: 'О документации', link: '/' },
-        { text: 'Скриншоты', link: '/screenshots/' },
-        { text: 'Проверки и ограничения', link: '/verification' },
-        { text: 'Установить сервер', link: '/deployment/server' },
-        { text: 'Подключить агент', link: '/deployment/agent' },
-      ] },
-      { text: 'Работа с устройствами', items: [
-        { text: 'Сессии, экран и ADB', link: '/guides/sessions' },
-        { text: 'Видео на NVIDIA', link: '/guides/nvenc' },
-        { text: 'Виртуальные телефоны', link: '/guides/virtual-phones' },
-        { text: 'Образы и профили', link: '/guides/images' },
-        { text: 'Собственный Docker-образ', link: '/emulator-images' },
-        { text: 'Диагностика и ошибки', link: '/troubleshooting' },
-      ] },
-      { text: 'Администрирование', collapsed: false, items: [
-        { text: 'Узлы и пользователи', link: '/guides/administration' },
-        { text: 'Слоты и туннели ADB', link: '/guides/node-scaling' },
-        { text: 'Приёмка Android-фермы', link: '/validation/android-pilot' },
-        { text: 'Образы и очистка', link: '/guides/image-management' },
-        { text: 'Физические устройства', link: '/device-providers' },
-        { text: 'Очистка USB-устройств', link: '/usb-reset-script' },
-        { text: 'Безопасность устройств', link: '/security-audit-devices' },
-        { text: 'Чек-лист релиза', link: '/release-checklist' },
-      ] },
-      { text: 'API и интеграции', collapsed: false, items: [
-        { text: 'API и общий CLI', link: '/api/' },
-        { text: 'Состав и статус интеграций', link: '/ci/' },
-        { text: 'Maestro', link: '/ci/maestro' },
-        { text: 'Appium', link: '/ci/appium' },
-        { text: 'Jenkins', link: '/ci/jenkins' },
-        { text: 'TeamCity', link: '/ci/teamcity' },
-        { text: 'GitHub Actions', link: '/ci/github-actions' },
-        { text: 'GitLab CI', link: '/ci/gitlab-ci' },
-        { text: 'GitLab CI Component', link: '/ci/gitlab-component' },
-        { text: 'Jenkins Shared Library', link: '/ci/jenkins-library' },
-        { text: 'Gradle-плагин', link: '/ci/gradle' },
-      ] },
-      { text: 'Разработчикам', collapsed: true, items: [
-        { text: 'Локальная разработка', link: '/development' },
-        { text: 'Устройство сервера', link: '/reference/server' },
-        { text: 'Редактировать документацию', link: '/site' },
-      ] },
-    ],
-    outline: { level: [2, 3], label: 'На этой странице' },
-    search: { provider: 'local', options: { translations: {
+    i18nRouting: true,
+    search: { provider: 'local', options: { locales: { root: { translations: {
       button: { buttonText: 'Поиск', buttonAriaLabel: 'Поиск по документации' },
       modal: { displayDetails: 'Показать подробности', resetButtonTitle: 'Очистить поиск', backButtonTitle: 'Закрыть поиск', noResultsText: 'Ничего не найдено', footer: { selectText: 'выбрать', navigateText: 'перейти', closeText: 'закрыть' } },
-    } } },
-    docFooter: { prev: 'Предыдущая страница', next: 'Следующая страница' },
-    editLink: { pattern: `${repository}/edit/main/docs/:path`, text: 'Изменить страницу на GitHub' },
-    sidebarMenuLabel: 'Разделы документации',
-    returnToTopLabel: 'Наверх',
-    darkModeSwitchLabel: 'Тема',
-    lightModeSwitchTitle: 'Светлая тема',
-    darkModeSwitchTitle: 'Тёмная тема',
-    skipToContentLabel: 'Перейти к содержимому',
-    notFound: { title: 'Страница не найдена', quote: 'Выберите раздел слева или найдите нужную тему через поиск.', linkLabel: 'Открыть документацию', linkText: 'К началу' },
+    } } } } },
   },
   vite: { server: { host: '127.0.0.1', port: 5174, strictPort: true, fs: { allow: [docsRoot] } } },
   async buildEnd({ outDir }) {
-    await mkdir(path.join(outDir, 'api'), { recursive: true });
-    await copyFile(path.join(docsRoot, 'api/openapi.yaml'), path.join(outDir, 'api/openapi.yaml'));
+    for (const file of ['api/openapi.yaml', 'security/dependency-licenses.json', 'screenshots/manifest.json', 'examples/profiles-test-images.json']) {
+      const destination = path.join(outDir, file);
+      await mkdir(path.dirname(destination), { recursive: true });
+      await copyFile(path.join(docsRoot, file), destination);
+    }
   },
 });

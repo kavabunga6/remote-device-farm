@@ -1,8 +1,8 @@
-# Secrets and repository privacy
+# Как исключить секреты и личные данные из публикации
 
-Credentials, ADB private keys, certificates, backups and local diagnostic files must remain outside version control. Configuration examples use reserved documentation addresses and example domains. Demo hardware values are synthetic.
+Храните учётные данные, закрытые ключи ADB, сертификаты, резервные копии и локальные журналы вне репозитория. Для примеров используйте адреса и домены, предназначенные для документации. Сведения об оборудовании в демонстрации должны быть вымышленными.
 
-## Checks
+## Проверка перед публикацией
 
 ```bash
 node scripts/check-repository-privacy.mjs --self-test
@@ -11,6 +11,8 @@ node scripts/check-public-content.mjs
 gitleaks git --log-opts=--all --redact=100 --no-banner
 ```
 
-The privacy check examines tracked and new non-ignored files for personal filesystem paths, private addresses in public examples, deployment identifiers in acceptance reports and sensitive filenames. It also rejects PNG text, EXIF and timestamp metadata in published screenshots. Screenshots must come from the mock API with demo data; metadata checks cannot inspect all information visible in image pixels.
+Проверка просматривает отслеживаемые файлы и новые файлы, которые не попали под правила игнорирования Git. Она ищет персональные пути, частные адреса в примерах, идентификаторы конкретной установки в отчётах о приёмке и имена файлов, в которых могут храниться секреты. Снимки PNG с текстовыми метаданными, EXIF или временем создания не пройдут проверку.
 
-Gitleaks 8.30.1 scans fetched Git history in CI with redacted output. The binary version and SHA256 are pinned; the workflow has read-only repository access. No detection exceptions are configured. File digests and pinned upstream image references are public build metadata, not credentials.
+Снимайте интерфейс только на демонстрационных данных через тестовый API. Перед публикацией просмотрите каждое изображение вручную. Даже файл без метаданных может содержать чьё-то имя или адрес на самом снимке.
+
+В CI утилита Gitleaks 8.30.1 проверяет загруженную историю Git и скрывает значения находок в выводе. Версия и SHA256 инструмента зафиксированы. У задания есть только доступ на чтение репозитория. Исключения из правил поиска не заданы. Контрольные суммы файлов и ссылки на точные версии исходных образов относятся к открытым сведениям о сборке.

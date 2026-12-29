@@ -13,7 +13,7 @@ export function rewriteDocumentationLink(href, source = 'README.md') {
   if (!resolved.startsWith('docs/')) {
     if (resolved.startsWith('../')) return href;
     if (downloadFiles.includes(resolved)) return `/downloads/${resolved}${suffix}`;
-    if (target.endsWith('/') && downloadFiles.some(file => file.startsWith(resolved.replace(/\/$/, '') + '/'))) return `/downloads/${resolved.replace(/\/$/, '')}/index.html${suffix}`;
+    if (target.endsWith('/') && downloadFiles.some(file => file.startsWith(resolved.replace(/\/$/, '') + '/'))) return `/downloads/${resolved.replace(/\/$/, '')}/${original.startsWith('en/') ? 'index.en.html' : 'index.html'}${suffix}`;
     const kind = target.endsWith('/') ? 'tree' : 'blob';
     return `${repository}/${kind}/main/${resolved}${suffix}`;
   }

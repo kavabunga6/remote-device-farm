@@ -50,7 +50,7 @@ test('the build context is a valid tar of the bundled image files', async () => 
   const images = testedImages({ docker: fakeDocker() });
   const { tar, hash } = await images.context();
   const listing = execFileSync('tar', ['-tvf', '-'], { input: tar, encoding: 'utf8' });
-  for (const name of ['Dockerfile', 'rdf-emulator.sh', 'rdf-persistent-avd.sh', 'rdf-snapshots.sh', 'adb-auth-gate.sh', 'secure-ramdisk.py', 'ramdisk.py', 'xorg.conf', 'proxy-env.sh', 'sdk-proxy.py',
+  for (const name of ['Dockerfile', 'rdf-emulator.sh', 'rdf-persistent-avd.sh', 'rdf-snapshots.sh', 'adb-auth-gate.sh', 'secure-ramdisk.py', 'ramdisk.py', 'import-sdk.py', 'xorg.conf', 'proxy-env.sh', 'sdk-proxy.py',
     'apt-proxy.sh', 'rdf-video.sh', 'modem-loopback.c', 'test-modem-loopback.c',
     'qemu-process.h', 'x11-threads.c', 'vp9-parser.c', 'test-vp9-parser.c', 'build-vp9.sh']) assert.match(listing, new RegExp(name.replace('.', '\\.')));
   assert.match(listing, /-rwxr-xr-x .* rdf-emulator\.sh/);

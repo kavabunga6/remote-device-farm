@@ -1,39 +1,39 @@
-# Virtual camera images
+# Как показать изображение виртуальной камере
 
-Compatible emulator images expose a virtual rear camera. In a device session, open Environment → Virtual camera and upload a PNG or JPEG image. Open the rear camera in the Android application, then select Move view to image.
+В запущенной сессии эмулятора откройте **Среда → Виртуальная камера** и загрузите PNG или JPEG. В приложении Android откройте предпросмотр задней камеры. Затем нажмите **Перевести обзор на изображение**.
 
-The image is placed on the wall in Android Emulator's virtual scene. It is not a full-frame camera replacement. The movement command starts the emulator's bundled route to the image room; applications must keep their rear-camera preview open while it runs.
+Эмулятор помещает картинку на стену виртуальной комнаты. Команда запускает встроенный маршрут, по которому камера перемещается к этой стене. Изображение займёт часть кадра. Пока камера движется, оставьте предпросмотр открытым.
 
-The browser accepts files up to 10 MiB and converts them to a PNG no larger than 1024 × 1024 pixels and 256 KiB. Images with high detail may be resized further. The agent validates PNG structure, checksums and bounded decompression, and removes metadata before passing the image to the emulator.
+Браузер принимает файлы до 10 МиБ и преобразует их в PNG размером до 1024 × 1024 пикселей и 256 КиБ. Детализированную картинку он может уменьшить сильнее. Агент проверяет структуру PNG, контрольные суммы и объём распакованных данных, затем удаляет метаданные и передаёт изображение эмулятору.
 
-Restore scene resets the poster and removes the uploaded image. Session cleanup removes the entire emulator container and its image data. Uploaded images are not added to profiles, the APK library or the registry.
+Нажмите **Восстановить сцену**, чтобы удалить файл и вернуть исходное изображение на стену. При очистке сессии ферма удалит контейнер эмулятора вместе с загруженной картинкой. Файл не попадёт в профиль, библиотеку APK или реестр образов.
 
-## Requirements
+## Что нужно для работы
 
-- A running emulator session accessible to its owner or an authorized administrator and the sessions.env permission.
-- A phone/tablet image with hw.camera.back=virtualscene.
-- Android Emulator support for virtualscene-image and the bundled Walk_to_image_room macro.
-- The standard image layout under /opt/android and /android-home.
+- Доступ владельца или уполномоченного администратора к запущенной сессии и право `sessions.env`.
+- Образ телефона или планшета с параметром `hw.camera.back=virtualscene`.
+- Версия Android Emulator с поддержкой `virtualscene-image` и встроенным макросом `Walk_to_image_room`.
+- Стандартное расположение файлов в `/opt/android` и `/android-home`.
 
-Newly built standard phone/tablet images configure the virtual scene rear camera. Existing images may need rebuilding. Images with another camera backend, physical phones and unsupported form factors report that the virtual camera is unavailable. Host webcams are not accessed.
+В новых стандартных образах телефонов и планшетов задняя камера уже настроена. Старый образ, возможно, придётся пересобрать. На физическом устройстве, в образе с другим типом камеры или на неподдерживаемой конфигурации панель сообщит о недоступности функции. Веб-камера узла при этом не используется.
 
-The UI reads camera support only when its section is open. It displays confirmed image state, or an unknown state if an update could not be confirmed. Restore the scene before retrying an uncertain update.
+Панель запрашивает сведения о камере, когда вы открываете раздел. Если изменение не удалось подтвердить, состояние будет неизвестным. В таком случае восстановите сцену перед повторной загрузкой.
 
-## API
+## Как управлять камерой через API
 
-All routes use the existing API authentication and ownership checks:
+Для каждого запроса нужны обычная авторизация в API и права на сессию.
 
-| Method | Path suffix after /api/sessions/SESSION_ID | Operation |
+| Метод | Путь после `/api/sessions/SESSION_ID` | Действие |
 | --- | --- | --- |
-| GET | /camera | Availability and image state |
-| POST | /camera/image | Multipart field image containing a normalized PNG |
-| POST | /camera/show | Move the virtual camera toward the image room |
-| POST | /camera/reset | Restore the default poster and remove the image |
+| GET | `/camera` | Узнать доступность камеры и состояние изображения |
+| POST | `/camera/image` | Передать подготовленный PNG в поле `image` формы multipart |
+| POST | `/camera/show` | Перевести обзор в комнату с изображением |
+| POST | `/camera/reset` | Восстановить исходную сцену и удалить файл |
 
-imageSet is true after a confirmed update, false after a reset, and null when an image file exists without confirmation. A successful movement response confirms that the emulator accepted playback; it does not prove that an application recognized the image.
+Если обновление подтверждено, `imageSet` равно `true`. После сброса оно равно `false`. Значение `null` означает, что файл есть, но подтверждения нет. Успешный ответ на `/camera/show` говорит о том, что эмулятор принял команду. Распознавание картинки проверяйте в самом приложении.
 
-## Verification
+## Что проверено
 
-PNG validation, console/IPC allowlists, container ownership and HTTP permissions have automated coverage. Browser upload, state changes, reset and control alignment are checked in Russian/English, light/dark themes and enlarged text.
+Автотесты проверяют обработку PNG, списки разрешённых команд консоли и IPC, владельца контейнера и права HTTP. Загрузку в браузере, отображение состояния, сброс и выравнивание кнопок проверяют на русском и английском языках, в обеих темах и с увеличенным текстом.
 
-A live Android 16 Google APIs phone check covered PNG upload, macro positioning, application preview frames, QR decoding from an actual camera frame and image reset. Other images, camera APIs and concurrent sessions remain **Not tested**.
+На телефоне с Android 16 Google APIs проверили загрузку PNG, перемещение камеры, кадры предпросмотра в приложении, чтение QR-кода из полученного кадра и сброс. Другие образы, API камеры и одновременную работу нескольких сессий ещё предстоит проверить.

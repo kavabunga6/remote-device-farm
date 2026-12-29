@@ -1,14 +1,14 @@
 # CircleCI Orb
 
-[CI integrations](README.md) · [Worker requirements](native-packages.md)
+[Интеграции](README.md) · [Требования к машине CI](native-packages.md) · [Версии](compatibility.md)
 
-`integrations/circleci/orb.yml` is a packed Orb with an embedded runtime, reusable command and test job. It includes an always-running recovery step and native JUnit/artifact upload steps.
+В `integrations/circleci/orb.yml` собран Orb со встроенными скриптами, повторно используемой командой и тестовым заданием. Шаг восстановления выполняется при любом исходе. Для JUnit и артефактов используются стандартные шаги CircleCI.
 
-## Use an inline Orb
+## 1. Подключить Orb к проекту
 
-No Orb Registry release is published. Import the packed YAML as an inline Orb in the application's configuration, or publish it under an organization-owned namespace after acceptance testing. `circleci orb validate integrations/circleci/orb.yml` validates it against CircleCI.
+Готовой версии в Orb Registry нет. Включите упакованный YAML как встроенный Orb в конфигурацию приложения или после приёмки опубликуйте его в пространстве имён вашей организации. Команда `circleci orb validate integrations/circleci/orb.yml` проверит файл средствами CircleCI.
 
-An inline configuration can be generated without copying its embedded runtime manually:
+Для генерации конфигурации со встроенным Orb выполните команды из корня проекта.
 
 ```bash
 npm ci --prefix integrations
@@ -35,8 +35,12 @@ fs.writeFileSync('circleci-config.yml',stringify(config));
 NODE
 ```
 
-Provision Android/Node tools on the Linux executor before `rdf/run-tests`. The `android-tests` context supplies protected `RDF_TOKEN`. Provision the private key as a protected file and initialize a job-owned ADB home. The generated configuration is a starting point; use an executor suitable for the project.
+## 2. Подготовить окружение
 
-The `rdf/test` job also accepts an executor parameter and `before-tests` steps. Different concurrent jobs require separate workspaces. Recovery uses `rdf-artifacts/ci-state.json` and does not allocate another device.
+До `rdf/run-tests` установите Android и Node.js на Linux-исполнитель. Передайте защищённый `RDF_TOKEN` через контекст `android-tests`. Подготовьте закрытый ключ отдельным защищённым файлом и изолированный домашний каталог ADB. В сгенерированной конфигурации выберите исполнитель, подходящий проекту.
 
-**Verification:** YAML, embedded resource consistency, artifact steps and the shared runtime tested locally. CircleCI validation, live context handling, JUnit upload and cancellation are **Not tested**.
+Задание `rdf/test` также принимает параметр исполнителя и шаги `before-tests`. Для параллельных заданий выделите отдельные рабочие каталоги. Восстановление использует `rdf-artifacts/ci-state.json` без повторного выделения устройства.
+
+## 3. Проверить задание
+
+Локально проверены YAML, синхронизация встроенных ресурсов, шаги сохранения артефактов и общие скрипты. В CircleCI отдельно проверьте валидатор, работу с контекстом, загрузку JUnit и отмену задания.

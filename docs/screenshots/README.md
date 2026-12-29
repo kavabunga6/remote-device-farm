@@ -1,91 +1,93 @@
-# Screenshots
+# Как выглядит ферма
 
-Desktop interface, 1600 × 1000 viewport, English. The mock API supplies demo profiles, sessions, registry references and user roles. The Android display is a demo frame. These screenshots illustrate the interface; runtime verification is listed in [Verification](../verification.md).
+Здесь показан английский интерфейс на экране 1600 × 1000. Профили, сессии, ссылки на образы и роли пользователей подготовлены для демонстрации. Вместо живой трансляции Android используется тестовый кадр. Прочитайте [отчёт о проверках](../verification.md), чтобы узнать, что проверяли на настоящих устройствах.
 
-## Device session
+## Сессия устройства
 
-The emulator screen, device controls, ADB access and device console.
+Рядом с экраном эмулятора расположены кнопки управления, меню доступа по ADB и консоль устройства.
 
-![Device session, dark theme](device-dark.png)
+![Экран устройства в тёмной теме](device-dark.png)
 
-## Desk
+<a id="desk"></a>
 
-The emulator, console and detached Logcat share the workspace during a debugging session.
+## Стол
 
-![Desk with the emulator, console and Logcat, dark theme](desk-logcat-dark.png)
+Во время отладки можно вынести Logcat в отдельное окно и видеть его одновременно с эмулятором и консолью.
 
-Keep device information visible beside the settings in a separate Environment widget.
+![Стол с эмулятором, консолью и Logcat в тёмной теме](desk-logcat-dark.png)
 
-![Desk with device information and Environment, light theme](desk-environment-light.png)
+Если нужно сверяться со сведениями об устройстве, оставьте их рядом с настройками среды.
 
-**Window overview** brings any window to the front and lets detached tools return to the tab bar.
+![Сведения об устройстве и настройки среды в светлой теме](desk-environment-light.png)
 
-![Desk window overview, light theme](desk-overview-light.png)
+В **Обзоре окон** можно вывести нужное окно на передний план или вернуть отдельный инструмент в панель вкладок.
 
-## Sessions
+![Обзор окон в светлой теме](desk-overview-light.png)
 
-Running and starting devices.
+## Сессии
 
-![Sessions, dark theme](sessions-dark.png)
+По статусу карточки видно, какое устройство уже работает, а какое ещё запускается.
+
+![Список сессий в тёмной теме](sessions-dark.png)
 
 ## Logcat
 
-The **Side by side** layout with application and severity filters, search, pause and font controls.
+В режиме **Рядом** можно отфильтровать сообщения по приложению и уровню важности, найти нужный текст, приостановить прокрутку и изменить размер шрифта.
 
-![Logcat, light theme](logcat-light.png)
+![Журнал Logcat в светлой теме](logcat-light.png)
 
-## Nodes
+## Узлы
 
-Slot allocation, resource capacity and agent status.
+По карточкам узлов администратор может оценить доступные ресурсы, распределение слотов и состояние агентов.
 
-![Nodes, light theme](nodes-light.png)
+![Узлы в светлой теме](nodes-light.png)
 
-## Connect a node
+## Подключение узла
 
-Public archive download, a shareable download link and a separate token for each Linux node. The agent reads its connection settings on the node and appears in the farm after connecting.
+Ссылкой на открытый архив можно поделиться с администратором узла. Токен для каждого узла Linux создаётся отдельно. При запуске агент считывает параметры подключения на узле и после соединения появляется в списке фермы.
 
-![Connect a Linux node, dark theme](agent-onboarding-dark.png)
+![Подключение узла Linux в тёмной теме](agent-onboarding-dark.png)
 
-## Device profiles
+## Профили устройств
 
-Searchable profile inventory with node and Android resource limits, status and expandable configuration.
+Найдите профиль по названию и раскройте его параметры, чтобы проверить состояние и лимиты ресурсов узла и Android.
 
-![Device profiles, light theme](profiles-light.png)
+![Профили устройств в светлой теме](profiles-light.png)
 
-## Images
+## Образы
 
-Compact image inventory with filters, linked profiles, bulk selection and cleanup actions.
+В списке образов можно отфильтровать сборки, посмотреть связанные профили и выбрать несколько позиций для очистки.
 
-![Image management, dark theme](images-dark.png)
+![Управление образами в тёмной теме](images-dark.png)
 
-## Roles and permissions
+## Роли и права
 
-Section access and action permissions for a custom role.
+Для каждой роли можно задать доступ к разделам и разрешить конкретные действия.
 
-![Role editor, light theme](roles-light.png)
+![Редактор ролей в светлой теме](roles-light.png)
 
-## Sign-in
+## Вход
 
-Account sign-in and language selection.
+Выбрать удобный язык можно ещё до входа в учётную запись.
 
-![Sign-in, dark theme](login-dark.png)
+![Вход в тёмной теме](login-dark.png)
 
-## Capture
+## Как обновить снимки для документации
 
-Install frontend dependencies with `npm --prefix frontend ci` and Chrome or Edge. Start the mock server in one terminal:
+Установите зависимости интерфейса командой `npm --prefix frontend ci`. Понадобится Chrome или Edge. В первом терминале запустите демонстрационный сервер.
 
 ```bash
 MOCK_PORT=5198 npm --prefix frontend run dev:mock
 ```
 
-Run the capture script from the repository root in another terminal:
+Во втором терминале из корня репозитория запустите сценарий съёмки.
 
 ```bash
 MOCK_PORT=5198 node scripts/capture-screenshots.mjs
 ```
 
-For Edge, set `PLAYWRIGHT_CHANNEL=msedge` when running the capture script.
+Для Edge задайте `PLAYWRIGHT_CHANNEL=msedge` перед запуском сценария.
 
-Use `--desk-only` to refresh just the Desk captures or `--session-only` to include the other device session views.
+Параметр `--desk-only` обновит только снимки стола, а `--session-only` также включит другие виды сессии.
 
-The script accepts only a loopback mock server, blocks write requests from reaching it and supplies fixture responses for the two console commands in the Desk capture. It checks browser errors and horizontal overflow and writes [capture metadata](manifest.json). Profile, node and role pages use full-page captures.
+Сценарий принимает только локальный демонстрационный сервер, блокирует отправку запросов на изменение данных и подставляет тестовые ответы на две команды консоли. Он проверяет ошибки браузера и выход содержимого за ширину экрана и сохраняет [сведения о съёмке](manifest.json). Для профилей, узлов и ролей он снимает всю страницу.

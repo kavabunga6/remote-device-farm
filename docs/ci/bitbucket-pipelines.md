@@ -1,10 +1,10 @@
 # Bitbucket Pipelines Pipe
 
-[CI integrations](README.md) · [Worker requirements](native-packages.md)
+[Интеграции](README.md) · [Требования к машине CI](native-packages.md) · [Версии](compatibility.md)
 
-The Docker Pipe bundles Node.js, JDK 17, ADB and the shared runtime. It connects to a remote device and requires no Docker socket, privileged mode or local emulator. Application-specific SDK/test tools are installed by the project's preparation script.
+Docker-образ Pipe содержит Node.js, JDK 17, ADB и общие скрипты. Он подключается к удалённому устройству без доступа к Docker-сокету, привилегированного режима и локального эмулятора. Дополнительные SDK и инструменты тестов устанавливает скрипт подготовки проекта.
 
-## Build the Pipe image
+## 1. Собрать образ Pipe
 
 ```bash
 node scripts/package-native-ci.mjs bitbucket
@@ -13,11 +13,11 @@ docker build -t registry.example.com/remote-device-farm-pipe:0.1.0 \
 docker push registry.example.com/remote-device-farm-pipe:0.1.0
 ```
 
-Replace the registry address with an organization-owned registry. Pin the deployed Pipe image by digest after building. No public Pipe image is published.
+Используйте собственный реестр организации вместо адреса из примера. После сборки закрепите версию Pipe по digest. Публичного образа Pipe нет.
 
-## Pipeline
+## 2. Настроить задание
 
-Store `RDF_TOKEN`, `RDF_ADB_KEY_BASE64` and optional `RDF_CA_BASE64` as secured variables. The key must match the public UUID. The Pipe decodes secrets into its own temporary home outside checkout/artifacts and removes them on exit.
+Сохраните `RDF_TOKEN`, `RDF_ADB_KEY_BASE64` и при необходимости `RDF_CA_BASE64` в защищённых переменных. Закрытый ключ должен соответствовать UUID открытого ключа. Pipe декодирует секреты во временный домашний каталог вне рабочей копии и артефактов и удаляет их при выходе.
 
 ```yaml
 pipelines:
@@ -52,8 +52,10 @@ pipelines:
                 paths: ["rdf-artifacts/**/junit/**/*.xml"]
 ```
 
-The default operation is `run`. `recover` uses the original checkout's `ci-state.json` and the same account. Supply the trusted certificate again for recovery if a private CA is used. The test result remains nonzero when tests or cleanup fail; `after-script` does not replace that result.
+## 3. Проверить освобождение и отчёт
 
-Fresh JUnit files are copied into `rdf-artifacts/RUN_UUID/junit/`; the example maps that path to native test-report artifacts. Configure artifact visibility and retention for application data.
+По умолчанию выполняется `run`. Для `recover` нужны исходный файл `ci-state.json` и та же учётная запись. Если используется частный центр сертификации, повторно предоставьте доверенный сертификат. При ошибке тестов или очистки задание возвращает ненулевой код. Шаг `after-script` сохраняет этот результат.
 
-**Verification:** build context, metadata and shared runtime checked locally. GitHub CI builds the image and tests its real entry point against modeled API/ADB, including private-key cleanup, failed tests and recovery in a second container. Registry pull, actual Pipe invocation and cancellation in Bitbucket are **Not tested**.
+Новые файлы JUnit копируются в `rdf-artifacts/RUN_UUID/junit/`. В примере путь подключён к артефактам тестовых отчётов. Ограничьте сроки хранения и доступ к данным приложения.
+
+Локально проверены контекст сборки, метаданные и общие скрипты. В GitHub CI образ запускается с имитацией API и ADB. Проверяются удаление закрытого ключа, ошибка тестов и восстановление во втором контейнере. Загрузку из реестра, запуск и отмену в Bitbucket нужно проверить отдельно.

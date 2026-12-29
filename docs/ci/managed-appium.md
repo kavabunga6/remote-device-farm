@@ -1,20 +1,20 @@
-# Managed Appium
+# Appium на стороне фермы
 
-Remote Device Farm can run a separate Appium worker for each active device session. Clients use the service's HTTPS endpoint and a personal API token. The worker listens on loopback inside the I/O agent; no Appium port is published.
+Ферма может запускать отдельный процесс Appium для каждой активной сессии устройства. Клиент отправляет команды на HTTPS-адрес фермы с персональным токеном API. Сам Appium слушает только локальный интерфейс внутри агента, поэтому открывать дополнительный порт в сеть не требуется.
 
-The existing [client-side Appium example](appium.md) remains available.
+[Пример с Appium на стороне клиента](appium.md) и агент используют один файл фиксации зависимостей. После обновления пакетов пересоберите образ агента с Appium. Список версий и проверок приведён в [таблице совместимости](compatibility.md).
 
-For hybrid apps, use the W3C context APIs to switch between NATIVE_APP and an available WEBVIEW context. JavaScript execution is accepted only after the worker confirms a web context; mobile shell execution remains disabled. browserName can be Chrome or Chromium, and appium:autoWebview is supported. The browser's WebView panel provides page discovery, HTML and JavaScript inspection without an Appium worker.
+Для гибридного приложения переключайтесь через команды W3C между `NATIVE_APP` и доступным контекстом `WEBVIEW`. Агент разрешит JavaScript после подтверждения веб-контекста. Выполнение команд оболочки через `mobile` отключено. Поддерживаются `browserName` со значением `Chrome` или `Chromium` и `appium:autoWebview`. Если достаточно посмотреть открытые страницы, HTML и JavaScript, в панели фермы есть вкладка WebView, для которой Appium не нужен.
 
-**Build status:** dependency installation and runtime-source compilation use one pinned lockfile. Upstream development dependencies and tests are not installed or built. The Linux image has passed native Android and WebView automation through the service API. A local `/status` response alone does not validate device automation.
+**Что проверено.** Сборка устанавливает зафиксированные зависимости и компилирует код для запуска. Инструменты разработки и тесты сторонних пакетов в образ не входят. В предыдущей версии образа Linux проверили управление обычным приложением Android и WebView через API. Для Appium 3.9.1 локально проверили загрузку драйвера и ответ `/status`. Перед обновлением рабочих узлов повторите оба сценария на Android.
 
-## Agent setup
+## Настройка агента
 
-The optional image uses the Appium and UiAutomator2 versions pinned in examples/appium/package-lock.json. It supports native and debuggable WebView/Chrome automation on Android 8 (API 26) and newer; the device version must be confirmed by the agent. Compatible ChromeDriver versions are downloaded by the pinned UiAutomator2 driver into each worker's temporary directory. This requires outbound access to the upstream ChromeDriver download services; the directory is removed with the worker. Client-supplied executable paths, download URLs, arbitrary mobile scripts and Appium plugins are not provided.
+В образ входят Appium и UiAutomator2 из `examples/appium/package-lock.json`. Для приложений Android, отлаживаемых WebView и Chrome нужен Android 8 (API 26) или новее. Версию устройства проверяет агент. UiAutomator2 загружает совместимый ChromeDriver во временную папку процесса, поэтому разрешите исходящие соединения со службой загрузки ChromeDriver. При остановке папка удаляется. Клиент не может указать путь к драйверу, изменить источник загрузки, передать произвольный мобильный сценарий или подключить плагин Appium.
 
-Install an Android SDK on the worker host, accept its licences and include Platform Tools and compatible Build Tools. The agent user must be able to read the directory. The optional image includes JDK 17 and the Linux libraries needed to run ChromeDriver, including libxcb. SDK tools are mounted read-only; SDK runtime downloads and automatic licence acceptance are disabled. ChromeDriver provisioning is separate from the SDK mount.
+Установите Android SDK с Platform Tools и подходящими Build Tools на узел агента, примите лицензии и дайте служебному пользователю доступ на чтение. В образ уже включены JDK 17 и необходимые для ChromeDriver библиотеки Linux, в том числе libxcb. SDK монтируется только для чтения. Автоустановка пакетов SDK и принятие лицензий во время работы отключены. ChromeDriver загружается отдельно.
 
-Build the base agent from the same source revision:
+Соберите базовый образ агента из той же версии исходников и подключите конфигурацию Appium.
 
 ```bash
 docker build -t remote-device-farm-agent:local ./agent
@@ -22,19 +22,21 @@ export RDF_ANDROID_SDK_DIR=/srv/android-sdk
 docker compose -f compose.yaml -f compose.agent.yaml -f compose.appium.yaml up -d --build agent
 ```
 
-Use the Compose files and environment files for the target installation. The optional overlay preserves the agent's existing key and control volumes. It sets a 2 GiB agent memory limit and allows two simultaneous Appium workers. Set RDF_APPIUM_MAX_WORKERS to 1–8 and adjust the container limit after measuring the intended workload. Emulator limits remain separate. A dedicated 384 MiB executable tmpfs holds worker files and downloaded ChromeDriver binaries; the agent’s general temporary directory retains its existing mount protection. Each worker creates a private npm project for Appium’s writable package cache and links to the installed, read-only driver packages. The worker directory is removed on release.
+Подставьте файлы Compose и переменные своей установки. Дополнительная конфигурация сохраняет тома ключей и управления. По умолчанию агенту выделено 2 ГиБ памяти и разрешено два процесса Appium одновременно. Измерьте нагрузку, затем при необходимости задайте `RDF_APPIUM_MAX_WORKERS` от 1 до 8 и измените лимит памяти. Для эмулятора лимиты задаются отдельно.
 
-For an existing SDK-equipped agent installation, RDF_APPIUM_ENTRY may point to an absolute Appium index.js from a project containing both pinned dependencies. The worker process discovers its driver from that project.
+Для рабочих файлов и ChromeDriver выделена исполняемая файловая система tmpfs размером 384 МиБ. Ограничения общей временной папки агента остаются в силе. Каждый процесс создаёт собственный проект npm с доступным для записи кэшем и ссылками на драйверы, открытые только для чтения. При освобождении устройства агент удаляет рабочую папку.
 
-## Client workflow
+Если на узле уже установлен SDK, можно указать в `RDF_APPIUM_ENTRY` абсолютный путь к `index.js` Appium. Обе зафиксированные зависимости должны быть установлены в том же проекте, откуда процесс будет загружать драйвер.
 
-1. Request a device through the existing queue API and retain the request ID.
-2. Wait for the device session to be running.
-3. Use https://farm.example.com/api/sessions/SESSION_ID/appium as the WebDriver base URL. Send Authorization: Bearer TOKEN on every request.
-4. Create one W3C session. The service pins its udid and UiAutomator2 system port to the assigned device.
-5. Delete the W3C session, then release the device using the retained queue request ID. Confirm device cleanup through the queue API.
+## Подключение клиента
 
-A native session request:
+1. Запросите устройство через очередь API и сохраните ID запроса.
+2. Дождитесь, пока сессия устройства перейдёт в состояние `running`.
+3. Укажите базовый адрес WebDriver `https://farm.example.com/api/sessions/SESSION_ID/appium`. Добавляйте заголовок `Authorization: Bearer TOKEN` в каждый запрос.
+4. Создайте одну сессию W3C. Ферма сама привяжет `udid` и системный порт UiAutomator2 к выданному устройству.
+5. Закрыв сессию W3C, освободите устройство по сохранённому ID запроса и дождитесь подтверждения очистки в API очереди.
+
+Чтобы работать с обычным приложением Android, создайте сессию с такими параметрами.
 
 ```json
 {
@@ -51,20 +53,22 @@ A native session request:
 }
 ```
 
-POST the object to the base URL followed by /session. Subsequent commands use the returned W3C driver ID, for example /session/DRIVER_ID/source. The device session ID and W3C driver ID are different identifiers.
+Отправьте этот объект методом `POST` на путь `/session` относительно базового адреса. Для дальнейших команд, например `/session/DRIVER_ID/source`, используйте возвращённый ID драйвера W3C. У сессии устройства на ферме свой ID.
 
-Install APKs through the service's application API before creating the W3C session. Do not pass app download URLs, host paths or driver executable paths in capabilities.
+Установите APK через API приложений до создания сессии W3C. Не передавайте в параметрах драйвера ссылки на APK или пути к файлам узла и исполняемым программам.
 
-## Access and lifecycle
+## Права и завершение работы
 
-All commands require an active device session accessible to its owner or an authorized administrator and sessions.control, sessions.files and sessions.console. Sharing a screen does not grant Appium access. Current account permissions and token revocation are checked for every HTTP request.
+Управлять Appium может владелец активной сессии либо уполномоченный администратор с правами `sessions.control`, `sessions.files` и `sessions.console`. Предоставление доступа к экрану само по себе этого не разрешает. Для каждого HTTP-запроса сервер проверяет права пользователя и действительность токена.
 
-Supported commands cover native element lookup, clicks, text entry, W3C actions, source, screenshot, orientation, timeouts and selected gestures. The agent rejects unlisted routes, another driver's ID, JavaScript outside a confirmed web context, shell execution, host file operations and client-selected ADB servers. Only UiAutomator2's ChromeDriver download feature is enabled; other insecure features remain disabled.
+Можно искать элементы, нажимать на них, вводить текст, выполнять действия W3C и поддерживаемые жесты, получать дерево интерфейса и снимки экрана, менять ориентацию и настраивать тайм-ауты. Агент отклонит неизвестный маршрут, чужой ID драйвера, JavaScript вне подтверждённого веб-контекста, команды оболочки, операции с файлами узла и попытку указать свой сервер ADB. Из функций UiAutomator2, требующих отдельного разрешения, доступна только загрузка ChromeDriver.
 
-Only one command may be in flight per device. A second session creation is rejected without replacing the active worker. Command and startup deadlines are finite. An uncertain upstream request stops the worker; automatic action retries are not performed. Stopping or expiring the device session terminates its worker and removes its temporary directory. Deleting only the W3C session does not release the device lease.
+Дождитесь ответа на предыдущую команду, прежде чем отправлять следующую. Создание второй сессии не заменит работающий процесс. Запуск и команды ограничены по времени. Если ответ Appium нельзя подтвердить, агент останавливает процесс, не повторяя действие. При остановке устройства и истечении аренды агент завершает процесс и удаляет временные файлы. Если закрыть только сессию W3C, аренда продолжится.
 
-## Verification
+## Как проверяли
 
-Automated checks exercise real loopback child-process startup/termination, driver affinity, capability restrictions, response redaction, temporary-directory cleanup and production HTTP authorization. The pinned Appium package has also answered /status locally and stopped cleanly. A Linux/SDK deployment with Android 16 passed native element lookup and clicks, source, PNG, a WEBVIEW context, automatic ChromeDriver provisioning and JavaScript through the service API. Ending the device session with Appium, ChromeDriver and packet capture active removed their processes, private worker directory, capture container, session networks and ADB forwards. A separate account was denied access to the Appium endpoint.
+Автотесты проверяют запуск и остановку локального процесса, привязку драйвера, допустимые параметры, скрытие чувствительных данных, очистку временной папки и авторизацию на маршрутах HTTP. Зафиксированная версия Appium ответила на `/status` и штатно остановилась.
 
-The live check used a debuggable fixture app, 2 GiB of guest RAM and a 6 GiB emulator-container limit with software rendering. Memory requirements depend on the app and rendering workload. Other Android/WebView versions, WebDriver clients and concurrent live device runs remain **Not tested**. See [verification limits](../verification.md).
+На Linux с Android SDK и Android 16 также проверили поиск и нажатие элементов, получение дерева и PNG, переключение в `WEBVIEW`, установку ChromeDriver и JavaScript через API. При завершении сессии с работающими Appium, ChromeDriver и захватом трафика ферма удалила процессы, временную папку, контейнер захвата, сети и перенаправления ADB. Другая учётная запись не получила доступ к Appium.
+
+Для этой проверки использовали тестовое приложение с включённой отладкой, 2 ГиБ ОЗУ внутри Android и ограничение контейнера в 6 ГиБ с программным рендерингом. Потребление памяти зависит от приложения и графики. Другие версии Android и WebView, другие клиенты WebDriver и одновременная работа с несколькими устройствами [ещё не проверены](../verification.md).

@@ -1,43 +1,43 @@
-# Localization
+# Как выбрать язык и обновить перевод интерфейса
 
-## Languages
+## Выбор языка
 
-The interface and MCP tool descriptions support English, Russian, Simplified Chinese, Hindi, Spanish, Arabic, French, Bengali, Brazilian Portuguese, Urdu, Indonesian and German.
+Интерфейс и описания инструментов MCP доступны на английском, русском, упрощённом китайском, хинди, испанском, арабском, французском, бенгальском, бразильском португальском, урду, индонезийском и немецком языках.
 
-The language menu is available before sign-in and under **Settings → Appearance**. It searches native names, English names and language codes. A choice is saved in the browser and synchronized between tabs. Switching languages preserves an open device and its connections.
+Выберите язык перед входом или в разделе **Параметры → Оформление**. В строке поиска можно ввести название на самом языке, его английское название или код. Браузер запоминает выбор и применяет его в других вкладках. При смене языка устройство остаётся открытым, соединения сохраняются.
 
-Arabic and Urdu use right-to-left layout. Commands, logs, URLs and device coordinates retain their original direction. Dates, numbers and alphabetical sorting follow the selected locale.
+Для арабского языка и урду интерфейс читается справа налево. Команды, журналы, URL и координаты сохраняют исходное направление. Формат дат и чисел и порядок сортировки зависят от выбранного языка.
 
-## Message files
+## Где хранятся тексты
 
-| File | Contents |
+| Файл | Содержимое |
 | --- | --- |
-| `shared/messages.json` | Source messages in Russian and English; keys remain stable. |
-| `shared/locales/<language>.json` | A complete translation for each additional language. |
-| `shared/languages.json` | Language names, locale codes, search aliases and text direction. |
-| `shared/locales/revisions.json` | Fingerprints of the source and reviewed translations. |
-| `shared/diagnostics.json` | Stable English operational diagnostics for server and agent logs. |
-| `shared/interface-examples.json` | Literal commands, configuration examples and log labels. |
+| `shared/messages.json` | Русские и английские исходные сообщения с постоянными ключами |
+| `shared/locales/<language>.json` | Полный словарь одного из остальных языков |
+| `shared/languages.json` | Названия языков, коды, варианты для поиска и направление текста |
+| `shared/locales/revisions.json` | Контрольные суммы исходных и проверенных переводов |
+| `shared/diagnostics.json` | Служебные сообщения на английском языке для журналов сервера и агента |
+| `shared/interface-examples.json` | Команды, примеры настроек и подписи в журналах, которые воспроизводятся дословно |
 
-User data, Android output, Logcat, protocol identifiers and commands retain their original text. Operational diagnostics are not translated. User-facing validation, notifications, hints and accessible labels belong in the translated dictionary.
+Данные пользователя, вывод Android, Logcat, идентификаторы протоколов, команды и служебные сообщения сохраняются в исходном виде. Сообщения о проверке полей, уведомления, подсказки и подписи для средств доступности добавляйте в словарь переводов.
 
-The browser loads each additional dictionary when needed. A failed download keeps the current language and offers a retry. The server uses `uiMessage()` with its established API language; the browser resolves these messages in the selected language. Agent and MCP packages include generated subsets of the shared catalogs.
+Браузер загружает словари по мере необходимости. Если загрузка не удалась, он сохраняет текущий язык и предлагает повторить попытку. На сервере `uiMessage()` формирует ответ на языке API, а браузер показывает его на выбранном языке. В пакеты агента и MCP входят только нужные им части общих словарей.
 
-## Adding or changing copy
+## Как добавить или изменить сообщение
 
-1. Add or update the Russian and English source message. Prefer a descriptive key. Keep existing keys stable.
-2. Update all ten additional translations. Do not ship English placeholders for missing prose.
-3. Read the caller to establish context: button, status, warning, instruction or diagnostic. Use short, natural product language and consistent terminology. Preserve the meaning of permissions, destructive actions and recovery instructions.
-4. Check the rendered interface, including long translations and right-to-left layouts. Keep comparable controls aligned.
-5. Review the affected translations, then record their fingerprints and run the checks below.
+1. Откройте место вызова и выясните, что увидит человек. Подпись кнопки должна называть действие, а предупреждение объяснять, к чему оно приведёт и как восстановить работу.
+2. Обновите русскую и английскую версии. Для нового сообщения выберите понятный ключ, а существующие ключи оставьте прежними.
+3. Подготовьте остальные десять переводов. Сохраните смысл ограничений доступа, предупреждений об удалении и шагов восстановления. Проверьте, что нигде не осталось временного текста на английском.
+4. Посмотрите на результат в интерфейсе. Проверьте длинные переводы и языки с письмом справа налево. Кнопки и поля в одной строке должны оставаться выровненными.
+5. Перечитайте переводы в контексте, обновите их контрольные суммы и выполните проверки ниже.
 
-Use `t(key, parameters)` in the browser. Translate complete sentences instead of concatenating fragments. Parameter names and repetitions must match every language. Use `TranslatedText` when a sentence contains formatted values or links; it allows word order to change without interpreting translation text as HTML.
+В браузере используйте `t(key, parameters)`. Переводите предложение целиком, чтобы можно было менять порядок слов. Имена параметров и число повторений должны совпадать во всех языках. Если в тексте есть выделенные значения или ссылки, используйте `TranslatedText`. Он позволяет переставлять части фразы без интерпретации перевода как HTML.
 
-Build translated lists at render time or use getters. Do not freeze text or date formatters during module initialization. Memoized copy must depend on language. Store message keys where possible; use `localizeText()` for previously created notices and API messages. Use `getLocale()` for dates, numbers and sorting.
+Формируйте переведённые списки при отображении или через геттеры. Если сохранить текст или формат даты при загрузке модуля, после смены языка он может остаться прежним. Учитывайте язык при кэшировании. По возможности храните ключи сообщений. Для существующих уведомлений и ответов API используйте `localizeText()`, а для форматирования и сортировки `getLocale()`.
 
-Brands, commands, flags, paths and API field names remain unchanged. Use native language names in the language menu. Avoid literal translations that obscure the action, and do not add marketing claims to operational messages.
+Сохраняйте написание марок, команд, флагов, путей и полей API. В меню языков используйте их собственные названия. Выбирайте понятные формулировки, по которым человек сможет предсказать результат действия.
 
-## Checks
+## Проверки
 
 ```bash
 # Review changed translations before recording them.
@@ -53,8 +53,8 @@ cd frontend
 npx playwright test e2e/language.spec.ts
 ```
 
-The source guard rejects visible JSX literals, literal labels and untranslated Russian strings, and checks message references in the UI, server and agent. The dictionary validator rejects missing or extra keys, changed placeholders, control characters and stale translation fingerprints. Static checks cannot prove that every dynamically constructed value is localized; review new display paths as part of feature work.
+Проверка исходников выявляет строки в JSX, подписи и русский текст в обход словаря и сверяет ссылки на сообщения интерфейса, сервера и агента. Проверка словарей выявляет недостающие и лишние ключи, изменения параметров, управляющие символы и устаревшие контрольные суммы. Новые сообщения, которые формируются во время работы, дополнительно просмотрите в интерфейсе.
 
-Browser tests cover language persistence, search, keyboard navigation, download failures, both themes, enlarged text and switching while a device is open. Automated checks do not replace linguistic review.
+В браузере тестируют сохранение языка, поиск, управление с клавиатуры, ошибки загрузки, обе темы, увеличенный текст и смену языка при открытом устройстве. После тестов перечитайте сами фразы.
 
-Docker builds receive the shared directory through the `rdf_ui_messages` build context configured in Compose and CI. Direct server or frontend builds must pass `--build-context rdf_ui_messages=../shared` from the corresponding directory. A direct server build also needs `--build-context rdf_agent_sources=../agent --build-context rdf_node_firewall=../deploy/firewall` to package the Linux agent and its node policy.
+При сборке Docker через Compose и CI общий каталог передаётся как контекст `rdf_ui_messages`. Если собираете сервер или интерфейс вручную из соответствующей папки, добавьте `--build-context rdf_ui_messages=../shared`. Серверу также нужны `--build-context rdf_agent_sources=../agent --build-context rdf_node_firewall=../deploy/firewall` для упаковки Linux-агента и сетевых правил узла.

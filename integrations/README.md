@@ -4,18 +4,18 @@ Each platform uses its native reusable format. The packages share the [RDF CLI](
 
 | Platform | Package | Guide |
 | --- | --- | --- |
-| TeamCity | Server/agent build runner ZIP | [TeamCity](../docs/ci/teamcity.md) |
-| GitHub Actions | JavaScript Action with an always-running post hook | [GitHub Actions](../docs/ci/github-actions.md) |
-| GitLab CI | CI Component | [GitLab](../docs/ci/gitlab-component.md) |
-| Jenkins | Shared Library | [Jenkins](../docs/ci/jenkins-library.md) |
-| Azure Pipelines | Task extension VSIX with post-job recovery | [Azure Pipelines](../docs/ci/azure-pipelines.md) |
-| CircleCI | Orb with bundled runtime, JUnit and artifact steps | [CircleCI](../docs/ci/circleci.md) |
-| Bitbucket Pipelines | Docker Pipe | [Bitbucket](../docs/ci/bitbucket-pipelines.md) |
-| Gradle | Plugin and Maven marker | [Gradle](../docs/ci/gradle.md) |
+| TeamCity | Server/agent build runner ZIP | [TeamCity](../docs/en/ci/teamcity.md) |
+| GitHub Actions | JavaScript Action with an always-running post hook | [GitHub Actions](../docs/en/ci/github-actions.md) |
+| GitLab CI | CI Component | [GitLab](../docs/en/ci/gitlab-component.md) |
+| Jenkins | Shared Library | [Jenkins](../docs/en/ci/jenkins-library.md) |
+| Azure Pipelines | Task extension VSIX with post-job recovery | [Azure Pipelines](../docs/en/ci/azure-pipelines.md) |
+| CircleCI | Orb with bundled runtime, JUnit and artifact steps | [CircleCI](../docs/en/ci/circleci.md) |
+| Bitbucket Pipelines | Docker Pipe | [Bitbucket](../docs/en/ci/bitbucket-pipelines.md) |
+| Gradle | Plugin and Maven marker | [Gradle](../docs/en/ci/gradle.md) |
 
-API tokens belong in CI secrets. Tests receive the device address without the service token. Concurrent jobs require separate workspaces and ADB environments. [Worker requirements and recovery](../docs/ci/native-packages.md).
+Store API tokens in CI secrets. A command started directly with `rdf.sh run` inherits exported environment variables, including `RDF_TOKEN`. For tests that only need ADB, run `bash ci/rdf.sh run -- env -u RDF_TOKEN bash ci/android-tests.sh` after copying the CLI into your project. Concurrent jobs require separate workspaces and ADB environments. [Worker requirements and recovery](../docs/en/ci/native-packages.md).
 
-Packages are available from source. CI produces TeamCity and Azure installable archives. No public Marketplace, Orb Registry, Docker image or Gradle Plugin Portal release is published. Controller acceptance is listed in [verification](../docs/ci/README.md); local tests do not establish live controller compatibility.
+See the [version and upgrade guide](../docs/en/ci/compatibility.md) for current pins and local checks. Packages are available from source. CI produces TeamCity and Azure installable archives. No public Marketplace, Orb Registry, Docker image or Gradle Plugin Portal release is published. Use the [verification table](../docs/en/ci/README.md) to plan tests on your own CI controller.
 
 ## Maintainer checks
 
