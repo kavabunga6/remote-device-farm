@@ -1,8 +1,9 @@
+import { finishedImageBuild, MAX_IMAGE_JOBS, validImageJobId } from '../../../shared/image-build-state.mjs';
 import { readOutboundProxy, updateOutboundProxy, outboundProxyFor } from '../outbound-proxy.js';
 import { uiMessage } from '../messages.js';
 import { recordServiceLog } from '../service-log.js';
 import { operationalError } from '../startup.js';
-import { completeImageCheck } from '../image-readiness.js';
+import { catalogImages } from '../image-catalog.js';
 import type { Express } from 'express';
 import type { Pool } from 'pg';
 import type { AgentHub } from '../agent.js';
@@ -77,20 +78,6 @@ export function registerImageRoutes(app: Express, context: ServerContext, worker
     res.json({ ok: true, builder: enabled ? req.params.id : null });
   }));
 
-  async function profilesByImage(): Promise<Map<string, Array<{ id: string; name: string; enabled: boolean; current: boolean }>>> {
-    const images = await pool.query('SELECT * FROM emulator_images');
-    const profiles = await pool.query(`SELECT id,name,enabled,image FROM profiles WHERE removed_at IS NULL AND id NOT LIKE 'device-%'`);
-    const result = new Map<string, Array<{ id: string; name: string; enabled: boolean; current: boolean }>>();
-    for (const image of images.rows) {
-      const base = `${image.repository}:${image.tag}`;
-      const pinned = `${image.repository}@${image.digest}`;
-      result.set(`${image.repository}|${image.package}`, profiles.rows
-        .filter(row => String(row.image).startsWith(base + '@') || row.image === base || row.image === pinned)
-        .map(row => ({ id: String(row.id), name: String(row.name), enabled: row.enabled === true, current: row.image === `${base}@${image.digest}` || row.image === pinned })));
-    }
-    return result;
-  }
-
   app.get('/api/admin/emulator-images/catalog-status', requireAuth, requireAdmin, route(async (_req, res) => {
     const builder = await builderHost(pool, hub, config.autoImageBuilder);
     const empty = { builder, startedAt: null, updatedAt: null, progress: null };
@@ -113,16 +100,9 @@ export function registerImageRoutes(app: Express, context: ServerContext, worker
     await worker.recordJobs(catalog.jobs ?? [], builder.id);
     const address = activeAddress(registry);
     const repository = address ? `${address}/${IMAGE_REPOSITORY}` : null;
-    const built = repository ? (await pool.query('SELECT * FROM emulator_images WHERE repository=$1', [repository])).rows : [];
-    const profiles = await profilesByImage();
     res.json({
       registry, builder, abi: catalog.abi, refreshedAt: catalog.refreshedAt,
-      images: (catalog.images ?? []).map(image => {
-        const row = built.find(item => item.package === image.package);
-        const linked = row ? profiles.get(`${row.repository}|${row.package}`) ?? [] : [];
-        return { ...image, tag: row?.tag ?? image.tag, built: Boolean(row), digest: row?.digest ?? null, builtAt: row?.built_at ?? null, sizeMb: row?.size_mb ?? null,
-          validated:completeImageCheck(row?.validation), profiles: linked, updateAvailable: linked.some(profile => !profile.current) };
-      }),
+      images: await catalogImages(pool, repository, catalog.images ?? []),
       jobs: catalog.jobs ?? [],
     });
   }));
@@ -131,7 +111,7 @@ export function registerImageRoutes(app: Express, context: ServerContext, worker
   // builder, including when the administrator selects a different one.
   async function buildSnapshot(hostId: unknown, jobId?: string) {
     if (typeof hostId !== 'string' || !hostId.length || hostId.length > 200 || hostId.trim() !== hostId || /[\x00-\x1f\x7f]/.test(hostId) ||
-        (jobId !== undefined && !/^[A-Za-z0-9-]{1,64}$/.test(jobId))) {
+        (jobId !== undefined && !validImageJobId(jobId))) {
       throw new ApiError(400, 'invalid_build_snapshot', uiMessage('ui.836de7d8cb7f', {}, 'en'));
     }
     const host = (await pool.query('SELECT id, coalesce(display_name, name) AS name FROM hosts WHERE id=$1 AND removed_at IS NULL', [hostId])).rows[0];
@@ -151,7 +131,7 @@ export function registerImageRoutes(app: Express, context: ServerContext, worker
     const snapshot = await buildSnapshot(builder.id);
     // A successful push can precede the worker transaction that updates the inventory.
     // Only the latter should prompt the UI to refresh its profile and digest references.
-    const done = (snapshot.jobs as AgentJob[]).filter(job => job?.state === 'done').map(job => job.id);
+    const done = (snapshot.jobs as AgentJob[]).filter(job => job?.state === 'done' && validImageJobId(job.id)).map(job => job.id);
     const recorded = done.length ? (await pool.query<{ job_id: string }>(
       "SELECT job_id FROM emulator_image_job_receipts WHERE host_id=$1 AND job_id=ANY($2::text[]) AND state='done'",
       [builder.id, done],
@@ -182,7 +162,7 @@ export function registerImageRoutes(app: Express, context: ServerContext, worker
   app.post('/api/admin/emulator-images/builds', requireAuth, requireAdmin, route(async (req, res) => {
     if ((await pool.query("SELECT 1 FROM image_cleanup_jobs WHERE scope='registry' AND state IN ('queued','running') LIMIT 1")).rowCount) throw new ApiError(409, 'image_maintenance', uiMessage('images.error.image_maintenance'));
     const packages = req.body?.packages;
-    if (!Array.isArray(packages) || !packages.length || packages.length > 50 || packages.some(item => typeof item !== 'string' || item.length > 120)) {
+    if (!Array.isArray(packages) || !packages.length || packages.length > MAX_IMAGE_JOBS || packages.some(item => typeof item !== 'string' || item.length > 120)) {
       throw new ApiError(400, 'invalid_build', uiMessage('ui.3a073dc149ec', {}, 'en'));
     }
     const builder = await builderHost(pool, hub, config.autoImageBuilder);
@@ -200,7 +180,7 @@ export function registerImageRoutes(app: Express, context: ServerContext, worker
   app.post('/api/admin/emulator-images/builds/:jobId/cancel', requireAuth, requireAdmin, route(async (req, res) => {
     const jobId = req.params.jobId!;
     const hostId = req.body?.builderHostId;
-    if (!/^[A-Za-z0-9-]{1,64}$/.test(jobId) || typeof hostId !== 'string' ||
+    if (!validImageJobId(jobId) || typeof hostId !== 'string' ||
         !hostId.length || hostId.length > 200 || hostId.trim() !== hostId || /[\x00-\x1f\x7f]/.test(hostId)) {
       throw new ApiError(400, 'invalid_build_cancel', uiMessage('ui.836de7d8cb7f', {}, 'en'));
     }
@@ -221,7 +201,7 @@ export function registerImageRoutes(app: Express, context: ServerContext, worker
       throw new ApiError(502, 'image_build_cancel_failed', uiMessage('ui.c2764d4b9302', {}, 'en'));
     }
     const jobs = Array.isArray(result.jobs) ? (result.jobs as AgentJob[]).filter(job => job?.id === jobId) : [];
-    if (jobs.length !== 1 || !['cancelling', 'cancelled', 'done', 'failed'].includes(jobs[0]!.state)) {
+    if (jobs.length !== 1 || (jobs[0]!.state !== 'cancelling' && !finishedImageBuild(jobs[0]!.state))) {
       throw new ApiError(502, 'image_build_cancel_failed', uiMessage('ui.a6384d09b25c', {}, 'en'));
     }
     await recordAuditEvent(pool, { action: 'emulator_image.build_cancel_requested', actor: current(res).user,

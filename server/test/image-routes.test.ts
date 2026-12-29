@@ -449,6 +449,44 @@ test('background worker imports and acknowledges completed builds while no catal
   } finally { await f.close(); }
 });
 
+test('a full retained history needs no repeat transactions and still acknowledges after a lost reply', async () => {
+  const f = await fixture();
+  try {
+    await f.db.query("UPDATE registry_settings SET builtin_address='farm.example.com'");
+    const old = completedJob('legacy');
+    const history = [{ ...old }, ...Array.from({ length: 49 }, (_, i) =>
+      ({ ...completedJob('finished-' + i), state: i % 2 ? 'failed' : 'cancelled' }))];
+    f.setJobs(history);
+    await f.worker.poll();
+    assert.equal((await f.db.query('SELECT job_id FROM emulator_image_job_receipts')).rows.length, history.length);
+    f.commands.length = 0;
+    let transactions = 0;
+    const pool = { query: f.pool.query, connect: async () => {
+      transactions++;
+      return f.pool.connect();
+    } } as unknown as Pool;
+    const worker = new ImageBuildWorker(pool, f.hub);
+    await worker.poll();
+    assert.deepEqual(await worker.recordJobs([old], 'builder'), {});
+    assert.equal(transactions, 0);
+    const acknowledged = f.commands.find(command => command.params.acknowledged)?.params.acknowledged as string[];
+    assert.deepEqual(new Set(acknowledged), new Set(history.map(job => job.id)));
+
+    // A previous agent may have sent the same result without validation details.
+    const validation = { version: 1, checks: { off: { bootCompleted: true, adbSecure: true, unauthorizedAdb: true,
+      rendererVerified: true, deviceVerified: true, resourcesVerified: true } } };
+    const replay = { ...old, validation };
+    await worker.recordJobs([replay], 'other');
+    assert.equal((await f.db.query<{ validation: unknown }>("SELECT validation FROM emulator_image_job_receipts WHERE host_id='builder' AND job_id='legacy'")).rows[0]?.validation, null);
+    const before = transactions;
+    await worker.recordJobs([replay], 'builder');
+    await worker.recordJobs([replay], 'builder');
+    assert.equal(transactions, before + 1);
+    const result = await f.db.query("SELECT validation FROM emulator_image_job_receipts WHERE host_id='builder' AND job_id='legacy'");
+    assert.deepEqual(result.rows, [{ validation }]);
+  } finally { await f.close(); }
+});
+
 test('disconnection retries without acknowledgement and invalid profiles roll back the image and receipt', async () => {
   const f = await fixture();
   try {
@@ -503,7 +541,10 @@ test('one malformed result does not block another completed build and overlappin
   const f = await fixture();
   try {
     await f.db.query("UPDATE registry_settings SET builtin_address='farm.example.com'");
-    f.setJobs([completedJob('valid') as unknown as Record<string, unknown>, { ...completedJob('bad'), profiles: [{ id: 'invalid' }] }]);
+    f.setJobs([
+      { ...completedJob('valid') }, { ...completedJob('bad'), profiles: [{ id: 'invalid' }] },
+      ...['', 'a'.repeat(65), 'has\0nul', 'path/segment'].map(id => ({ ...completedJob(id) })),
+    ]);
     const first = f.worker.poll();
     assert.equal(f.worker.poll(), first);
     await first;

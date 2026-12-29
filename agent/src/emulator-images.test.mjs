@@ -203,6 +203,30 @@ test('a corrupt ledger fails visibly instead of silently discarding jobs', () =>
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
+test('failed acknowledgements cannot make retained builds evictable and retry is idempotent', () => {
+  const committed = [];
+  let fail = true;
+  const images = testedImages({ docker: fakeDocker(), store: {
+    read: () => [], write: jobs => {
+      if (fail) throw new Error('disk full');
+      committed.push(structuredClone(jobs));
+    },
+  } });
+  const states = ['done', 'failed', 'cancelled', 'cancelling', 'validating', 'building', 'pushing', 'queued'];
+  images.jobs = states.map(state => ({ id: state, state, log: [], profiles: [] }));
+  const before = structuredClone(images.jobs);
+  const running = images.jobs.at(-1);
+  assert.throws(() => images.acknowledge(states), /disk full/);
+  assert.deepEqual(images.jobs, before);
+  fail = false;
+  for (const delivery of [states, states.toReversed(), [], ['unknown', 'queued', 'done']]) {
+    images.acknowledge(delivery);
+    assert.deepEqual(images.jobs.filter(job => job.acknowledged).map(job => job.state), ['done', 'failed', 'cancelled']);
+    assert.equal(images.jobs.at(-1), running);
+    assert.deepEqual(committed, [images.jobs]);
+  }
+});
+
 test('queue admission is atomic and cannot evict active or unacknowledged jobs', async () => {
   const images = testedImages({ docker: fakeDocker() });
   await images.catalog();

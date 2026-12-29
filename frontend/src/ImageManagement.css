@@ -200,6 +200,19 @@ button.image-summary-item:hover,button.image-summary-item[aria-pressed=true]{col
 .image-size-note{padding-top:4px}
 
 .image-policy-field input{height:2.5rem;min-height:2.5rem}
-@container(max-width:60rem){.image-policy-sections{grid-template-columns:1fr}.image-name-column{width:38%}.image-section-heading>div:first-child{flex-basis:100%}}
+@container(max-width:60rem){.image-policy-sections{grid-template-columns:1fr}.image-section-heading>div:first-child{flex-basis:100%}}
+/* Fit the usage and action columns alongside the desktop navigation. */
+@container(max-width:52rem){
+  .image-inventory-table{min-width:31rem}
+  .image-inventory-table :is(td,th){padding-inline:.5rem}
+  .image-select-column{width:2rem}
+  .image-name-column{width:36%}
+  .image-size-column{width:13%}
+  .image-date-column{width:16%}
+  .image-action-column{width:2.875rem}
+  .image-inventory-table .image-numeric{white-space:normal}
+  .image-inventory-table td{padding-block:10px}
+  .image-inventory-table .image-details summary code{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+}
 @container(max-width:46rem){.image-toolbar{flex-wrap:wrap;gap:4px 12px}.image-tabs{gap:14px}.image-controls,.image-controls.has-node{grid-template-columns:repeat(2,minmax(0,1fr))}.image-controls:not(.has-node) .image-search-field{grid-column:1/-1}.image-controls.has-node .image-node-field{grid-column:1;grid-row:1}.image-controls.has-node .image-version-field{grid-column:2;grid-row:1}.image-controls.has-node .image-search-field{grid-column:1/-1;grid-row:2}.image-controls.has-node .image-usage-field{grid-column:1/-1;grid-row:3}.image-empty-state{flex-wrap:wrap}.image-empty-state>.button{margin-inline-start:4rem}.image-summary-item{font-size:.75rem}}
 @container(max-width:32rem){.image-policy-grid{grid-template-columns:1fr}.image-inventory-summary{gap:4px 12px}.image-policy-footer{grid-template-columns:minmax(0,1fr)}.image-policy-save{display:flex;flex-direction:column;gap:.5rem;grid-column:1;grid-row:4;align-items:flex-start}.image-empty-state{padding:1.25rem}.image-empty-state>.button{margin-inline-start:0}}

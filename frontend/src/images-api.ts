@@ -1,3 +1,4 @@
+import type { ImageBuildState } from '../../shared/image-build-state.mjs';
 import { apiRequest } from './api';
 
 export type ImageFlavor = 'aosp' | 'google_apis' | 'google_play';
@@ -26,7 +27,7 @@ export interface BuildJob {
   id: string;
   package: string;
   image: string;
-  state: 'queued' | 'building' | 'validating' | 'pushing' | 'cancelling' | 'cancelled' | 'done' | 'failed';
+  state: ImageBuildState;
   progress?: { step: number; steps: number; percent: number | null };
   log?: string[];
   error?: string | null;

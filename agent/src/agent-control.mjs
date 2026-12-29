@@ -15,7 +15,9 @@ import { deleteDisk, DISK_VERSION, sameDisk, validateVirtualDevice } from './vir
 import { runKeyed } from './keyed-queue.mjs';
 import { EmulatorImageValidator, ImageCheckDeferred } from './emulator-image-validation.mjs';
 import { DockerClient } from './docker.mjs';
-import { validateProfile, validateImage, validateRegistryAuth } from './config.mjs';
+import { validateProfile } from './config.mjs';
+import { serializeAdmission } from './control-admission.mjs';
+import { prewarmImage, removeCachedImages } from './control-image-cache.mjs';
 import { EmulatorImages } from './emulator-images.mjs';
 import { BoundedImageBuilder } from './bounded-image-builder.mjs';
 import { resolveGpuBackend } from './docker-options.mjs';
@@ -170,51 +172,12 @@ export class AgentControl {
     }
   }
 
-  async removeCachedImages(ids, protectedRefs, signal) {
-    if (this.cacheCleanup || this.preparing.size || this.cachePulls || this.imageCheckFlight
-      || this.images.jobList().some(job => ['queued', 'building', 'validating', 'pushing', 'cancelling'].includes(job.state))) {
-      throw new Error('image_cache_busy');
-    }
-    const deadline = AbortSignal.timeout(50000);
-    const combined = signal ? AbortSignal.any([signal, deadline]) : deadline;
-    combined.throwIfAborted();
-    const owner = {};
-    this.cacheCleanup = owner;
-    let abort;
-    const cancelled = new Promise((_, reject) => {
-      abort = () => reject(combined.reason);
-      combined.addEventListener('abort', abort, { once: true });
-    });
-    const work = this.startQueue.catch(() => {}).then(() => {
-      combined.throwIfAborted();
-      return this.cache.remove(ids, protectedRefs, combined);
-    });
-    this.startQueue = work.catch(() => {});
-    try { return await Promise.race([work, cancelled]); }
-    finally {
-      combined.removeEventListener('abort', abort);
-      if (this.cacheCleanup === owner) this.cacheCleanup = false;
-    }
+  removeCachedImages(ids, protectedRefs, signal) {
+    return removeCachedImages(this, ids, protectedRefs, signal);
   }
 
-  async prewarmImage(image, auth, { signal } = {}) {
-    if (this.cacheCleanup) throw new Error('image_cache_busy');
-    const checked = validateImage(image, this.config.allowedPrefixes, this.config.trustedPrefixes ?? []);
-    if (!/@sha256:[0-9a-f]{64}$/.test(checked)) throw new Error(diagnostic('agent-control.75deb7947f'));
-    const credentials = validateRegistryAuth(auth);
-    const deadline = AbortSignal.timeout(30 * 60_000);
-    const combined = signal ? AbortSignal.any([signal, deadline]) : deadline;
-    this.cachePulls++;
-    const work = this.prewarmQueue.catch(() => {}).then(async () => {
-      combined.throwIfAborted();
-      await this.docker.ensureImage(checked, () => {}, { signal: combined, auth: credentials });
-      await this.cache.touch(checked);
-      if (this.config.readAhead) await this.readAhead(checked, combined);
-      combined.throwIfAborted();
-      return { image: checked, ready: true };
-    });
-    this.prewarmQueue = work.catch(() => {});
-    return work.finally(() => { this.cachePulls--; });
+  prewarmImage(image, auth, options) {
+    return prewarmImage(this, image, auth, options);
   }
 
   readAhead(image, signal) {
@@ -293,20 +256,18 @@ export class AgentControl {
 
   serialPolicy(input) {
     const policy = validateNodePolicy(input);
-    const current = this.startQueue.catch(() => {}).then(() => {
+    return serializeAdmission(this, () => {
       this.policy = policy;
       return policy;
     });
-    this.startQueue = current.catch(() => {});
-    return current;
   }
 
   serialStart(sessionId, profile, adbPublicKey, onProgress = () => {}, options = {}) {
     onProgress({ stage: 'waiting_image' });
-    const work = () => { options.signal?.throwIfAborted(); return this.start(sessionId, profile, adbPublicKey, onProgress, options); };
-    const current = this.startQueue.catch(() => {}).then(work);
-    this.startQueue = current.catch(() => {});
-    return current;
+    return serializeAdmission(this, () => {
+      options.signal?.throwIfAborted();
+      return this.start(sessionId, profile, adbPublicKey, onProgress, options);
+    });
   }
 
   async start(sessionId, profileInput, adbPublicKey, onProgress, { signal, onLog } = {}) {

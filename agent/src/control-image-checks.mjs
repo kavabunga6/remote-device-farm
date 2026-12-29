@@ -1,3 +1,4 @@
+import { serializeAdmission } from './control-admission.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { diagnostic } from './diagnostics.mjs';
 import { eligibleImage, readAndroidImage } from './android-readahead.mjs';
@@ -36,14 +37,14 @@ export async function verifyArtifact(control, image, { entry, profiles = [], sig
     // Share admission serialization with session starts. Return the test promise
     // in a wrapper so the queue protects admission, without blocking a user for
     // the entire Android boot. A new start aborts the test and waits for cleanup.
-    const admitted = control.startQueue.catch(() => {}).then(() => {
+    const admitted = serializeAdmission(control, () => {
+      combined.throwIfAborted();
       if (control.preparing.size || control.imageCheckFlight) throw new ImageCheckDeferred();
       control.imageCheckController = controller;
       const flight = checkProfiles(control, image, { entry, profiles, signal: combined, onLine }, host);
       control.imageCheckFlight = flight;
       return { flight };
     });
-    control.startQueue = admitted.catch(() => {});
     try { return await (await admitted).flight; }
     catch (error) {
       if (error.code === 'image_check_cleanup') { control.imageCheckCleanupError = error; throw error; }
@@ -63,7 +64,7 @@ export async function readAhead(control, image, signal) {
   const combined = AbortSignal.any([signal, controller.signal]);
   // Serialize admission only. A real launch cancels the I/O via the same
   // path as an image check and waits for confirmed container removal.
-  const admitted = control.startQueue.catch(() => {}).then(async () => {
+  const admitted = serializeAdmission(control, async () => {
     if (control.preparing.size || control.imageCheckFlight || control.imageCheckCleanupError || control.images.builder.active) return;
     const { occupied, host } = await control.capacity();
     if (control.preparing.size || control.images.builder.active || occupied.length ||
@@ -73,7 +74,6 @@ export async function readAhead(control, image, signal) {
     control.imageCheckFlight = readAndroidImage(control.docker, control.imageValidator, metadata.Id, combined);
     return { flight: control.imageCheckFlight };
   });
-  control.startQueue = admitted.catch(() => {});
   try { await (await admitted)?.flight; }
   catch (error) {
     if (error.code === 'image_check_cleanup') { control.imageCheckCleanupError = error; throw error; }

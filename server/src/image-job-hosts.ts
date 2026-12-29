@@ -1,3 +1,4 @@
+import { activeImageBuild, finishedImageBuild } from '../../shared/image-build-state.mjs';
 import type { PoolClient } from 'pg';
 import type { AgentHub } from './agent.js';
 import { ApiError } from './http-common.js';
@@ -23,8 +24,8 @@ export async function activeImageBuilds(hub: Pick<AgentHub, 'command'>, hostId: 
   const images: string[] = [];
   for (const job of reply.jobs) {
     if (!job || typeof job.state !== 'string') throw unknown();
-    if (['done', 'failed', 'cancelled'].includes(job.state)) continue;
-    if (!['queued', 'building', 'validating', 'pushing', 'cancelling'].includes(job.state) ||
+    if (finishedImageBuild(job.state)) continue;
+    if (!activeImageBuild(job.state) ||
         typeof job.image !== 'string' || !job.image.trim()) throw unknown();
     images.push(job.image);
   }

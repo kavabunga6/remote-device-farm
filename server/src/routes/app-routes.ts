@@ -210,12 +210,14 @@ export function registerAppRoutes(app: Express, context: ServerContext): void {
     try { url = parseDownloadUrl(req.body?.url, store); } catch (error) { throw error instanceof DownloadError ? downloadStatus(error) : error; }
     const file = path.join(tmpDir, `${randomUUID()}.apk`);
     const release = acquire(session.hostId);
+    let downloaded = false;
     try {
       await mkdir(tmpDir, { recursive: true, mode: 0o700 });
       activity.touch(session.id);
       let size: number;
       try { ({ size } = await downloadToFile(url.toString(), file, store)); }
       catch (error) { throw error instanceof DownloadError ? downloadStatus(error) : new ApiError(502, 'download_failed', uiMessage('ui.4f9adb2b15c1', {}, 'en')); }
+      downloaded = true;
       const name = /\.(apks|zip)$/i.test(url.pathname) ? safeUploadName(path.posix.basename(url.pathname)) : 'download.apk';
       if (!hasZipMagic(await readHead(file)) || !(await inspectApplication(file, name))) throw new ApiError(400, 'not_apk', uiMessage('ui.1b2b04a52bcc', {}, 'en'));
       const output = await sendApk(req, res, session, file, size, await sha256File(file), name.toLowerCase().split('.').at(-1));
@@ -223,7 +225,7 @@ export function registerAppRoutes(app: Express, context: ServerContext): void {
       res.json({ ok: true, output });
     } finally {
       release();
-      await rm(file, { force: true });
+      if (downloaded) await rm(file, { force: true });
     }
   }));
 }

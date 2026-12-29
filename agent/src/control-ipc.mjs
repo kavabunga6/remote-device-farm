@@ -1,3 +1,4 @@
+import { MAX_IMAGE_JOBS, validImageJobId } from './generated/image-build-state.mjs';
 import { validateOutboundProxy } from './outbound-proxy.mjs';
 import { diagnostic } from './diagnostics.mjs';
 import net from 'node:net';
@@ -39,7 +40,7 @@ function controlTimeoutMs({ op, params }) {
 // Builds take Google system image names only; the image context is fixed in agent/emulator-image.
 function validateBuildRequest(request) {
   const { packages, target } = request;
-  if (!Array.isArray(packages) || !packages.length || packages.length > 50 ||
+  if (!Array.isArray(packages) || !packages.length || packages.length > MAX_IMAGE_JOBS ||
       packages.some((item) => typeof item !== 'string' || !/^system-images;[a-zA-Z0-9._-]{1,40};[a-z0-9_.-]{1,60};[a-z0-9_-]{2,20}$/.test(item))) {
     throw new Error(diagnostic('control-ipc.b5a7ee0fa8'));
   }
@@ -109,9 +110,9 @@ export function validateControlRequest(request) {
   }
   if (['emulatorBuild', 'emulatorCatalog'].includes(request.op)) validateOutboundProxy(request.proxy);
   if (request.op === 'emulatorBuild') validateBuildRequest(request);
-  if (request.op === 'emulatorCancel' && (typeof request.jobId !== 'string' || !/^[a-zA-Z0-9-]{1,64}$/.test(request.jobId))) throw new Error(diagnostic('control-ipc.fbbcc8cdb5'));
-  if (request.op === 'emulatorJobs' && request.jobId !== undefined && (typeof request.jobId !== 'string' || !/^[a-zA-Z0-9-]{1,64}$/.test(request.jobId))) throw new Error(diagnostic('control-ipc.bd727c5d26'));
-  if (request.op === 'emulatorJobs' && request.acknowledged !== undefined && (!Array.isArray(request.acknowledged) || request.acknowledged.length > 50 || request.acknowledged.some(id => typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,64}$/.test(id)))) throw new Error(diagnostic('control-ipc.bd727c5d26'));
+  if (request.op === 'emulatorCancel' && !validImageJobId(request.jobId)) throw new Error(diagnostic('control-ipc.fbbcc8cdb5'));
+  if (request.op === 'emulatorJobs' && request.jobId !== undefined && !validImageJobId(request.jobId)) throw new Error(diagnostic('control-ipc.bd727c5d26'));
+  if (request.op === 'emulatorJobs' && request.acknowledged !== undefined && (!Array.isArray(request.acknowledged) || request.acknowledged.length > MAX_IMAGE_JOBS || request.acknowledged.some(id => !validImageJobId(id)))) throw new Error(diagnostic('control-ipc.bd727c5d26'));
   if (request.op === 'start' &&
       (!request.profile || typeof request.profile !== 'object' || Array.isArray(request.profile) ||
        Object.keys(request.profile).some((key) => !['proxyOnly', 'proxyGuard', 'proxy', 'virtualDevice', 'quickBoot', 'snapshots', 'snapshot', 'image', 'cpu', 'memoryMb', 'guestMemoryMb', 'guestCores', 'diskGb', 'sdcardGb', 'sdCardMb', 'emulatorParams', 'containerEnv', 'dockerOptions', 'gpuMode', 'gpuBackend', 'deviceType', 'form', 'model', 'customDisplay', 'resolution', 'density', 'registryAuth'].includes(key)))) {

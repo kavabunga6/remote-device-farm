@@ -11,12 +11,17 @@ const flavors: Record<string, MessageKey> = {
   'android-automotive': 'images.flavor.auto', 'android-automotive-playstore': 'images.flavor.autoPlay',
   'android-desktop': 'images.flavor.desktop',
 };
+export function imageFlavor(tag: string) {
+  return Object.hasOwn(flavors, tag) ? flavors[tag] : undefined;
+}
+
 export function imageDisplay(item: Pick<ManagedImage, 'package'>) {
   const match = /^system-images;android-(\d+(?:\.\d+)?)(?:-ext(\d+))?;([^;]+);([^;]+)$/.exec(item.package ?? '');
   if (!match) return { name: item.package ?? t('images.unknown'), metadata: null, versionKey: null, android: null };
   const version = versions[Number(match[1].split('.')[0])];
   const android = version ? t('images.androidVersion', { p0: version }) : t('images.androidApi', { p0: match[1] });
-  const flavor = flavors[match[3]] ? t(flavors[match[3]]) : match[3];
+  const label = imageFlavor(match[3]);
+  const flavor = label ? t(label) : match[3];
   return {
     name: android + ' · ' + flavor,
     versionKey: match[1].split('.')[0], android,

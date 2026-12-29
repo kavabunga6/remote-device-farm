@@ -1,12 +1,12 @@
+import { activeImageBuild, canCancelImageBuild, validImageBuildState, validImageJobId } from '../../shared/image-build-state.mjs';
 import type { BuildJob, BuildSnapshot, CatalogImage } from './images-api';
 
-const cancellable = new Set<BuildJob['state']>(['queued', 'building', 'validating', 'pushing']);
 export function canCancelBuild(job: BuildJob) {
-  return cancellable.has(job.state);
+  return canCancelImageBuild(job.state);
 }
 
 export function activeBuild(job: BuildJob) {
-  return job.state === 'cancelling' || canCancelBuild(job);
+  return activeImageBuild(job.state);
 }
 
 // The builder retains completed jobs across removals and registry changes.
@@ -30,9 +30,9 @@ function validJobs(jobs: unknown): jobs is BuildJob[] {
   if (!Array.isArray(jobs)) return false;
   const ids = new Set<string>();
   for (const job of jobs) {
-    if (!job || typeof job.id !== 'string' || !job.id || ids.has(job.id) ||
+    if (!job || !validImageJobId(job.id) || ids.has(job.id) ||
         typeof job.package !== 'string' || !job.package ||
-        !(activeBuild(job) || ['done', 'cancelled', 'failed'].includes(job.state)) ||
+        !validImageBuildState(job.state) ||
         (job.log != null && (!Array.isArray(job.log) || job.log.some((line: unknown) => typeof line !== 'string')))) return false;
     ids.add(job.id);
   }

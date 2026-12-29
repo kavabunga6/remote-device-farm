@@ -1,5 +1,17 @@
-import { t, type MessageKey } from './i18n';
+import { localizeText, t, type MessageKey } from './i18n';
 import type { BuildJob } from './images-api';
+
+const BUILD_ERRORS = new Set([
+  'build_disk_reserve', 'build_memory_reserve', 'build_host_pressure', 'build_metrics_unavailable',
+  'build_worker_unavailable', 'build_cache_ownership', 'build_cleanup_failed', 'build_busy',
+  'build_interrupted', 'build_cancelled',
+]);
+
+export function buildError(job: BuildJob) {
+  return job.errorCode && BUILD_ERRORS.has(job.errorCode)
+    ? t(('images.error.' + job.errorCode) as MessageKey)
+    : localizeText(job.error ?? '');
+}
 
 export function jobLabel(job: BuildJob): string {
   if (job.state === 'queued') return t('ui.b22a2454bd69');

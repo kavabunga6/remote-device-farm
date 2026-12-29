@@ -339,6 +339,8 @@
   "emulator-images.75d044c7be": "Image runtime validation did not return complete boot/authentication evidence",
   "emulator-images.bd727c5d26": "Invalid build acknowledgements",
   "emulator-images.fbbcc8cdb5": "Invalid emulator build job ID",
+  "emulator-images.cancellationInterrupted": "Build cancellation interrupted by agent-control restart; Docker request termination could not be confirmed.",
+  "emulator-images.buildInterrupted": "Build interrupted by agent-control restart. Request the build again.",
   "emulator-images.e568d340e7": "Emulator build job not found",
   "emulator-images.4f6e390011": "Emulator image build cancelled",
   "emulator-images.421feec8fd": "The image tag changed after validation; refusing to publish an unverified artifact",

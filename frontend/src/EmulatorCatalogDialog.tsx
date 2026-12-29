@@ -1,36 +1,20 @@
 import { TranslatedText } from './TranslatedText';
 import { useAccess } from './permissions';
-import { getLanguage, localizeText, t, type MessageKey } from './i18n';
+import { getLanguage, localizeText, t } from './i18n';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, type Host } from './api';
 import { Icon } from './icons';
-import { activeBuild, applyBuildUpdate, buildQueue, catalogBuild } from './build-jobs';
-import { BuildCancelButton, BuildConnectionWarning, BuildProgress, BuildStatus } from './BuildJobControls';
+import { applyBuildUpdate, buildQueue } from './build-jobs';
+import { BuildConnectionWarning } from './BuildJobControls';
+import { DEVICES, FLAVORS, filterCatalog, latestBuilds, prewarmLabel } from './catalog-images';
 import { useBuildCancellation } from './useBuildCancellation';
 import { useAdminDialog } from './useAdminDialog';
-import { imagesApi, type BuildJob, type CatalogImage, type ImageCatalog, type ImagePrewarmJob, type RegistrySettings } from './images-api';
+import { imagesApi, type CatalogImage, type ImageCatalog, type ImagePrewarmJob, type RegistrySettings } from './images-api';
 import { useNotifications } from './notifications';
 import './EmulatorCatalogDialog.css';
 import { CatalogLoading, CatalogLoadFailure } from './CatalogLoading';
-import { BuildJobDetails } from './BuildJobDetails';
+import { CatalogImageRow } from './CatalogImageRow';
 import { useBuildMonitor } from './useBuildMonitor';
-
-const DEVICES: Record<CatalogImage['device'], string> = { get phone() { return t('ui.e5179e680c13'); }, get tv() { return t('ui.8794f1ba68df'); }, get automotive() { return t('ui.8dca2f783130'); }, get wear() { return t('ui.7e6da98020ac'); }, get desktop() { return t('device.desktop'); } };
-const FLAVORS: Record<CatalogImage['flavor'], string> = { get aosp() { return t('images.flavor.aosp'); }, get google_apis() { return t('images.flavor.google'); }, get google_play() { return t('images.flavor.play'); } };
-const PREWARM_LABELS: Record<ImagePrewarmJob['state'], string> = { get queued() { return t('ui.b22a2454bd69'); }, get pulling() { return t('ui.a1d278794b00'); }, get done() { return t('ui.d7638391d8f0'); }, get failed() { return t('ui.bd54852c0848'); } };
-const BUILD_ERRORS = new Set(['build_disk_reserve', 'build_memory_reserve', 'build_host_pressure', 'build_metrics_unavailable', 'build_worker_unavailable', 'build_cache_ownership', 'build_cleanup_failed', 'build_busy', 'build_interrupted', 'build_cancelled']);
-const buildError = (job: BuildJob) => job.errorCode && BUILD_ERRORS.has(job.errorCode) ? t(('images.error.' + job.errorCode) as MessageKey) : localizeText(job.error ?? '');
-const systemTag = (image: CatalogImage) => image.package.split(';')[2] || image.tag;
-const STANDARD_TAGS = new Set(['default', 'google_apis', 'google_apis_playstore', 'android-tv', 'google-tv', 'android-automotive', 'android-automotive-playstore', 'android-wear', 'android-wear-signed', 'android-desktop']);
-// ATD purpose and rendering limits: https://developer.android.com/studio/test/managed-devices#use-automated-test-devices
-const isAtd = (image: CatalogImage) => ['aosp_atd', 'google_atd'].includes(systemTag(image));
-const imageName = (image: CatalogImage) => {
-  const tag = systemTag(image);
-  const variant = tag === 'aosp_atd' ? 'AOSP ATD' : tag === 'google_atd' ? 'Google APIs ATD'
-    : FLAVORS[image.flavor] + (STANDARD_TAGS.has(tag) ? '' : ` · ${tag}`);
-  return `Android ${image.androidVersion} · ${variant}` + (image.device === 'phone' ? '' : ` · ${DEVICES[image.device]}`)
-    + (image.minor != null ? ` · API ${image.api}.${image.minor}` : '');
-};
 
 /**
  * Google emulator images for the farm. One node (the image builder) builds each image once and pushes it to the
@@ -120,7 +104,8 @@ export function EmulatorCatalogDialog({ onClose, onChanged }: { onClose: () => v
     const hostId = builder.id;
     const previous = catalogRef.current;
     if (previous?.builder?.id !== hostId) return;
-    const completed = jobs.some(job => job.state === 'done' && previous?.jobs.find(item => item.id === job.id)?.state !== 'done');
+    const wasDone = new Set(previous.jobs.filter(job => job.state === 'done').map(job => job.id));
+    const completed = jobs.some(job => job.state === 'done' && !wasDone.has(job.id));
     setCatalog(current => current?.builder?.id === hostId ? { ...current, jobs } : current);
     if (completed) void load(false, true);
   });
@@ -132,31 +117,21 @@ export function EmulatorCatalogDialog({ onClose, onChanged }: { onClose: () => v
     return () => window.clearInterval(timer);
   }, [downloading, load]);
 
-  const jobsByPackage = useMemo(() => {
-    const map = new Map<string, BuildJob>();
-    for (const job of catalog?.jobs ?? []) if (!map.has(job.package)) map.set(job.package, job);
-    return map;
-  }, [catalog?.jobs]);
-  const versions = useMemo(() => [...new Set((catalog?.images ?? []).map(image => image.androidVersion))], [catalog, getLanguage()]);
-  const visible = (catalog?.images ?? []).filter(image => {
-    const job = jobsByPackage.get(image.package);
-    return (!filters.android || image.androidVersion === filters.android)
-      && (!filters.device || image.device === filters.device) && (!filters.flavor || image.flavor === filters.flavor)
-      && (!filters.state || (filters.state === 'active' ? job && activeBuild(job)
-        : filters.state === 'failed' ? job?.state === 'failed'
-          : filters.state === 'cancelled' ? job?.state === 'cancelled'
-            : filters.state === 'built' ? image.built : !image.built));
-  });
+  const jobsByPackage = useMemo(() => latestBuilds(catalog?.jobs ?? []), [catalog?.jobs]);
+  const versions = useMemo(() => [...new Set(catalog?.images.map(image => image.androidVersion))], [catalog?.images]);
+  const visible = useMemo(() => filterCatalog(catalog?.images ?? [], jobsByPackage, filters), [catalog?.images, jobsByPackage, filters]);
+  const language = getLanguage();
+  const canBuild = can('images.build');
 
   const registry = catalog?.registry;
   const address = registry ? (registry.mode === 'external' ? registry.externalAddress : registry.builtinAddress) : null;
   const ready = Boolean(catalog?.builder && address);
 
-  const toggle = (name: string) => setSelected(previous => {
+  const toggle = useCallback((name: string) => setSelected(previous => {
     const next = new Set(previous);
     if (next.has(name)) next.delete(name); else next.add(name);
     return next;
-  });
+  }), []);
   const build = async () => {
     if (buildInFlight.current || busy || !ready || !selected.size) return;
     const dialog = dialogRef.current;
@@ -179,7 +154,7 @@ export function EmulatorCatalogDialog({ onClose, onChanged }: { onClose: () => v
     setCatalog(previous => previous && { ...previous, jobs: applyBuildUpdate(previous.jobs, updated) });
     void load(false, true);
   });
-  const copyCatalogValue = async (value: string, reference = false) => {
+  const copyCatalogValue = useCallback(async (value: string, reference = false) => {
     const dialog = dialogRef.current;
     try {
       await navigator.clipboard.writeText(value);
@@ -188,7 +163,7 @@ export function EmulatorCatalogDialog({ onClose, onChanged }: { onClose: () => v
       notify({ kind: 'error', title: t(reference ? 'ui.9b5519d7c922' : 'ui.f400e0b540f3'),
         message: reference ? undefined : t('ui.9e1443f4cd7d'), key: 'image-package-copy', dialog });
     }
-  };
+  }, [notify, dialogRef]);
   const prewarm = async () => {
     const dialog = dialogRef.current;
     setBusy(true);
@@ -200,12 +175,12 @@ export function EmulatorCatalogDialog({ onClose, onChanged }: { onClose: () => v
     } catch (cause) { notifyError(t('ui.1af056ffacba'), cause, dialog); }
     finally { setBusy(false); }
   };
-  const apply = async (image: CatalogImage) => {
+  const apply = useCallback(async (image: CatalogImage) => {
     setBusy(true); setError('');
-    try { await imagesApi.apply(image.package); onChanged(); await load(false, true); }
+    try { await imagesApi.apply(image.package); changed.current(); await load(false, true); }
     catch (cause) { setError(cause instanceof Error ? cause.message : t('ui.2622eab22d1f')); }
     finally { setBusy(false); }
-  };
+  }, [load]);
   const saveSettings = async (builderId: string | null) => {
     setBusy(true); setError('');
     try {
@@ -295,14 +270,14 @@ export function EmulatorCatalogDialog({ onClose, onChanged }: { onClose: () => v
           <ul aria-label={t('ui.9a534e232699')}>{prewarmJobs.map(job => <li key={job.hostId + ':' + job.image}>
             <strong>{hosts.find(host => host.id === job.hostId)?.name ?? job.hostId}</strong>
             <div className="emulator-catalog-prewarm-image"><code>{job.image}</code>{job.error && <p className="emulator-catalog-error">{t('ui.57a6688956cc')}</p>}</div>
-            <span className="emulator-catalog-prewarm-state" data-state={job.state}>{PREWARM_LABELS[job.state]}</span>
+            <span className="emulator-catalog-prewarm-state" data-state={job.state}>{prewarmLabel(job.state)}</span>
           </li>)}</ul>
         </details>}
 
         <fieldset className="emulator-catalog-filters" disabled={!catalog?.builder || !catalog.images.length}><legend className="sr-only">{t('ui.0627b8d2c490')}</legend>
           <label><span>{t('ui.7b1487ed07ac')}</span><select value={filters.android} onChange={event => setFilters(value => ({ ...value, android: event.target.value }))}><option value="">{t('ui.9796f335ca5b')}</option>{versions.map(version => <option key={version} value={version}><TranslatedText message="copy.EmulatorCatalogDialog.2e638748" values={{ p0: version }} /></option>)}</select></label>
-          <label><span>{t('ui.47ea712ddb7d')}</span><select value={filters.device} onChange={event => setFilters(value => ({ ...value, device: event.target.value }))}><option value="">{t('ui.19161353d3bf')}</option>{Object.entries(DEVICES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-          <label><span>{t('ui.c47552ab0170')}</span><select value={filters.flavor} onChange={event => setFilters(value => ({ ...value, flavor: event.target.value }))}><option value="">{t('ui.08865f4d341f')}</option>{Object.entries(FLAVORS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+          <label><span>{t('ui.47ea712ddb7d')}</span><select value={filters.device} onChange={event => setFilters(value => ({ ...value, device: event.target.value }))}><option value="">{t('ui.19161353d3bf')}</option>{Object.entries(DEVICES).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}</select></label>
+          <label><span>{t('ui.c47552ab0170')}</span><select value={filters.flavor} onChange={event => setFilters(value => ({ ...value, flavor: event.target.value }))}><option value="">{t('ui.08865f4d341f')}</option>{Object.entries(FLAVORS).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}</select></label>
           <label><span>{t('ui.ca285db3dd75')}</span><select value={filters.state} onChange={event => setFilters(value => ({ ...value, state: event.target.value }))}><option value="">{t('ui.215816bf4210')}</option><option value="active">{t('ui.59a28f1b11df')}</option><option value="failed">{t('ui.bb095483d8f2')}</option><option value="cancelled">{t('ui.ed3a2d2e787b')}</option><option value="built">{t('ui.26a902cfe456')}</option><option value="missing">{t('ui.56ccc969331d')}</option></select></label>
           <button type="button" className="button outline small" disabled={busy || loading || !catalog?.builder} onClick={() => { setLoading(true); void load(true); }}><Icon name="refresh" size={15}/>{t('ui.163a016f3df7')}</button>
         </fieldset>
@@ -313,48 +288,17 @@ export function EmulatorCatalogDialog({ onClose, onChanged }: { onClose: () => v
           : !visible.length ? <div className="emulator-catalog-empty">{t('ui.1a1e4991c2e8')}</div>
           : <ul className="emulator-catalog-list" aria-label={t('ui.0627b8d2c490')}>{visible.map(image => {
             const job = jobsByPackage.get(image.package);
-            const unconfirmed = job?.state === 'done' && !doneJobs.current?.has(job.id);
-            const checking = unconfirmed && !error;
-            const { state, active, statusJob, historyOnly, needsProfile, disabledProfiles, reference } =
-              catalogBuild(image, job, address, checking);
-            const cancelling = active && !!job && cancellation.pending.has(job.id);
-            const guidance = !unconfirmed && !image.built && historyOnly ? t('catalog.buildHistoryOnly')
-              : needsProfile ? t(reference ? 'catalog.noLinkedProfiles' : 'catalog.noLinkedProfilesFallback')
-                : disabledProfiles.length ? t('catalog.disabledProfiles') : undefined;
-            return <li key={image.package} className="emulator-catalog-item" data-state={cancelling ? 'cancelling' : state}>
-              <label className="emulator-catalog-check">
-                <input type="checkbox" checked={selected.has(image.package)} disabled={!can('images.build') || busy || !ready || active || checking} onChange={() => toggle(image.package)} aria-label={t('copy.EmulatorCatalogDialog.8d29790d', { p0: imageName(image) })}/>
-              </label>
-              <div className="emulator-catalog-main">
-                <strong>{imageName(image)}</strong>
-                <div className="emulator-catalog-badges"><span><TranslatedText message="copy.EmulatorCatalogDialog.34d6a376" values={{ p0: image.api, p1: image.minor != null ? '.' + image.minor : '' }} /></span><span>{image.abi}</span><span>{DEVICES[image.device]}</span><span>{systemTag(image)}</span></div>
-                <p className="emulator-catalog-variant">{isAtd(image) ? t('ui.806d2eeecbf9') : STANDARD_TAGS.has(systemTag(image)) ? t('ui.0d67bfafc1fe') : image.description || t('ui.3cfe1c13dab7')}</p>
-                <div className="emulator-catalog-package"><code>{image.package}</code><button type="button" className="icon-button" aria-label={t('copy.EmulatorCatalogDialog.c50eab14', { p0: image.package })} onClick={() => void copyCatalogValue(image.package)}><Icon name="copy" size={15}/></button></div>
-                {statusJob && !cancelling && <BuildProgress job={statusJob}/>}
-                {job?.state === 'failed' && <p className="emulator-catalog-error">{buildError(job)}</p>}
-              </div>
-              <div className="emulator-catalog-status">
-                {checking ? <span className="emulator-catalog-state" role="status">{t('ui.7186985a1acb')}</span>
-                  : <BuildStatus job={statusJob} pending={cancelling} unconfirmed={monitor.unconfirmed} built={image.built} validated={image.validated}/>}
-                {(job?.state === 'cancelled' || job?.state === 'failed') && image.built && <small>{t('ui.cb6685e38d42')}</small>}
-                {job && active && <BuildCancelButton job={job} name={imageName(image)} pending={cancelling}
-                  disabled={busy || !catalog.builder} onCancel={() => void cancellation.cancel(job, dialogRef.current)}/>}
-                {image.built && image.updateAvailable && <button type="button" className="button outline small" disabled={busy || !can('images.build')} onClick={() => void apply(image)}>{t('ui.2a8ae5e346cb')}</button>}
-                {image.built && <small>{image.sizeMb ? t('copy.EmulatorCatalogDialog.7351fbac', { p0: Math.round(image.sizeMb / 102.4) / 10 }) : ''}{image.profiles.length ? t('copy.EmulatorCatalogDialog.26cf8465', { p0: image.profiles.length }) : t('ui.b7b19eedd07d')}</small>}
-              </div>
-              {guidance && <div className="emulator-catalog-guidance">
-                <p>{guidance}</p>
-                {disabledProfiles.map(profile => <p key={profile.id}>{profile.name} <bdi>({profile.id})</bdi></p>)}
-                {reference && <div className="emulator-catalog-package">
-                  <code dir="ltr">{reference}</code>
-                  <button type="button" className="icon-button" aria-label={t('images.copyFull')} title={t('images.copyFull')}
-                    onClick={() => void copyCatalogValue(reference, true)}><Icon name="copy" size={15}/></button>
-                </div>}
-              </div>}
-              {job && catalog?.builder && <BuildJobDetails key={job.id} job={job} historyOnly={historyOnly} builderId={catalog.builder.id} now={monitor.now} unconfirmed={monitor.unconfirmed}
-                expanded={expandedJobId === job.id} onExpanded={open => setExpandedJobId(open ? job.id : null)}
-                queuePosition={queue.positions.get(job.id) ?? 0}/>}
-            </li>;
+            const awaitingCatalog = job?.state === 'done' && !doneJobs.current?.has(job.id);
+            return <CatalogImageRow key={image.package} image={image} language={language} address={address}
+              busy={busy} canBuild={canBuild} selected={selected.has(image.package)}
+              toggle={toggle} apply={apply} copyCatalogValue={copyCatalogValue}
+              build={job && catalog.builder ? {
+                job, builderId: catalog.builder.id, awaitingCatalog, checking: awaitingCatalog && !error,
+                cancelling: cancellation.pending.has(job.id), unconfirmed: monitor.unconfirmed, now: monitor.now,
+                expanded: expandedJobId === job.id, setExpanded: setExpandedJobId,
+                queuePosition: queue.positions.get(job.id) ?? 0,
+                cancel: () => void cancellation.cancel(job, dialogRef.current),
+              } : undefined}/>;
           })}</ul>}
         </>}
       </div>

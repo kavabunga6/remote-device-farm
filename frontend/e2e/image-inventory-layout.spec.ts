@@ -17,6 +17,7 @@ const items = Array.from({ length: 8 }, (_, index) => ({
 for (const [variant, theme, width, scale, language] of [
   ['dark', 'dark', 1366, 1, 'ru'], ['light', 'light', 1366, 1, 'ru'],
   ['narrow-desktop', 'dark', 1024, 1, 'en'], ['large-german', 'light', 1366, 1.25, 'de'],
+  ['desktop-scaled', 'light', 1024, 1.25, 'en'], ['desktop-ru', 'light', 1024, 1, 'ru'],
   ['arabic', 'dark', 1366, 1, 'ar'], ['narrow', 'light', 390, 1, 'ru'],
 ] as const) {
   test('image inventory is compact and aligned in ' + variant, viewportCase(width), async ({ page }, testInfo) => {
@@ -49,11 +50,20 @@ for (const [variant, theme, width, scale, language] of [
         const peers = controls.filter(r => Math.abs(r.top - top) < 1);
         return Math.max(...peers.map(r => r.bottom)) - Math.min(...peers.map(r => r.bottom)) <= 1;
       });
-      return { top: row.top, aligned, overflow: document.documentElement.scrollWidth - innerWidth };
+      const table = element.querySelector<HTMLElement>('.image-inventory-table')!.parentElement!;
+      const action = table.querySelector('.image-action-cell button')!.getBoundingClientRect();
+      const bounds = table.getBoundingClientRect();
+      const actionVisible = action.left >= bounds.left - 1 && action.right <= bounds.right + 1;
+      return { top: row.top, aligned, overflow: document.documentElement.scrollWidth - innerWidth,
+        actionVisible, tableOverflow: table.scrollWidth - table.clientWidth };
     });
     expect(geometry.aligned).toBe(true);
     expect(geometry.overflow).toBeLessThanOrEqual(1);
     expect(geometry.top).toBeLessThan(width < 700 ? 570 : scale > 1 ? 380 : 330);
+    if (width >= 1024) {
+      expect(geometry.tableOverflow).toBeLessThanOrEqual(1);
+      expect(geometry.actionVisible).toBe(true);
+    }
     if (width >= 1024 && scale === 1) {
       const sixth = await rows.nth(5).boundingBox();
       expect(sixth!.y + sixth!.height).toBeLessThan(900);

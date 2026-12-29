@@ -7,12 +7,13 @@ import { ApiError } from './http-common.js';
 import { uiMessage } from './messages.js';
 import { IMAGE_REPOSITORY, readRegistrySettings } from './registry.js';
 import { RegistryMaintenanceClient, type RegistryMaintenance } from './image-maintenance-client.js';
-import { defaultPolicy, imageMatches, planToken, registryCandidates, validDigest, type CleanupPolicy, type ImageUse, type ManagedImage } from './image-retention.js';
+import { defaultPolicy, planToken, registryCandidates, validDigest, type CleanupPolicy, type ImageUse, type ManagedImage } from './image-retention.js';
+import { attachCacheUses, referencedChildren, registryItems, type CacheImage } from './image-inventory.js';
 import { recordAuditEvent } from './audit.js';
 import { recordServiceLog } from './service-log.js';
 import { assertStoredPermission } from './permissions.js';
 type DB = Pick<PoolClient, 'query'>;
-export type CacheImage = { id: string; tags: string[]; digests: string[]; sizeBytes: number; package: string | null; firstSeenAt: string; lastUsedAt: string | null; containers: string[]; blockers: string[]; uses?: ImageUse[] };
+export type { CacheImage } from './image-inventory.js';
 type Job = { id: string; scope: 'registry' | 'cache'; host_id: string | null; actor_id: string | null; automatic: boolean; state: string; stage: string; payload: Plan; result: unknown; error_code: string | null };
 export type Plan = { scope: 'registry' | 'cache'; action: 'delete' | 'retention' | 'gc'; hostId?: string; digests?: string[]; ids?: string[]; removeProfiles?: boolean; token: string; items: Array<ManagedImage | CacheImage>; blocked: boolean };
 const fail = (code: string, status = 409) => new ApiError(status, code, uiMessage('images.error.' + code));
@@ -80,18 +81,9 @@ export class ImageManagement {
     const known = new Set(completed.map(row => row.digest));
     const options = includeRollbacks && !inventory.maintenance
       ? await readRollbacks(db, repository, inventory.items, refs.filter(ref => ref.kind === 'profile')) : undefined;
-    const items: ManagedImage[] = inventory.items.map(item => ({
-      ...(options?.has(item.digest) ? { rollback: options.get(item.digest) } : {}),
-      ...item, known: known.has(item.digest),
-      uses: refs.filter(ref => imageMatches(ref.image, repository, item)).sort((a, b) => (a.kind + a.id).localeCompare(b.kind + b.id)), blockers: []
-    }));
-    for (const item of items) {
-      item.blockers.push(...item.uses.filter(use => ['session', 'queue', 'device', 'prewarm'].includes(use.kind)).map(use => use.kind));
-      if (items.some(parent => parent.digest !== item.digest && parent.children.includes(item.digest))) item.blockers.push('index');
-      if (inventory.repositories.some(repo => repo !== IMAGE_REPOSITORY)) item.blockers.push('sharedRegistry');
-      item.blockers = [...new Set(item.blockers)];
-    }
-    return { supported: true, repository, items: items.sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? '') || a.digest.localeCompare(b.digest)), maintenance: inventory.maintenance, blockers: inventory.repositories.some(repo => repo !== IMAGE_REPOSITORY) ? ['sharedRegistry'] : [] };
+    const shared = inventory.repositories.some(repo => repo !== IMAGE_REPOSITORY);
+    const items = registryItems(inventory, repository, refs, known, shared, options);
+    return { supported: true, repository, items, maintenance: inventory.maintenance, blockers: shared ? ['sharedRegistry'] : [] };
   }
   private async registryWork(db: DB = this.pool): Promise<string[]> {
     const settings = await readRegistrySettings(db), prefix = settings.builtinAddress + '/' + IMAGE_REPOSITORY + ':';
@@ -118,10 +110,7 @@ export class ImageManagement {
       || [item.blockers, item.tags, item.digests, item.containers].some(values => !Array.isArray(values) || values.length > 1000 || values.some(value => typeof value !== 'string' || value.length > 512))
       || (item.package !== null && (typeof item.package !== 'string' || item.package.length > 512)))) throw fail('unavailable', 503);
     if (new Set(items.map(item => item.id)).size !== items.length) throw fail('unavailable', 503);
-    for (const item of items) {
-      item.uses = refs.filter(ref => item.tags.includes(ref.image) || item.digests.includes(ref.image) || ref.image.includes('@') && item.digests.some(digest => digest.split('@')[1] === ref.image.split('@')[1])).sort((a, b) => (a.kind + a.id).localeCompare(b.kind + b.id));
-      if (item.uses.length && !item.blockers.includes('reference')) item.blockers.push('reference');
-    }
+    attachCacheUses(items, refs);
     return { hostId, name: String(host.name), items };
   }
   async preview(input: Record<string, unknown>, db: DB = this.pool): Promise<Plan> {
@@ -137,13 +126,14 @@ export class ImageManagement {
         if (!Array.isArray(input.digests) || !input.digests.length || input.digests.length > 500 || input.digests.some(value => !validDigest(value))) throw fail('invalid', 400);
         digests = [...new Set(input.digests as string[])].sort();
       } else digests = action === 'gc' ? [] : registryCandidates(data.items, policy).map(item => item.digest).sort();
-      const selected = data.items.filter(item => digests.includes(item.digest));
-      if (selected.length !== digests.length) throw fail('not_found', 404);
       const selectedDigests = new Set(digests);
+      const selected = data.items.filter(item => selectedDigests.has(item.digest));
+      if (selected.length !== digests.length) throw fail('not_found', 404);
+      const protectedChildren = referencedChildren(data.items, selectedDigests);
       const blockers = [...await this.registryWork(db), ...data.blockers, ...(data.maintenance ? ['transfer'] : [])];
       const items = selected.map(item => ({
         ...item, blockers: [...item.blockers.filter(reason => reason !== 'index'),
-        ...(data.items.some(parent => !selectedDigests.has(parent.digest) && parent.children.includes(item.digest)) ? ['index'] : []), ...blockers]
+        ...(protectedChildren.has(item.digest) ? ['index'] : []), ...blockers]
       }));
       // Inventory + references are signed together, so a stale confirmation cannot delete a newly used image.
       const token = planToken(scope, { action, digests, removeProfiles: input.removeProfiles === true, items, blockers });
@@ -169,7 +159,8 @@ export class ImageManagement {
       }
       ids = [...selected].slice(0, 100).sort();
     }
-    const items = inventory.filter(item => ids.includes(item.id)).map(item => ({
+    const selectedIds = new Set(ids);
+    const items = inventory.filter(item => selectedIds.has(item.id)).map(item => ({
       ...item, tags: [...item.tags].sort(), digests: [...item.digests].sort(),
       containers: [...item.containers].sort(), blockers: [...item.blockers].sort(),
     }));

@@ -15,7 +15,7 @@ const snapshot = (jobs, recorded = [], id = 'node-1') => ({ builder: { id, name:
 test('only valid, unambiguous snapshots can replace the last known list', () => {
   const running = job(1, 'building');
   for (const invalid of [null, {}, false, [null], [running, job(1, 'queued')], [{ ...running, package: null }],
-    [{ ...running, id: '' }], [job(2, 'unknown')], [{ ...running, log: 'broken' }], [{ ...running, log: [{}] }]]) {
+    [{ ...running, id: '' }], [{ ...running, id: 'broken\0id' }], [{ ...running, id: 'j'.repeat(65) }], [job(2, 'unknown')], [{ ...running, log: 'broken' }], [{ ...running, log: [{}] }]]) {
     assert.equal(validBuildSnapshot(snapshot(invalid)), false);
   }
   assert.equal(validBuildSnapshot({ builder: null, jobs: [], recorded: [] }), true);

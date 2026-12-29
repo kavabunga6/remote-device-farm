@@ -1,3 +1,4 @@
+import { MAX_IMAGE_JOBS, activeImageBuild, canCancelImageBuild, finishedImageBuild, validImageJobId } from './generated/image-build-state.mjs';
 import { proxyEnvironment, proxyFingerprint, proxySecrets, validateOutboundProxy, readProxyTrust } from './outbound-proxy.mjs';
 import { diagnostic } from './diagnostics.mjs';
 import { agentMessage } from './messages.mjs';
@@ -22,7 +23,6 @@ export const SYSTEM_IMAGE_LABEL = 'remote-device-farm.system-image';
 
 const CATALOG_TTL_MS = 60 * 60_000;
 const BUILD_TIMEOUT_MS = 2 * 60 * 60_000;
-const MAX_JOBS = 50;
 const MAX_LOG_LINES = 80;
 
 /** Host architecture as an Android ABI. */
@@ -49,10 +49,10 @@ export class EmulatorImages {
     this.storageError = null;
     let interrupted = false;
     for (const job of this.jobs) {
-      if (['queued', 'building', 'validating', 'pushing', 'cancelling'].includes(job.state)) {
+      if (activeImageBuild(job.state)) {
         job.error = job.state === 'cancelling'
-          ? 'Build cancellation interrupted by agent-control restart; Docker request termination could not be confirmed.'
-          : 'Build interrupted by agent-control restart. Request the build again.';
+          ? diagnostic('emulator-images.cancellationInterrupted')
+          : diagnostic('emulator-images.buildInterrupted');
         job.errorCode = job.state === 'cancelling' ? 'build_cancelled' : 'build_interrupted';
         job.state = 'failed';
         job.finishedAt = job.updatedAt = new Date(this.now()).toISOString();
@@ -161,7 +161,7 @@ export class EmulatorImages {
   enqueue(packages, target, proxy = null) {
     proxy = validateOutboundProxy(proxy);
     if (!target?.repository) throw new Error(diagnostic('emulator-images.2c0ca7311b'));
-    if (!Array.isArray(packages) || !packages.length || packages.length > 50) throw new Error(diagnostic('emulator-images.edc4673562'));
+    if (!Array.isArray(packages) || !packages.length || packages.length > MAX_IMAGE_JOBS) throw new Error(diagnostic('emulator-images.edc4673562'));
     if (!this.cache) throw new Error(diagnostic('emulator-images.aabd70ad39'));
     if (this.storageError) throw this.storageError;
     const entries = [...new Set(packages)].map(name => {
@@ -169,29 +169,28 @@ export class EmulatorImages {
       if (!entry) throw new Error(diagnostic('emulator-images.0b8e63f54c', { p0: String(name).slice(0, 100) }));
       return entry;
     });
-    const queued = [];
-    const previous = this.jobs;
-    const next = [...previous];
+    const queued = new Set();
+    const next = [...this.jobs];
     for (const entry of entries) {
       const image = `${target.repository}:${imageTag(entry)}`;
-      const active = next.find(job => job.package === entry.package && job.image === image && ['queued', 'building', 'validating', 'pushing', 'cancelling'].includes(job.state));
-      if (active) { queued.push(active.id); continue; }
+      const active = next.find(job => job.package === entry.package && job.image === image && activeImageBuild(job.state));
+      if (active) { queued.add(active.id); continue; }
       const job = { id: randomUUID(), package: entry.package, image, state: 'queued', validation: null,
         createdAt: new Date(this.now()).toISOString(), updatedAt: new Date(this.now()).toISOString(), lastLogAt: null, checkedAt: null, stage: null, progress: { step: 0, steps: 0, percent: null }, log: [], error: null,
         digest: null, sizeMb: null, profiles: buildManifest([entry], { registry: target.repository, abi: entry.abi }).profiles, entry,
         auth: target.auth ?? null, proxy };
       next.unshift(job);
-      queued.push(job.id);
+      queued.add(job.id);
     }
     // Unacknowledged results must survive until the server imports them, even if the UI is closed.
     const pending = next.filter(job => !job.acknowledged);
-    if (pending.length > MAX_JOBS) throw new Error(diagnostic('emulator-images.56ef5ec539'));
-    let retained = MAX_JOBS - pending.length;
-    this.jobs = next.filter(job => !job.acknowledged || retained-- > 0);
-    try { this.persist(); }
-    catch (error) { this.jobs = previous; throw error; }
+    if (pending.length > MAX_IMAGE_JOBS) throw new Error(diagnostic('emulator-images.56ef5ec539'));
+    let retained = MAX_IMAGE_JOBS - pending.length;
+    const kept = next.filter(job => !job.acknowledged || retained-- > 0);
+    this.persist(kept);
+    this.jobs = kept;
     void this.drain();
-    return { jobs: this.jobList().filter(job => queued.includes(job.id)) };
+    return { jobs: this.jobList().filter(job => queued.has(job.id)) };
   }
 
   async check(job, signal) {
@@ -231,29 +230,34 @@ export class EmulatorImages {
     }
   }
 
-  persist() {
-    this.store?.write(this.jobs);
+  persist(jobs = this.jobs) {
+    this.store?.write(jobs);
   }
 
   acknowledge(ids = []) {
-    if (!Array.isArray(ids) || ids.length > MAX_JOBS || ids.some(id => typeof id !== 'string' || id.length > 64)) throw new Error(diagnostic('emulator-images.bd727c5d26'));
+    if (!Array.isArray(ids) || ids.length > MAX_IMAGE_JOBS || ids.some(id => !validImageJobId(id))) throw new Error(diagnostic('emulator-images.bd727c5d26'));
+    if (!ids.length) return { jobs: this.jobList() };
+    const received = new Set(ids);
     let changed = false;
-    for (const job of this.jobs) {
-      if (ids.includes(job.id) && ['done', 'failed', 'cancelled'].includes(job.state) && !job.acknowledged) {
-        job.acknowledged = true;
-        changed = true;
-      }
+    const next = this.jobs.map(job => {
+      if (!received.has(job.id) || !finishedImageBuild(job.state) || job.acknowledged) return job;
+      changed = true;
+      return { ...job, acknowledged: true };
+    });
+    if (changed) {
+      // Only a durable acknowledgement permits eviction. Preserve active job identities.
+      this.persist(next);
+      this.jobs = next;
     }
-    if (changed) this.persist();
     return { jobs: this.jobList() };
   }
 
   /** Stop only this queued build or its active Docker request, never unrelated containers. */
   cancel(jobId) {
-    if (typeof jobId !== 'string' || !/^[a-zA-Z0-9-]{1,64}$/.test(jobId)) throw new Error(diagnostic('emulator-images.fbbcc8cdb5'));
+    if (!validImageJobId(jobId)) throw new Error(diagnostic('emulator-images.fbbcc8cdb5'));
     const job = this.jobs.find(item => item.id === jobId);
     if (!job) throw new Error(diagnostic('emulator-images.e568d340e7'));
-    if (['queued', 'building', 'validating', 'pushing'].includes(job.state)) {
+    if (canCancelImageBuild(job.state)) {
       const previous = { ...job };
       job.cancelRequestedAt = new Date(this.now()).toISOString(); this.touch(job);
       job.error = null;
@@ -347,6 +351,10 @@ export class EmulatorImages {
     });
     if (!/^sha256:[0-9a-f]{64}$/.test(digest ?? '')) throw new Error(diagnostic('emulator-images.954d1764b1'));
     return digest;
+  }
+
+  hasActiveBuild() {
+    return this.jobs.some(job => activeImageBuild(job.state));
   }
 
   jobList({ jobId } = {}) {
