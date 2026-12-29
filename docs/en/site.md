@@ -27,14 +27,26 @@ npm run preview --prefix docs
 
 The preview listens on [port 4174](http://127.0.0.1:4174/en/). To see edits as you write, run `npm run dev --prefix docs` and open [port 5174](http://127.0.0.1:5174/en/). The farm UI runs separately.
 
-## 3. Host the site for your team
+## 3. Publish to GitHub Pages
+
+The [English](https://kavabunga6.github.io/remote-device-farm/en/) and [Russian](https://kavabunga6.github.io/remote-device-farm/) editions go live together. Both are public. For internal material, use a private site as described in the next section.
+
+1. Open **Settings → Pages** and choose **GitHub Actions** under **Source**. In **Settings → Environments → github-pages**, allow deployments only from the `main` branch. The upstream repository already has these settings. [How GitHub Actions publishes a Pages site](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages).
+2. Before merging, open **Actions → CI** and check both builds in the `wiki` job. The first is for local use. The second serves every page and file under `/remote-device-farm/`. Opening a pull request does not publish the site.
+3. Once `main` changes, wait for the full check suite to pass. In the `publish-wiki` job, follow the link for the `github-pages` environment. Switch languages on the Image Kit page, run a search and download the archive.
+
+If a check flags a token, a personal directory, a private address or an unexpected file, the previous site stays online. Fix the source, review your screenshots and submit the changes for review. Revoke any live credential committed to Git immediately. Stopping a wiki deployment does not hide the history of a public repository.
+
+To roll back, restore the previous content in a new commit and run it through the same review process. Rerunning an old build cannot replace the site once `main` has moved on.
+
+## 4. Host the site for your team
 
 1. Prepare a dedicated HTTPS site for static files. If access is limited to employees, enforce that policy at the reverse proxy.
-2. Copy the **contents** of `docs/.vitepress/dist/` or the unpacked ZIP to the site root. Asset paths start with `/`. Hosting under a prefix requires adjusting paths and repeating the checks.
+2. Copy the **contents** of `docs/.vitepress/dist/` or the unpacked ZIP to the site root. For hosting under a path such as `/manual/`, run `export RDF_WIKI_BASE=/manual/` in Bash before building, checking and previewing the site. Serve the resulting files at that path.
 3. Serve `index.html` for directory requests and allow direct visits to `.html` pages. You do not need a connection to the farm API, administrator credentials or node environment variables.
 4. Check both home pages, search for `snapshots`, switch languages on a nested page and download the OpenAPI specification and Image Kit. Keep the entire previous directory for rollback.
 
-## 4. Add a chapter
+## 5. Add a chapter
 
 - Place the Russian source in `docs/` and the English source under the same relative path in `docs/en/`. Give each page one top-level heading. Explain what readers need, which steps to take, what success looks like and how to recover from a failure.
 - Add the path and both titles to the appropriate section in `docs/.vitepress/sidebar.mjs`. Link from the [wiki home page](README.md) when useful. Link to other chapters using relative paths to their `.md` files.

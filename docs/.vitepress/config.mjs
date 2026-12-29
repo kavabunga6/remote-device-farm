@@ -5,9 +5,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { repository, rewriteDocumentationLink } from './links.mjs';
 import { prepareDownloads } from './downloads.mjs';
+import { wikiBase } from './base.mjs';
 
 const docsRoot = fileURLToPath(new URL('..', import.meta.url));
-await prepareDownloads(docsRoot);
+const base = wikiBase();
+await prepareDownloads(docsRoot, base);
 
 // Keep Cyrillic letters intact so source Markdown and site fragments agree.
 const slugify = text => text.normalize('NFC').trim().toLowerCase()
@@ -64,10 +66,11 @@ const english = {
 };
 
 export default defineConfig({
+  base,
   lang: 'ru-RU',
   title: 'Device Farm',
   locales: { root: russian, en: english },
-  head: [['link', { rel: 'icon', type: 'image/svg+xml', href: '/logo.svg' }]],
+  head: [['link', { rel: 'icon', type: 'image/svg+xml', href: base + 'logo.svg' }]],
   appearance: true,
   cleanUrls: false,
   srcExclude: ['public/**'],
@@ -90,6 +93,8 @@ export default defineConfig({
           token.attrSet('href', rewritten);
           // Standalone indexes have no VitePress page module. Bypass its SPA router.
           if (rewritten.startsWith('/downloads/')) {
+            // VitePress leaves links with a target or download attribute untouched.
+            token.attrSet('href', base + rewritten.slice(1));
             if (rewritten.endsWith('.html')) token.attrSet('target', '_self');
             else token.attrSet('download', '');
           }

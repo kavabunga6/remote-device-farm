@@ -1,6 +1,8 @@
 # Remote Device Farm
 
-[English wiki](docs/en/README.md) · [Вики на русском](docs/README.md) · [Android Image Kit](docs/en/guides/image-kit.md)
+[English wiki](https://kavabunga6.github.io/remote-device-farm/en/) · [Вики на русском](https://kavabunga6.github.io/remote-device-farm/) · [Android Image Kit](https://kavabunga6.github.io/remote-device-farm/en/guides/image-kit.html)
+
+For instructions matching this checkout, read the [English](docs/en/README.md) or [Russian](docs/README.md) guides in the repository.
 
 Run Android emulators on your own Linux/KVM servers and use them from a browser, CI or an AI assistant. The interface supports [12 languages](docs/en/guides/localization.md), including English and Russian.
 

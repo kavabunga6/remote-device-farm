@@ -26,7 +26,7 @@ export const downloadFiles = [
   'examples/appium/settings.test.mjs',
 ];
 
-export async function prepareDownloads(docsRoot) {
+export async function prepareDownloads(docsRoot, base) {
   const repositoryRoot = path.dirname(docsRoot);
   const destinationRoot = path.join(docsRoot, 'public/downloads');
   const kit = 'deploy/emulator/image-kit';
@@ -46,15 +46,15 @@ export async function prepareDownloads(docsRoot) {
   for (const directory of new Set(outputs.map(file => path.posix.dirname(file)))) {
     const files = outputs.filter(file => path.posix.dirname(file) === directory);
     for (const [file, language] of [['index.html', 'ru'], ['index.en.html', 'en']]) {
-      const content = directoryPage(directory, files, directory === kit, language);
+      const content = directoryPage(directory, files, directory === kit, language, base);
       await writeFile(path.join(destinationRoot, directory, file), content, 'utf8');
     }
   }
 }
 
-function directoryPage(directory, files, kit, lang) {
+function directoryPage(directory, files, kit, lang, base) {
   const en = lang === 'en';
-  const page = kit ? '/guides/image-kit.html' : '/ci/';
+  const page = base + (en ? 'en/' : '') + (kit ? 'guides/image-kit.html' : 'ci/');
   const title = kit ? 'Android Image Kit' : directory;
   const help = en
     ? (kit ? 'Save the archive and its checksum in the same folder. Both guides and the sample Dockerfile are in the archive.'
@@ -87,7 +87,7 @@ function directoryPage(directory, files, kit, lang) {
 </head>
 <body>
   <nav>
-    <a href="${en ? '/en' : ''}${page}">← ${back}</a>
+    <a href="${page}">← ${back}</a>
     <a hreflang="${en ? 'ru' : 'en'}" lang="${en ? 'ru' : 'en'}" href="./${en ? 'index' : 'index.en'}.html">${en ? 'Русский' : 'English'}</a>
   </nav>
   <main>

@@ -5,11 +5,13 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { assertPublicText, checkSiteFiles } from './wiki-privacy.mjs';
 import { englishSidebar, sidebar } from '../docs/.vitepress/sidebar.mjs';
+import { wikiBase, resolveWikiLink } from '../docs/.vitepress/base.mjs';
 import { downloadFiles } from '../docs/.vitepress/downloads.mjs';
 import { buildImageKit, kitName } from './package-image-kit.mjs';
 
 const docs = fileURLToPath(new URL('../docs/', import.meta.url));
 const dist = join(docs, '.vitepress/dist');
+const base = wikiBase();
 const errors = [];
 
 function* files(root, directory = '', skip = []) {
@@ -69,13 +71,14 @@ for (const route of pages) {
 }
 
 const output = new Set(files(dist));
-function pagePath(pathname) {
-  const relative = pathname.slice(1);
-  if (!relative || relative.endsWith('/')) return relative + 'index.html';
-  return relative;
+function pagePath(relative) {
+  return !relative || relative.endsWith('/') ? relative + 'index.html' : relative;
+}
+function routeFile(route) {
+  return pagePath(route.slice(1) + (route.endsWith('/') ? '' : '.html'));
 }
 for (const [route, section] of items) {
-  const path = pagePath(route.endsWith('/') ? route : route + '.html');
+  const path = routeFile(route);
   if (!pages.has(route) || !output.has(path)) errors.push(section + ': missing page ' + route);
 }
 
@@ -87,8 +90,9 @@ for (const file of output) {
 }
 let links = 0;
 for (const [file, { html }] of documents) {
-  for (const [link] of html.matchAll(/<a\b[^>]*?href="\/downloads\/[^"]*"[^>]*>/g)) {
-    const directory = /\/index(?:\.en)?\.html"/.test(link);
+  for (const [link, href] of html.matchAll(/<a\b[^>]*?\shref="([^"]*)"[^>]*>/g)) {
+    if (!href.startsWith(base + 'downloads/')) continue;
+    const directory = /\/index(?:\.en)?\.html$/.test(href);
     if (directory ? !link.includes('target="_self"') : !/\sdownload(?:[\s=>])/.test(link)) {
       errors.push(file + ' → ' + link + ' (download intercepted by the site router)');
     }
@@ -98,10 +102,10 @@ for (const [file, { html }] of documents) {
     if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href)) continue;
     links++;
     try {
-      const url = new URL(href.replaceAll('&amp;', '&'), 'https://wiki.invalid/' + file);
-      const target = pagePath(decodeURIComponent(url.pathname));
+      const { path, anchor } = resolveWikiLink(href, file, base);
+      const target = pagePath(path);
       if (!output.has(target)) errors.push(file + ' → ' + href + ' (file missing)');
-      else if (documents.has(target) && url.hash && !documents.get(target).anchors.has(decodeURIComponent(url.hash.slice(1)))) {
+      else if (documents.has(target) && anchor && !documents.get(target).anchors.has(anchor)) {
         errors.push(file + ' → ' + decodeURIComponent(href) + ' (anchor missing)');
       }
     } catch (error) {
@@ -119,7 +123,7 @@ for (const path of allowed) if (!output.has('downloads/' + path)) errors.push('M
 for (const path of output) {
   if (path.startsWith('downloads/') && !allowed.has(path.slice('downloads/'.length))) errors.push('Unexpected download: ' + path);
 }
-const publicPages = [...items.keys()].map(route => pagePath(route.endsWith('/') ? route : route + '.html'));
+const publicPages = [...items.keys()].map(routeFile);
 checkSiteFiles(dist, output, publicPages, allowed);
 const { bytes, sha256 } = await buildImageKit();
 if (!readFileSync(join(dist, 'downloads', kit)).equals(bytes) ||
@@ -128,4 +132,4 @@ if (!readFileSync(join(dist, 'downloads', kit)).equals(bytes) ||
 }
 
 if (errors.length) throw Error([...new Set(errors)].join('\n'));
-console.log('Wiki OK:', sidebar.length, 'sections,', pages.size / 2, 'pages per language,', links, 'local links, Image Kit', sha256);
+console.log('Wiki OK:', base, sidebar.length, 'sections,', pages.size / 2, 'pages per language,', links, 'local links, Image Kit', sha256);

@@ -9,14 +9,21 @@ const credential = /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|(?:github_pat_|g
 const farmToken = /\brdf_[A-Za-z0-9_-]{43}/;
 const assignment = /\b(?:AGENT_TOKEN|RDF_TOKEN|ADMIN_TOKEN|POSTGRES_PASSWORD|LOCAL_ADMIN_PASSWORD|OIDC_CLIENT_SECRET|LDAP_BIND_PASSWORD|(?:PREVIOUS_)?SECRETS_KEY)["']?\s*[:=]\s*["']?(?!REPLACE_WITH_)[A-Za-z0-9_+./~=-]{16,}/i;
 const localPath = /(?:\b[a-z]:[\\/]+(?:Users|projects|development|Documents and Settings)[\\/]|\/Users\/[^/\s"'<>]+|file:\/\/\/[A-Za-z]:[\\/])/;
+const privateHost = /(?:^|[\s/:@"'<>(=])[\da-z_-]+(?:\.[\da-z_-]+)*\.(?:local|lan|home\.arpa)(?![\da-z_-])/i;
 const sourceMap = /(?:\/\/[#@]|\/\*#)\s*sourceMappingURL\s*=/;
 
 export function assertPublicText(name, data) {
   const text = data.toString('utf8');
   if (text.includes('\0')) throw new Error(name + ': unexpected binary data');
-  const reasons = checkText('docs/' + name, text);
-  if (localPath.test(text)) reasons.push('local path');
-  if (credential.test(text) || farmToken.test(text) || assignment.test(text)) reasons.push('possible credential');
+  const reasons = [];
+  // URLs in Markdown and rendered pages may percent-encode paths or credentials.
+  const decoded = text.replace(/%([a-f0-9]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  for (const value of decoded === text ? [text] : [text, decoded]) {
+    reasons.push(...checkText('docs/' + name, value));
+    if (localPath.test(value)) reasons.push('local path');
+    if (privateHost.test(value)) reasons.push('local hostname');
+    if (credential.test(value) || farmToken.test(value) || assignment.test(value)) reasons.push('possible credential');
+  }
   if (/\.(js|css)$/.test(name) && sourceMap.test(text)) reasons.push('source map');
   if (reasons.length) throw new Error(name + ': ' + [...new Set(reasons)].join(', '));
 }
