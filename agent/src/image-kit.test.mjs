@@ -9,6 +9,7 @@ import { CONTEXT_FILES } from './emulator-image-context.mjs';
 test('distributable kit is reproducible and contains only public sources', async () => {
   const { bytes, sha256 } = await buildImageKit();
   assert.deepEqual((await buildImageKit()).bytes, bytes);
+  assert.equal(bytes[9], 255, 'gzip must not encode the build host OS');
   assert.equal(sha256, createHash('sha256').update(bytes).digest('hex'));
   const read = (...args) => execFileSync('tar', args, { input: gunzipSync(bytes), encoding: 'utf8' });
   assert.deepEqual(read('-tf', '-').trim().split(/\r?\n/).sort(), [

@@ -19,6 +19,8 @@ export async function buildImageKit() {
   }
   for (const { name, data } of files) assertPublicText(name, data);
   const bytes = gzipSync(tarArchive(files), { level: 9 });
+  // RFC 1952 §2.3.1: omit the host OS so Windows and Linux produce the same download.
+  bytes[9] = 255;
   return { bytes, sha256: createHash('sha256').update(bytes).digest('hex') };
 }
 
