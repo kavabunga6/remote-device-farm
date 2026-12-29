@@ -78,13 +78,18 @@ function planHost(
   };
 }
 
+export function launchAccess({ selectedProfile, canConfigureContainer, allowOverrides }:
+  Pick<LaunchInput, 'selectedProfile' | 'canConfigureContainer' | 'allowOverrides'>) {
+  const canEditLaunch = Boolean(selectedProfile && (canConfigureContainer || (allowOverrides && selectedProfile.launchOverridesAllowed === true)));
+  return { canEditLaunch, canEditScreen: canEditLaunch && !selectedProfile?.id.startsWith('device-') };
+}
+
 /** The immediate request and the queue must use exactly the same checked options. */
 export function planLaunch(input: LaunchInput) {
-  const { selectedProfile, hosts, hostId, draft, storageChoice, canConfigureContainer, allowOverrides } = input;
-  const canEditLaunch = Boolean(selectedProfile && (canConfigureContainer || (allowOverrides && selectedProfile.launchOverridesAllowed === true)));
-  const canEditScreen = canEditLaunch && selectedProfile && !selectedProfile.id.startsWith('device-');
-  const displayDefaults = canEditScreen ? selectedProfile.displayDefaults : undefined;
-  const bootAllowed = canEditScreen && (!selectedProfile.deviceType || selectedProfile.deviceType === 'mobile');
+  const { selectedProfile, hosts, hostId, draft, storageChoice, canConfigureContainer } = input;
+  const { canEditLaunch, canEditScreen } = launchAccess(input);
+  const displayDefaults = canEditScreen ? selectedProfile?.displayDefaults : undefined;
+  const bootAllowed = canEditScreen && (!selectedProfile?.deviceType || selectedProfile.deviceType === 'mobile');
   const bootEnabled = Boolean(draft.quickBoot || draft.snapshots);
   const showBoot = bootAllowed && (bootEnabled || hosts.some(host => host.androidSnapshots));
   const bootUnavailable = !hosts.some(host => (!hostId || host.id === hostId) && host.androidSnapshots);
@@ -104,7 +109,8 @@ export function planLaunch(input: LaunchInput) {
   const invalidField = canEditLaunch && selectedProfile ? (
     diskError ? 'diskGb' : cardError ? 'sdCardMb' : draftError ? field : resourceIssue?.field
   ) : undefined;
-  const proxyError = input.proxyOnly && (!canEditScreen || extraOptions.privileged || bootEnabled) ? t('androidProxy.conflict') : '';
+  const profileIsolation = selectedProfile?.defaultNetwork && selectedProfile.defaultNetwork !== 'direct';
+  const proxyError = input.proxyOnly && ((!canEditScreen && !profileIsolation) || extraOptions.privileged || bootEnabled) ? t('androidProxy.conflict') : '';
   const launchError = proxyError || diskError || cardError || draftError || resourceIssue?.error || bootError ||
     (extraOptions.privileged && !canConfigureContainer ? t('ui.ab4d9e952621') : '');
   const launchOptions: SessionLaunchOptions = launchError ? {} : { ...extraOptions, ...storage.options };

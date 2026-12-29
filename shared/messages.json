@@ -1,4 +1,20 @@
 {
+  "androidProxy.profileSwitch": {
+    "ru": "Эта сеть недоступна для выбранного профиля. Подтвердите его настройку сети.",
+    "en": "The selected network is unavailable for this profile. Confirm the profile’s network setting."
+  },
+  "androidProxy.profileDefault": {
+    "ru": "Сеть по умолчанию",
+    "en": "Default network"
+  },
+  "androidProxy.direct": {
+    "ru": "Прямой доступ",
+    "en": "Direct access"
+  },
+  "androidProxy.profileHint": {
+    "ru": "Если разрешено менять параметры запуска, сеть можно выбрать заново. В режиме «Без интернета» доступ появится только после подключения прокси.",
+    "en": "Users who can change launch options can select another network at startup. In offline mode, internet access starts only after a proxy is connected."
+  },
   "androidProxy.add": {
     "ru": "Добавить прокси",
     "en": "Add proxy"

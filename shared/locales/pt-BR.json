@@ -1,4 +1,8 @@
 {
+  "androidProxy.profileSwitch": "A rede selecionada não está disponível para este perfil. Confirme a configuração de rede do perfil.",
+  "androidProxy.profileDefault": "Rede padrão",
+  "androidProxy.direct": "Acesso direto",
+  "androidProxy.profileHint": "Quem tem permissão para alterar as opções de inicialização pode selecionar outra rede ao iniciar. No modo offline, o acesso à internet só é liberado após a conexão com um proxy.",
   "androidProxy.add": "Adicionar proxy",
   "androidProxy.title": "Proxy do emulador",
   "androidProxy.only": "Somente via proxy",

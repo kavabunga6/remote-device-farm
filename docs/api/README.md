@@ -304,6 +304,8 @@ bash scripts/rdf.sh release 180
 
 ## Доступ к сети только через прокси
 
+Для новых сессий и заявок без явного выбора действует сеть профиля. В `POST /api/admin/profiles` или `PATCH /api/admin/profiles/{id}` задайте `defaultNetwork`. Поле принимает `"direct"`, `"offline"` или объект `{"presetId":"<UUID>"}`. Чтобы выбрать прямой доступ для одного запуска, передайте `launchOptions.proxyOnly: false` без поля `proxy`. Изменить выбор можно при наличии прав на настройку запуска.
+
 Передайте `launchOptions.proxyOnly: true` для старта без интернета или `launchOptions.proxy` для выбора HTTP или SOCKS5. В [руководстве по прокси эмулятора](../guides/emulator-proxy.md) описаны авторизация, выбор по имени, смена и сброс в работающей сессии.
 
 ## Заказ устройства по параметрам

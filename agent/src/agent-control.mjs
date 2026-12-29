@@ -3,7 +3,9 @@ import { recoverDiskReaders } from './disk-reader.mjs';
 import { androidSnapshots } from './android-snapshots.mjs';
 import { diagnostic } from './diagnostics.mjs';
 import { PacketCapture } from './packet-capture.mjs';
+import { verifyGuard } from './proxy-only/guard-gate.mjs';
 import { PROXY_ONLY, gatewayOperation, proxyNetwork, runningGateways } from './proxy-only/container.mjs';
+import { recoverGuardWorkers } from './proxy-only/guard-worker.mjs';
 import { proxyError } from './proxy-only/policy.mjs';
 import { NetworkProxyContainer } from './network-proxy-container.mjs';
 import { inspectNetwork } from './network-inspector.mjs';
@@ -64,6 +66,7 @@ export class AgentControl {
 
   async recoverImageChecks() {
     await recoverDiskReaders(this.docker, this.config.agentId);
+    await recoverGuardWorkers(this.docker, this.config.agentId);
     await this.images.builder.recover();
     await this.imageValidator.recover();
   }
@@ -310,11 +313,11 @@ export class AgentControl {
     if (existing.length) {
       if (existing.length !== 1 || existing[0].State !== 'running') throw new Error(diagnostic('agent-control.4a4ef4befd'));
       const verified = await verifyRecovery(this, sessionId, existing[0].Id);
-      if (Boolean(verified.proxyOnly) !== Boolean(profile.proxyOnly)) throw proxyError();
+      if (Boolean(verified.proxyOnly) !== Boolean(profile.proxyOnly) || verified.proxyGuard !== profile.proxyGuard) throw proxyError();
       if (!sameDisk(verified.virtualDevice, profile.virtualDevice)) throw new Error('virtual_device_mount_mismatch');
       this.knownContainers.set(sessionId, { id: existing[0].Id, disk: Boolean(verified.virtualDevice) });
       return { containerId: existing[0].Id, reusedContainer: true, ...(profile.virtualDevice ? { existingDisk: true } : {}), name: 'rdf-' + sessionId,
-        ...(profile.proxyOnly && { proxyOnly: true }), networkEnabled: verified.networkEnabled };
+        ...(verified.proxyOnly && { proxyOnly: true, proxyGuard: verified.proxyGuard }), networkEnabled: verified.networkEnabled };
     }
     if (this.imageCheckFlight) await this.imageCheckFlight.catch(error => { if(error.code === 'image_check_cleanup') throw error; });
     signal?.throwIfAborted();
@@ -342,7 +345,7 @@ export class AgentControl {
         await this.stop(sessionId, onLog, false);
         signal.throwIfAborted();
       }
-      return { ...created, ...(profile.proxyOnly && { proxyOnly: true }), networkEnabled: !profile.proxyOnly || Boolean(profile.proxy) };
+      return { ...created, networkEnabled: !profile.proxyOnly || Boolean(profile.proxy) };
     });
   }
 
@@ -388,6 +391,7 @@ export class AgentControl {
       this.docker.validateNetwork(bridge, name, sessionId, agentId, 'proxy');
       if (!bridge.Containers?.[id] || !bridge.Containers[labels[PROXY_ONLY]] ||
           Object.keys(bridge.Containers).length !== 2) throw proxyError();
+      await verifyGuard(this.docker, detail, sessionId, agentId, this.config.selfContainerId, signal);
     }
     return gatewayOperation(this.docker, sessionId, agentId, labels[PROXY_ONLY], params, { signal, deadline });
   }

@@ -331,6 +331,10 @@ jobs:
           chmod -R go-rwx package.json package-lock.json src
           docker build --tag rdf-agent-ci .
           docker run --rm --network none --user 10001:10001 --cap-drop ALL --read-only --entrypoint node rdf-agent-ci --input-type=module -e "await import('ws'); await import('./src/config.mjs')"
+      - name: Check the Android isolation gate on internal Docker networks
+        if: matrix.component == 'agent'
+        timeout-minutes: 3
+        run: node ../scripts/test/android-session-guard.mjs
       - name: Build and test the optional NVENC agent without a GPU
         if: matrix.component == 'agent'
         timeout-minutes: 10
@@ -385,7 +389,8 @@ jobs:
 
   media-transports:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # Installing Chrome and FFmpeg can take ten minutes on a slow mirror.
+    timeout-minutes: 25
     env:
       PLAYWRIGHT_CHANNEL: chrome
     steps:

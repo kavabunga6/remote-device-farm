@@ -2,6 +2,8 @@ import { recoveredIdentity } from './emulator-identity.mjs';
 import { diagnostic } from './diagnostics.mjs';
 import { agentMessage } from './messages.mjs';
 import { gatewayOperation, PROXY_ONLY, proxyNetwork } from './proxy-only/container.mjs';
+import { verifyGuard } from './proxy-only/guard-gate.mjs';
+import { SESSION_GUARD } from './proxy-only/policy.mjs';
 import { sessionNetworks } from './docker-networks.mjs';
 import { persistentContainer, verifyDisk } from './virtual-disk.mjs';
 import { containerResources } from './control-host.mjs';
@@ -42,6 +44,18 @@ function requireIdentity(detail, containerId, sessionId, agentId) {
   }
 }
 
+async function checkSessionGuard(control, detail, sessionId, gateway) {
+  const { docker, config } = control;
+  try {
+    await verifyGuard(docker, detail, sessionId, config.agentId, config.selfContainerId);
+  } catch (error) {
+    // Invalidate only the gateway pinned to this lease. A failed reset is
+    // unconfirmed, never evidence that Android is offline or can be resumed.
+    await gatewayOperation(docker, sessionId, config.agentId, gateway, { op: 'clear' }).catch(() => {});
+    throw error;
+  }
+}
+
 // Reconnect has no authority to adopt a different writer or create a lease.
 // The caller holds the session lock, so a concurrent stop fences this check.
 export async function verifyRecovery(control, sessionId, containerId) {
@@ -55,11 +69,12 @@ export async function verifyRecovery(control, sessionId, containerId) {
     ? await verifyDisk(docker, detail, config.agentId, undefined, config.trustedPrefixes) : undefined;
   const attachments = sessionAttachments(detail, sessionId);
   if (!attachments) throw new Error(diagnostic('agent-control.recoveryUnexpectedNetworks'));
+  if (attachments.gateway) await checkSessionGuard(control, detail, sessionId, attachments.gateway);
   const network = await ensureSessionAttachments(docker, sessionId, config.agentId, attachments);
   await docker.connectAgentToManagement(attachments.management, await control.ioContainerId(), {
     network, emulator: detail, sessionId, agentId: config.agentId,
   });
-  return { containerId, ...recoveredIdentity(detail.Config.Labels, sessionId, disk), ...(attachments.gateway && { proxyOnly: true }), networkEnabled: attachments.networkEnabled, virtualDevice: disk };
+  return { containerId, ...recoveredIdentity(detail.Config.Labels, sessionId, disk), ...(attachments.gateway && { proxyOnly: true, proxyGuard: SESSION_GUARD }), networkEnabled: attachments.networkEnabled, virtualDevice: disk };
 }
 
 function pendingCleanup(sessionId, containerId, error) {
@@ -171,6 +186,20 @@ export class SessionRecovery {
     }
     const attachments = sessionAttachments(detail, sessionId);
     if (!attachments) return this.cleanup(sessionId, container, diagnostic('agent-control.recoveryUnexpectedNetworks'));
+    const entry = {
+      ...this.control.entry(sessionId, container, detail), ...recoveredIdentity(detail.Config.Labels, sessionId, virtualDevice),
+      ...(virtualDevice && { virtualDevice }),
+    };
+    if (attachments.gateway) {
+      try {
+        await checkSessionGuard(this.control, detail, sessionId, attachments.gateway);
+      } catch {
+        // Keep the reservation without adopting a legacy writer. The I/O
+        // process must obtain a fresh proof before its first ADB command.
+        this.recovered.push({ ...entry, networkEnabled: null, revalidate: true });
+        return;
+      }
+    }
     let network;
     try {
       network = await ensureSessionAttachments(this.docker, sessionId, this.agentId, attachments);
@@ -186,8 +215,7 @@ export class SessionRecovery {
       this.control.knownContainers.set(sessionId, { id: container.Id, disk: Boolean(virtualDevice) });
     }
     this.recovered.push({
-      ...this.control.entry(sessionId, container, detail), ...recoveredIdentity(detail.Config.Labels, sessionId, virtualDevice),
-      networkEnabled: attachments.networkEnabled, ...(virtualDevice && { virtualDevice }),
+      ...entry, networkEnabled: attachments.networkEnabled, ...(attachments.gateway && { proxyGuard: SESSION_GUARD }),
     });
   }
 }

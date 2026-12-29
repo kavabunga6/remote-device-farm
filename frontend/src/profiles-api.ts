@@ -2,7 +2,7 @@ import type { AndroidDisplay } from '../../shared/android-hardware';
 import { apiRequest, jsonBody } from './api-request';
 
 export interface SessionLaunchOptions {
-  proxyOnly?: true;
+  proxyOnly?: boolean;
   /** Request only. The session returns the lock flag, never this choice. */
   proxy?: import('./android-proxy').ProxyChoice;
   quickBoot?: true;
@@ -30,7 +30,10 @@ export interface SessionLaunchOptions {
   emulatorParams?: string;
 }
 
+export type ProfileNetwork = 'direct' | 'offline' | { presetId: string };
+
 export interface Profile {
+  defaultNetwork?: ProfileNetwork;
   /** Server-verified recipe. Missing on older servers; never infer from an image name. */
   id: string;
   name: string;
@@ -67,7 +70,7 @@ export interface Profile {
   resolution?: string | null;
 }
 
-export type ProfileInput = Required<Pick<Profile, 'id' | 'name' | 'androidVersion' | 'image' | 'cpu' | 'memoryMb' | 'guestMemoryMb' | 'guestCores' | 'diskGb' | 'emulatorParams'>> & Partial<Pick<Profile, 'apiLevel' | 'abi' | 'deviceModel' | 'resolution' | 'imageFlavor' | 'deviceType' | 'imageTag' | 'recommended' | 'allowLaunchOverrides' | 'containerEnv' | 'dockerOptions' | 'diskMaxGb' | 'sdcardGb' | 'sdcardMaxGb'>>;
+export type ProfileInput = Required<Pick<Profile, 'id' | 'name' | 'androidVersion' | 'image' | 'cpu' | 'memoryMb' | 'guestMemoryMb' | 'guestCores' | 'diskGb' | 'emulatorParams'>> & Partial<Pick<Profile, 'defaultNetwork' | 'apiLevel' | 'abi' | 'deviceModel' | 'resolution' | 'imageFlavor' | 'deviceType' | 'imageTag' | 'recommended' | 'allowLaunchOverrides' | 'containerEnv' | 'dockerOptions' | 'diskMaxGb' | 'sdcardGb' | 'sdcardMaxGb'>>;
 
 export type ProfileManifest = { version: number; profiles: unknown[] };
 export interface ProfileImportResult {

@@ -306,6 +306,8 @@ See the recipes for [GitHub Actions](../ci/github-actions.md), [GitLab CI](../ci
 
 ## Proxy-only networking
 
+New sessions and queue requests inherit the profile network when the client omits both proxy fields. Set `defaultNetwork` in `POST /api/admin/profiles` or `PATCH /api/admin/profiles/{id}` to `"direct"`, `"offline"` or `{"presetId":"<UUID>"}`. To request direct access for one launch, pass `launchOptions.proxyOnly: false` without `proxy`. Changing the default for a launch requires permission to override launch options.
+
 Pass `launchOptions.proxyOnly: true` to start offline, or `launchOptions.proxy` to select an HTTP or SOCKS5 proxy. The [emulator proxy guide](../guides/emulator-proxy.md) covers authentication, presets and changing or clearing the route in a running session.
 
 ## Select a device by its properties

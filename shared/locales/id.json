@@ -1,4 +1,8 @@
 {
+  "androidProxy.profileSwitch": "Jaringan ini tidak tersedia untuk profil yang dipilih. Konfirmasikan pengaturan jaringan profil.",
+  "androidProxy.profileDefault": "Jaringan default",
+  "androidProxy.direct": "Akses langsung",
+  "androidProxy.profileHint": "Pengguna yang diizinkan mengubah opsi peluncuran dapat memilih jaringan lain saat memulai. Dalam mode luring, internet hanya tersedia setelah terhubung ke proksi.",
   "androidProxy.add": "Tambahkan proksi",
   "androidProxy.title": "Proksi emulator",
   "androidProxy.only": "Hanya melalui proksi",

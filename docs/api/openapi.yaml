@@ -5746,7 +5746,7 @@ components:
         hostId: { type: string, nullable: true, description: Current host or configured host when idle. }
         diskMode:
           $ref: "#/components/schemas/SessionDiskMode"
-        proxyOnly: { type: boolean, description: New runs stay isolated even when no upstream is provided. }
+        proxyOnly: { type: boolean, description: Omit to use the profile isolation default. True keeps runs isolated even with no upstream. The device never stores the proxy address or credentials. }
         persistent: { type: boolean }
         quickBoot: { type: boolean, description: Supports opt-in Quick Boot. A usable snapshot is not guaranteed. }
         snapshots: { type: boolean, description: Named snapshots enabled. }
@@ -5779,6 +5779,16 @@ components:
         port: { type: integer, minimum: 1, maximum: 65535 }
         username: { type: string, maxLength: 255, writeOnly: true, description: Up to 255 UTF-8 bytes. HTTP usernames cannot contain a colon. }
         password: { type: string, format: password, maxLength: 255, writeOnly: true, description: Up to 255 UTF-8 bytes. }
+    ProfileNetwork:
+      description: Default for new emulator sessions only. If omitted on creation, direct access is used. Omitting it on update preserves the existing setting. Removing a referenced preset changes this default to offline.
+      oneOf:
+        - type: string
+          enum: [direct, offline]
+        - type: object
+          additionalProperties: false
+          required: [presetId]
+          properties:
+            presetId: { type: string, format: uuid }
     AndroidProxyChoice:
       oneOf:
         - $ref: "#/components/schemas/AndroidProxyEndpoint"
@@ -6125,7 +6135,7 @@ components:
       properties:
         proxyOnly:
           type: boolean
-          description: Isolate the emulator at launch. Without a proxy it starts offline. Cannot be combined with privileged mode, Quick Boot or snapshots.
+          description: Omit proxyOnly and proxy to inherit the profile network. True without a proxy explicitly starts offline. False requests direct access at launch and cannot accompany a proxy. Changing the profile default requires launch override permission. Protected mode excludes privileged mode, Quick Boot and snapshots.
         proxy:
           description: Write-only upstream selection. Implies proxyOnly. Never returned or stored on a saved device.
           writeOnly: true
@@ -6429,6 +6439,8 @@ components:
           nullable: true
         recommended:
           type: boolean
+        defaultNetwork:
+          $ref: "#/components/schemas/ProfileNetwork"
         allowLaunchOverrides:
           type: boolean
           nullable: true
@@ -6530,6 +6542,8 @@ components:
           nullable: true
         recommended:
           type: boolean
+        defaultNetwork:
+          $ref: "#/components/schemas/ProfileNetwork"
         allowLaunchOverrides:
           type: boolean
           nullable: true
@@ -6603,6 +6617,8 @@ components:
           nullable: true
         recommended:
           type: boolean
+        defaultNetwork:
+          $ref: "#/components/schemas/ProfileNetwork"
         allowLaunchOverrides:
           type: boolean
           nullable: true

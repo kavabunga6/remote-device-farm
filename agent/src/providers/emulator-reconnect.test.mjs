@@ -78,6 +78,26 @@ test('generated reconnects deny access until Docker, disk identity, ADB and fina
   }
 });
 
+test('a protected session needs a verified control response before ADB, including mixed-version reconnects', async () => {
+  const { registry, provider, control, calls } = fixture();
+  const entry = provider.sessions.get(sessionId);
+  entry.proxyOnly = true;
+  const original = control.verifyRecovery;
+  for (const marker of [undefined, 'nft-v1', null, true, 'nft-v0', {}, 'nft-v1']) {
+    control.verifyRecovery = async (...args) => ({ ...await original(...args), proxyOnly: true, proxyGuard: marker });
+    provider.beginReconnect();
+    assert.equal(registry.activeSessions()[0].proxyGuard, undefined);
+    // Cold start with a legacy control process has no revalidate flag.
+    if (marker === undefined) delete entry.revalidate;
+    calls.length = 0;
+    await provider.maintain();
+    const [report] = registry.activeSessions();
+    assert.equal(report.bootReady, marker === 'nft-v1');
+    assert.equal(report.proxyGuard, marker === 'nft-v1' ? marker : undefined);
+    assert.deepEqual(calls, marker === 'nft-v1' ? ['docker', 'adb'] : ['docker']);
+  }
+});
+
 test('stop with no in-memory owner still requires Docker confirmation', async () => {
   const { provider, registry, setFault, calls } = fixture();
   provider.sessions.clear();

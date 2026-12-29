@@ -67,7 +67,12 @@ export class AgentSessionRecovery {
       }
       const active = reported.get(id);
       if (!complete || !active || !canResume(row, active, disks.get(id))) {
-        if (link.readySessions.delete(id) || source === 'hello') this.hub.closeSessionChannels(id);
+        if (link.readySessions.delete(id) || source === 'hello') {
+          this.hub.closeSessionChannels(id);
+          if (state === 'running' && row.launch_options?.proxyOnly) {
+            await this.pool.query("UPDATE sessions SET proxy_status_known=false WHERE id=$1 AND host_id=$2 AND state='running'", [id, hostId]);
+          }
+        }
         if (state === 'starting') {
           const pendingStart = this.pending.hasAction(id, 'start');
           if (source === 'hello' || active?.recoveryPending || !pendingStart) link.recoveringStarts.add(id);
@@ -148,7 +153,7 @@ export class AgentSessionRecovery {
     for (const [id, pending] of this.pending) {
       if (pending.action !== 'start' || pending.sessionId !== sessionId || pending.hostId !== link.hostId || pending.ws !== link.ws) continue;
       this.trackAgentTask(this.pending.complete(id, entry => {
-        entry.resolve({ ...(active.proxyOnly && { proxyOnly: true }), virtualDevice: active.virtualDevice, bootReady: active.bootReady, containerId: active.containerId, networkEnabled: active.networkEnabled, ...active.details });
+        entry.resolve({ ...(active.proxyOnly && { proxyOnly: true, proxyGuard: active.proxyGuard }), virtualDevice: active.virtualDevice, bootReady: active.bootReady, containerId: active.containerId, networkEnabled: active.networkEnabled, ...active.details });
       }));
     }
   }

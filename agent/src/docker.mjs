@@ -12,8 +12,9 @@ import { DockerTransport } from './docker-transport.mjs';
 import { emulatorConfig, SD_CARD_LAUNCH_SCRIPT } from './docker-emulator-config.mjs';
 import { assignEmulatorIdentity, markEmulatorBoot } from './emulator-identity.mjs';
 import { configureEmulatorRadios, supportsEmulatorRadios, validateRadioEnvironment } from './emulator-radios.mjs';
-import { startGateway, configureProtectedEmulator } from './proxy-only/container.mjs';
-import { proxyError } from './proxy-only/policy.mjs';
+import { startGateway, configureProtectedEmulator, gatewayOperation } from './proxy-only/container.mjs';
+import { checkGate, gateCommand, sealGuest } from './proxy-only/guard-gate.mjs';
+import { proxyError, SESSION_GUARD } from './proxy-only/policy.mjs';
 import * as networkOps from './docker-networks.mjs';
 
 export { contractEnv, EMULATOR_CONTRACT, CONTRACT_ADB_OPTIONS, SD_CARD_LAUNCH_SCRIPT } from './docker-emulator-config.mjs';
@@ -121,7 +122,7 @@ export class DockerClient extends DockerTransport {
       } } });
     }
     const containerName = disk?.containerName ?? name;
-    let created, frame;
+    let created, frame, gateway;
     try {
       signal?.throwIfAborted();
       const networks = await this.ensureSessionNetworks(sessionId, agentId, selfContainerId);
@@ -134,14 +135,16 @@ export class DockerClient extends DockerTransport {
       body.HostConfig.NetworkMode = networks.management;
       body.NetworkingConfig.EndpointsConfig = { [networks.management]: { Aliases: [name] } };
       if (profile.proxyOnly) {
-        const gateway = await startGateway(this, sessionId, agentId, input.controlContainerId, networks.egress, profile.proxy);
+        gateway = await startGateway(this, sessionId, agentId, input.controlContainerId, networks.egress);
         configureProtectedEmulator(body, gateway);
+        gateCommand(body, image, gateway);
         signal?.throwIfAborted();
       }
       created = await this.request('POST', `/containers/create?name=${encodeURIComponent(containerName)}`, body);
       // Never interrupt a mutating Docker call. Its response is needed for rollback.
-      if (frame || disk) {
+      if (frame || disk || gateway) {
         const detail = await this.inspect(created.Id, { signal });
+        if (gateway) checkGate(detail, sessionId, agentId, created.Id, body);
         if (frame) verifyFrameMount(detail, frame);
         if (disk) await verifyDisk(this, detail, agentId, profile.virtualDevice, [profile.image.split('@')[0]]);
       }
@@ -152,8 +155,10 @@ export class DockerClient extends DockerTransport {
         await this.request('POST', `/networks/${encodeURIComponent(networks.egress)}/connect`, { Container: created.Id });
       } else {
         const detail = await this.inspect(created.Id, { signal });
-        const actual = Object.keys(detail.NetworkSettings?.Networks ?? {}).sort();
-        if (actual.length !== 2 || actual.join() !== Object.keys(body.NetworkingConfig.EndpointsConfig).sort().join()) throw proxyError();
+        if (detail.Id !== created.Id || !gateway) throw proxyError();
+        const release = await sealGuest(this, detail, sessionId, agentId, body, gateway.image, signal);
+        if (profile.proxy) await gatewayOperation(this, sessionId, agentId, gateway.id, { op: 'set', proxy: profile.proxy }, { signal });
+        await release();
       }
     } catch (error) {
       // The create request can succeed in Docker while its HTTP response is
@@ -164,7 +169,7 @@ export class DockerClient extends DockerTransport {
       await this.removeSessionNetworks(sessionId, agentId, selfContainerId).catch(() => {});
       throw error;
     }
-    return { containerId: created.Id, name, firstBoot, ...(androidSerial && { androidSerial }), ...(frame ? { frameMapped: true } : {}), ...(disk ? { existingDisk: disk.existing } : {}) };
+    return { containerId: created.Id, name, firstBoot, ...(gateway && { proxyOnly: true, proxyGuard: SESSION_GUARD }), ...(androidSerial && { androidSerial }), ...(frame ? { frameMapped: true } : {}), ...(disk ? { existingDisk: disk.existing } : {}) };
   }
 
   // Create the per-session FAT image before running the original image's full command.

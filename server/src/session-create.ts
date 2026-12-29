@@ -1,5 +1,6 @@
 import { assertFreshBoot, incompatibleBoot, parseAndroidBoot, wantsSnapshots } from './android-boot.js';
 import { supportsAvdImage } from './avd-image.js';
+import { confirmedProxyStart } from './recovery-identity.js';
 import { StartUnconfirmed } from './agent-requests.js';
 import { probeSessionDisk, reserveSessionDisk } from './session-disk.js';
 import { lockDeviceLaunch } from './virtual-device-launch.js';
@@ -14,7 +15,8 @@ import { allocatedCpuSql, assertEmulatorCpu } from './node-policy.js';
 import { hostGpuBackend } from './gpu-modes.js';
 import { launchDisplay } from './profile-hardware.js';
 import { assertHostLaunchOptions, assertLaunchOptionsAccess, normalizeProfileResources, mergeLaunchStorage, resolveLaunchOptions, streamOptions, type LaunchOptions } from './launch-options.js';
-import { invalidProxy, prepareProxy, type ProxyChoice } from './android-proxy.js';
+import { selectNetwork } from './profile-network.js';
+import { invalidProxy, prepareProxy, profileProxy, type ProxyChoice } from './android-proxy.js';
 import { getSecretBox, openEnv } from './secrets.js';
 import { registryAuthFor } from './registry.js';
 import { initializeSessionLease, parseLeaseTtlSeconds } from './session-lease.js';
@@ -38,6 +40,7 @@ export type NewSession = {
   gpuMode?: GpuMode;
   launchOptions?: LaunchOptions;
   proxyChoice?: ProxyChoice;
+  directNetwork?: boolean;
   queuedProxy?: string;
   // undefined: use the owner's default; null: use the personal farm key if it exists
   adbKeyId?: string | null;
@@ -78,7 +81,7 @@ export async function createSession(
     }
   }
   if (!hub.hasAgent(hostId)) throw new ApiError(503, 'agent_offline', uiMessage('ui.75aecf4c8ac3', {}, 'en'));
-  const resolveEndpoint = await prepareProxy(context, input.proxyChoice, input.queuedProxy);
+  const upstream = await prepareProxy(context, input.proxyChoice, input.queuedProxy);
   let offerSave = input.saveOnStop === true;
   if (input.virtualDeviceId) {
     const { rows } = await pool.query(
@@ -128,8 +131,11 @@ export async function createSession(
     if (!profileResult.rows[0]) throw new ApiError(404, 'profile_not_found', uiMessage('ui.999930725d06', {}, 'en'));
     profileResult.rows[0] = normalizeProfileResources(profileResult.rows[0]);
     assertProfileHostArchitecture(profileResult.rows[0], host.rows[0].metrics ?? {});
-    await assertLaunchOverridesAllowed(client, user, profileResult.rows[0], requestedLaunchOptions);
-    const launchOptions = resolveLaunchOptions(profileResult.rows[0], requestedLaunchOptions, user);
+    const network = selectNetwork(profileResult.rows[0], requestedLaunchOptions, {
+      direct: input.directNetwork, choice: upstream?.choice, frozen: Boolean(input.sessionId || input.virtualDeviceId),
+    });
+    await assertLaunchOverridesAllowed(client, user, profileResult.rows[0], requestedLaunchOptions, network.override);
+    const launchOptions = resolveLaunchOptions(profileResult.rows[0], network.effective, user);
     assertHostLaunchOptions(launchOptions, host.rows[0].metrics ?? {});
     const launch = resolveProfileLaunch({ ...profileResult.rows[0], memory_mb: launchOptions.memoryMb }, requestedGpuMode);
     const gpuBackend = launch.gpuMode === 'nvidia' ? hostGpuBackend(host.rows[0].metrics) : null;
@@ -187,7 +193,9 @@ export async function createSession(
     if (config.adbPorts && selectedKey) {
       await allocateAdbPortAccess(client, config, id, user.id, selectedKey, null);
     }
-    const proxy = await resolveEndpoint?.(client);
+    const proxy = network.preset
+      ? (await profileProxy(client, config, network.preset.presetId)).proxy
+      : await upstream?.resolve(client);
     return { ...profileResult.rows[0], proxy, virtualDevice: disk?.virtualDevice, image: launch.image, gpu_mode: launch.gpuMode, gpuBackend, memory_mb: launch.memoryMb, launchOptions, timeoutMs };
   });
   await sessionLog(pool, hostId, id, 'session.reserved', uiMessage('ui.03ec908e4216') + profileId);
@@ -254,7 +262,7 @@ export function launchSession(
   })();
   return start.then(async data => {
     await requestedLog;
-    if (profile?.proxyOnly && data.proxyOnly !== true) throw new ApiError(409, 'android_proxy_unavailable', uiMessage('androidProxy.unsupported'));
+    if (profile?.proxyOnly && !confirmedProxyStart(data)) throw new ApiError(409, 'android_proxy_unavailable', uiMessage('androidProxy.unsupported'));
     const details = normalizeDeviceMetadata(data);
     const updated = await pool.query(
       `UPDATE sessions SET state='running',container_id=$2,started_at=now(),last_activity_at=now(),startup_progress=$3,network_enabled=COALESCE($6,network_enabled),

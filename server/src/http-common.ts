@@ -1,6 +1,7 @@
 import { profileDisplayDefaults, profileHardwareModels } from './profile-hardware.js';
 import { diagnostic } from './diagnostics.js';
 import { devicePlatform, normalizeProviderStatuses, normalizeDeviceMetadata, sessionCapabilities, type DevicePlatform, type DeviceCapabilityReasons } from './generated/device-contract.js';
+import { parseProfileNetwork, profileNetwork } from './profile-network.js';
 import { uiMessage } from './messages.js';
 import { normalizeProfileResources, mergeLaunchStorage, type LaunchOptions } from './launch-options.js';
 import { validateDockerOptions } from './docker-options.js';
@@ -114,7 +115,7 @@ export function profileJson(row: Record<string, unknown>, includeEnv = false) {
   row = normalizeProfileResources(row);
   return {
     id: String(row.id), name: String(row.name), androidVersion: String(row.android_version),
-    recommended: row.recommended === true,
+    recommended: row.recommended === true, defaultNetwork: profileNetwork(row),
     allowLaunchOverrides: typeof row.allow_launch_overrides === 'boolean' ? row.allow_launch_overrides : null,
     launchOverridesAllowed: row.launch_overrides_allowed === true || row.allow_launch_overrides === true,
     deviceType: row.device_type == null ? null : String(row.device_type),
@@ -190,6 +191,7 @@ export function parseProfile(input: Record<string, unknown>, options: { allowKee
   const containerEnv = validateContainerEnv(input.containerEnv, { allowKeep: options.allowKeepEnv === true, extraReserved: [dockerOptions.emulatorParamsEnv, dockerOptions.adbKeyEnv].filter((item): item is string => Boolean(item)) });
   if (!containerEnv) throw new ApiError(400, 'invalid_profile', uiMessage('ui.9066d77faef6', {}, 'en'));
   // Legacy GPU fields are ignored. Acceleration is a session choice supported by the node.
+  const defaultNetwork = input.defaultNetwork === undefined ? 'direct' : parseProfileNetwork(input.defaultNetwork);
   const allowLaunchOverrides = input.allowLaunchOverrides ?? null;
   if (allowLaunchOverrides !== null && typeof allowLaunchOverrides !== 'boolean') throw new ApiError(400, 'invalid_profile', uiMessage('ui.62c7404a574d', {}, 'en'));
   const recommended = input.recommended === undefined ? false : input.recommended;
@@ -238,7 +240,7 @@ export function parseProfile(input: Record<string, unknown>, options: { allowKee
       (guestCores !== null && /(?:^|\s)-cores(?:\s|=|$)/i.test(emulatorParams))) {
     throw new ApiError(400, 'invalid_profile', uiMessage('ui.798f0abdf949', {}, 'en'));
   }
-  return { id, name, androidVersion, recommended, allowLaunchOverrides, image, cpu, memoryMb, guestMemoryMb, guestCores, diskGb, diskMaxGb, sdcardGb, sdcardMaxGb, emulatorParams, containerEnv, dockerOptions, imageFlavor, deviceType, imageTag, apiLevel, abi, deviceModel, resolution };
+  return { id, name, androidVersion, recommended, defaultNetwork, allowLaunchOverrides, image, cpu, memoryMb, guestMemoryMb, guestCores, diskGb, diskMaxGb, sdcardGb, sdcardMaxGb, emulatorParams, containerEnv, dockerOptions, imageFlavor, deviceType, imageTag, apiLevel, abi, deviceModel, resolution };
 }
 
 function validTouchAxis(coordinate: unknown, size: unknown, sized: boolean): boolean {

@@ -15,14 +15,14 @@ import { LaunchResourceFields } from './LaunchResourceFields';
 import { memoryLabel, profileEnvironment } from './profile-metadata';
 import { preserveProfileSelection, type CatalogProfile } from './profile-catalog';
 import { LaunchProxy } from './ProxyFields';
-import { proxyChoice, type ProxyDraft } from './android-proxy';
+import { profileProxyDraft, proxyChoice, type ProxyDraft } from './android-proxy';
 import { LaunchBootOptions } from './LaunchBootOptions';
 import { LaunchDisplayFields } from './LaunchDisplayFields';
 import { ProfilePicker } from './ProfilePicker';
 import { useAccess } from './permissions';
 
 import type { LaunchDraft } from './launch-options';
-import { planLaunch, type StorageChoice } from './launch-plan';
+import { launchAccess, planLaunch, type StorageChoice } from './launch-plan';
 import './CreateSessionModal.css';
 
 // Facts the profile does not define are left out here; they are listed (as missing) in the admin catalogue.
@@ -53,9 +53,9 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
   const [hostId, setHostId] = useState('');
   // Keep the lock independent of resource/profile resets. A user must
   // explicitly turn it off before a direct launch can become possible.
-  const [proxyDraft, setProxyDraft] = useState<ProxyDraft | null>(null);
+  const [proxyOverride, setProxyDraft] = useState<ProxyDraft | null>();
   const proxyRevision = useRef(0);
-  const changeProxy = (next: ProxyDraft | null) => {
+  const changeProxy = (next: ProxyDraft | null | undefined) => {
     proxyRevision.current++;
     setProxyDraft(next);
     setError('');
@@ -85,9 +85,17 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
   const dialogRef = useRef<HTMLDivElement>(null);
   const revealReadiness = useRef(false);
   const selectedProfile = profiles.find(profile => profile.id === profileId);
+  const profileNetwork = selectedProfile?.defaultNetwork ?? 'direct';
+  const access = { selectedProfile, canConfigureContainer, allowOverrides: can('sessions.launchOptions') };
+  const editableNetwork = launchAccess(access).canEditScreen;
+  const inherited = profileProxyDraft(profileNetwork);
+  // A restricted profile must never receive a previous profile's credentials.
+  // Don't silently replace an explicit route, especially with direct access.
+  const networkConflict = !editableNetwork && proxyOverride !== undefined && proxyOverride?.source !== inherited?.source;
+  const proxyDraft = !editableNetwork || proxyOverride === undefined ? inherited : proxyOverride;
+  const directOverride = editableNetwork && proxyOverride === null && profileNetwork !== 'direct';
   const plan = planLaunch({
-    selectedProfile, hosts, hostId, draft, storageChoice, gpuChoice, canConfigureContainer,
-    allowOverrides: can('sessions.launchOptions'), proxyOnly: Boolean(proxyDraft),
+    ...access, hosts, hostId, draft, storageChoice, gpuChoice, proxyOnly: Boolean(proxyDraft),
   });
   const {
     canEditLaunch, canEditScreen, displayDefaults, showBoot, bootUnavailable, bootConflict,
@@ -109,6 +117,7 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
     const profile = profiles.find(candidate => candidate.id === id);
     if (!profile || profile.enabled === false) { setError(t('ui.95e22e57e9c0')); return; }
     setDraft({}); setStorageChoice(null);
+    if (profileId !== id && proxyOverride === null) setProxyDraft(undefined);
     setProfileId(id); setError('');
   };
 
@@ -185,10 +194,10 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
   const [count, setCount] = useState(1);
   const queueBatches = useRef(new Map<string, { keys: string[]; accepted: number }>());
   const proxy = proxyDraft && proxyChoice(proxyDraft);
-  const launchError = planError || (proxyDraft && proxyDraft.source !== 'offline' && !proxy ? t('androidProxy.invalid') : '');
-  const launchOptions = proxy ? { ...safeOptions, proxy } : safeOptions;
+  const launchError = networkConflict ? t('androidProxy.profileSwitch') : planError || (proxyDraft && proxyDraft.source !== 'offline' && !proxy ? t('androidProxy.invalid') : '');
+  const launchOptions = proxy ? { ...safeOptions, proxy } : directOverride ? { ...safeOptions, proxyOnly: false } : safeOptions;
   const queueInput = { profileId, saveOnStop: true, hostId: hostId || null, gpuMode, adbKeyId: adbKeyId || null, launchOptions };
-  const queueFingerprint = JSON.stringify({ ...queueInput, launchOptions: safeOptions, proxyRevision: proxyRevision.current });
+  const queueFingerprint = JSON.stringify({ ...queueInput, launchOptions: safeOptions, proxyRevision: proxyRevision.current, directOverride, profileNetwork });
   const queueMode = readiness.state === 'busy' || queueBatches.current.has(queueFingerprint);
   const joinQueue = async () => {
     let batch = queueBatches.current.get(queueFingerprint);
@@ -292,7 +301,7 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
                 </small>
               </label>}
             </div></div></details>}
-            {(canEditScreen || proxyDraft) && <LaunchProxy value={proxyDraft} disabled={busy} onChange={changeProxy}/>}
+            {(canEditScreen || proxyDraft) && <LaunchProxy value={proxyDraft} disabled={busy || !canEditScreen} onChange={changeProxy}/>}
             {showBoot && <LaunchBootOptions draft={draft} busy={busy} manualAllowed={can('sessions.control') && can('sessions.view') && can('sessions.create')} proxyOnly={Boolean(proxyDraft)} conflict={bootConflict} unavailable={bootUnavailable}
               onChange={(key, enabled) => { setDraft(current => ({ ...current, [key]: enabled })); setError(''); }}/>}
             <details className="create-setting-group create-connection-section create-disclosure" open={connectionOpen || Boolean(keyError)} onToggle={event => setConnectionOpen(event.currentTarget.open)}>
@@ -338,7 +347,13 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
         </div>
         <div className="create-session-footer">
           <div className="create-launch-status" data-state={error || launchError ? 'error' : keyLoading ? 'loading' : readiness.state} aria-live="polite">
-            {invalidField ? <div className="create-launch-blocker">
+            {networkConflict ? <div className="create-launch-blocker">
+                <span className="create-error" role="alert">{launchError}</span>
+                <button type="button" className="text-button" disabled={busy} onClick={() => changeProxy(undefined)}>
+                  {t(profileNetwork === 'direct' ? 'androidProxy.direct' : profileNetwork === 'offline' ? 'androidProxy.offline' : 'androidProxy.profileDefault')}
+                  <Icon name="arrowRight" size={16}/>
+                </button>
+              </div> : invalidField ? <div className="create-launch-blocker">
                 <span className="create-error" role="alert" id="create-launch-error">{launchError}</span>
                 <button type="button" className="text-button" onClick={focusInvalidField}>{t('ui.b21e29568c60')}<Icon name="arrowRight" size={16}/></button>
               </div>

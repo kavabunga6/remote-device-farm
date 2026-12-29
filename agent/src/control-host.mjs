@@ -63,6 +63,7 @@ export async function hostInfo(docker, config) {
     ...await probeGpuReadiness(info, config.driDevice),
     androidDiskUsage: Boolean(config.trustedPrefixes?.[0]),
     androidProxyOnly: kvm,
+    androidProxyGuard: kvm && await access('/usr/sbin/nft', fsConstants.X_OK).then(() => true, () => false),
     androidSnapshots: kvm && Boolean(config.trustedPrefixes?.[0]),
     kvm,
   };

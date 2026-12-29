@@ -1,4 +1,8 @@
 {
+  "androidProxy.profileSwitch": "هذه الشبكة غير متاحة للملف المحدد. أكّد إعداد الشبكة الخاص بالملف.",
+  "androidProxy.profileDefault": "الشبكة الافتراضية",
+  "androidProxy.direct": "اتصال مباشر",
+  "androidProxy.profileHint": "يمكن لمن لديهم إذن بتغيير خيارات التشغيل اختيار شبكة أخرى عند البدء. في وضع عدم الاتصال، لا يتوفر الإنترنت إلا بعد الاتصال بخادم وكيل.",
   "androidProxy.add": "إضافة وكيل",
   "androidProxy.title": "وكيل المحاكي",
   "androidProxy.only": "عبر الوكيل فقط",

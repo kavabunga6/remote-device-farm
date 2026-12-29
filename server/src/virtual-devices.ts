@@ -1,4 +1,5 @@
 import { parseProxyChoice, proxyForQueue, invalidProxy } from './android-proxy.js';
+import { requestedNetwork } from './profile-network.js';
 import { savedBoot } from './android-boot.js';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -32,6 +33,7 @@ function parseDevice(input: Record<string, unknown>) {
 
 export async function createDevice(context: Context, user: User, body: Record<string, unknown>, key?: string) {
   const { name, profileId, hostId, persistent, options } = parseDevice(body);
+  const selection = requestedNetwork(body.proxyOnly === false, options);
   // Probe before acquiring database locks. Idempotent retries of a committed
   // create must also work while the original node is offline.
   const retry = key && (await context.pool.query(
@@ -45,22 +47,25 @@ export async function createDevice(context: Context, user: User, body: Record<st
       if (prior) {
         if (prior.name !== name || prior.profile_id !== profileId || prior.initial_host_id !== hostId ||
             prior.initial_persistent !== persistent || prior.launch_options.model !== options.model ||
-            prior.launch_options.proxyOnly !== options.proxyOnly ||
+            (prior.initial_network == null ? prior.launch_options.proxyOnly !== options.proxyOnly : prior.initial_network !== selection) ||
             !isDeepStrictEqual(prior.launch_options.display, options.display)) {
           throw new ApiError(409, 'idempotency_conflict', uiMessage('ui.56a9d3126681', {}, 'en'));
         }
         return { id: String(prior.id), created: false };
       }
     }
-    const { profile } = await validateQueuedProfile(client, user, profileId, hostId, options);
+    const { profile, resolvedOptions } = await validateQueuedProfile(client, user, profileId, hostId, options,
+      undefined, { direct: body.proxyOnly === false });
+    // Saved disks retain isolation, never the upstream or its credentials.
+    if (resolvedOptions.proxyOnly) options.proxyOnly = true;
     if (profileId.startsWith('device-') || profile.removed_at || (profile.device_type && profile.device_type !== 'mobile')) throw deviceConflict();
     const image = persistent ? await pinDeviceImage(client, profile) : null;
     if (image && image.split('@')[0] !== repository) throw deviceConflict();
     const id = randomUUID();
     await client.query(
       `INSERT INTO virtual_devices(id,owner_user_id,name,profile_id,host_id,launch_options,pinned_image,create_key,
-          initial_host_id,initial_persistent,disk_id)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$5,$9,$10)`, [id, user.id, name, profileId, hostId, options, image, key ?? null, persistent, image ? id : null]);
+          initial_host_id,initial_persistent,disk_id,initial_network)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$5,$9,$10,$11)`, [id, user.id, name, profileId, hostId, options, image, key ?? null, persistent, image ? id : null, selection]);
     return { id, created: true };
   });
 }
@@ -122,7 +127,7 @@ export async function startDevice(context: Context, user: User, id: string, key?
       if (key || choice.quickBoot || choice.snapshot || proxy) throw busy();
       return device.request_id as string;
     }
-    const { profile, resolvedOptions, launch } = await validateQueuedProfile(client, user, device.profile_id, device.host_id, parseLaunchOptions(options), gpuMode);
+    const { profile, resolvedOptions, launch } = await validateQueuedProfile(client, user, device.profile_id, device.host_id, parseLaunchOptions(options), gpuMode, { frozen: true, choice: endpoint });
     if (profile.removed_at || (profile.device_type && profile.device_type !== 'mobile')) throw deviceConflict();
     const adbKey = await queueAdbKey(client, user);
     const requestId = randomUUID();

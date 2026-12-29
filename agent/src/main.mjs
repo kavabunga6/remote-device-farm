@@ -264,7 +264,7 @@ async function handleCommand(message) {
   if (typeof id !== 'string' || id.length > 128) return;
   // A legacy agent must see an unknown action, never an ordinary start
   // with an option its profile parser could silently discard.
-  if (message.action === 'start-proxy-only') {
+  if (message.action === 'start-proxy-guard-v1' || message.action === 'start-proxy-only') {
     if (message.params?.profile?.proxyOnly !== true || (message.params.kind ?? 'emulator') !== 'emulator') {
       return send({ type: 'result', id, ok: false, error: 'android_proxy_unavailable' });
     }

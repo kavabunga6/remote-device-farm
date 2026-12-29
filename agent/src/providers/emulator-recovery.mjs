@@ -1,4 +1,5 @@
 import { agentMessage } from '../messages.mjs';
+import { SESSION_GUARD } from '../proxy-only/policy.mjs';
 import { sameDisk } from '../virtual-disk.mjs';
 import { initializeEmulator } from './emulator-setup.mjs';
 import { diagnosticReporter } from '../session-diagnostics.mjs';
@@ -28,6 +29,7 @@ export function beginEmulatorReconnect(sessions) {
   for (const entry of sessions.values()) {
     if (entry.cleanupPending || (entry.startupPending && !entry.recoveryPending)) continue;
     entry.recoveryAbort?.abort();
+    delete entry.proxyGuard;
     Object.assign(entry, RECOVERING, { revalidate: true });
   }
 }
@@ -52,10 +54,14 @@ export async function probeRecoveredEmulators(provider, { onLog } = {}) {
 
 async function probe(provider, sessionId, entry, reconnectSignal, onLog) {
   const { control, adb, sessions, inspector } = provider;
-  if (entry.revalidate) {
+  if (entry.revalidate || (entry.proxyOnly && entry.proxyGuard !== SESSION_GUARD)) {
     const proof = await control.verifyRecovery(sessionId, entry.containerId, { signal: reconnectSignal });
     reconnectSignal.throwIfAborted();
     if (Boolean(proof.proxyOnly) !== Boolean(entry.proxyOnly) || proof.containerId !== entry.containerId || !sameDisk(proof.virtualDevice, entry.virtualDevice)) return;
+    if (entry.proxyOnly) {
+      if (proof.proxyOnly !== true || proof.proxyGuard !== SESSION_GUARD) return;
+      entry.proxyGuard = proof.proxyGuard;
+    }
     entry.networkEnabled = proof.networkEnabled;
   }
 

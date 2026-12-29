@@ -1,4 +1,5 @@
-import { proxyForQueue, splitProxyLaunch } from '../android-proxy.js';
+import { requestedNetwork } from '../profile-network.js';
+import { profileProxy, proxyForQueue, splitProxyLaunch } from '../android-proxy.js';
 import { supportsAvdImage } from '../avd-image.js';
 import { assertFreshBoot, incompatibleBoot, wantsSnapshots } from '../android-boot.js';
 import { saveOnStop } from '../session-disk.js';
@@ -110,7 +111,7 @@ export function registerQueueRoutes(app: Express, context: ServerContext, option
   app.post('/api/queue', requireAuth, route(async (req, res) => {
     const user = current(res).user;
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const { options, choice } = splitProxyLaunch(body);
+    const { options, choice, direct } = splitProxyLaunch(body);
     const launchOptions = mergeLaunchStorage(options, parseStorageRequest(body));
     const profileId = body.profileId === undefined && body.profile !== undefined
       ? await selectProfileId(pool, user, parseProfileSelector(body.profile), launchOptions)
@@ -135,6 +136,7 @@ export function registerQueueRoutes(app: Express, context: ServerContext, option
     const offerSave = saveOnStop(body.saveOnStop);
     assertFreshBoot(launchOptions, offerSave);
     const proxy = await proxyForQueue(context, choice, requestKey);
+    const selection = requestedNetwork(direct, launchOptions);
     const fingerprint = createHash('sha256').update(JSON.stringify({ profileId, hostId, label,
       ...(proxy && { proxy: proxy.fingerprint }),
       ...(offerSave ? { saveOnStop: true } : {}),
@@ -151,21 +153,26 @@ export function registerQueueRoutes(app: Express, context: ServerContext, option
       await assertUserActive(client, user.id);
       await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['queue:' + user.id]);
       if (requestKey !== undefined) {
-        const prior = await client.query('SELECT id,request_fingerprint FROM queue_entries WHERE user_id=$1 AND request_key=$2', [user.id, requestKey]);
+        const prior = await client.query('SELECT id,request_fingerprint,initial_network FROM queue_entries WHERE user_id=$1 AND request_key=$2', [user.id, requestKey]);
         if (prior.rows[0]) {
-          if (prior.rows[0].request_fingerprint !== fingerprint) throw new ApiError(409, 'idempotency_conflict', uiMessage('ui.56a9d3126681', {}, 'en'));
+          const previous = prior.rows[0];
+          if (previous.request_fingerprint !== fingerprint || (previous.initial_network != null && previous.initial_network !== selection)) {
+            throw new ApiError(409, 'idempotency_conflict', uiMessage('ui.56a9d3126681', {}, 'en'));
+          }
           return { id: String(prior.rows[0].id), created: false };
         }
       }
       await proxy?.check(client);
-      const { resolvedOptions, launch, profile } = await validateQueuedProfile(client, user, profileId, hostId, launchOptions, requestedGpuMode);
+      const { resolvedOptions, launch, profile, preset } = await validateQueuedProfile(
+        client, user, profileId, hostId, launchOptions, requestedGpuMode, { choice, direct });
+      const sealed = preset ? (await profileProxy(client, config, preset.presetId)).seal() : proxy?.sealed;
       if (wantsSnapshots(resolvedOptions) && (profile.image !== snapshotImage || profileId.startsWith('device-') ||
           (profile.device_type && profile.device_type !== 'mobile') || Object.keys(profile.container_env ?? {}).length)) incompatibleBoot();
       const adbKeyId = await queueAdbKey(client, user, requestedAdbKeyId);
       await client.query(
-        `INSERT INTO queue_entries(id,user_id,profile_id,host_id,label,expires_at,gpu_mode,adb_key_id,request_key,request_fingerprint,lease_ttl_seconds,launch_options,disk_gb,sdcard_gb,save_on_stop,android_proxy_secret)
-         VALUES($1,$2,$3,$4,$5,now() + make_interval(mins => $6::integer),$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
-        [id, user.id, profileId, hostId, label, config.queueTtlMinutes, launch.gpuMode, adbKeyId, requestKey ?? null, fingerprint, leaseTtlSeconds ?? null, resolvedOptions, resolvedOptions.diskGb, resolvedOptions.sdCardMb / 1024, offerSave, proxy?.sealed ?? null],
+        `INSERT INTO queue_entries(id,user_id,profile_id,host_id,label,expires_at,gpu_mode,adb_key_id,request_key,request_fingerprint,lease_ttl_seconds,launch_options,disk_gb,sdcard_gb,save_on_stop,android_proxy_secret,initial_network)
+         VALUES($1,$2,$3,$4,$5,now() + make_interval(mins => $6::integer),$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+        [id, user.id, profileId, hostId, label, config.queueTtlMinutes, launch.gpuMode, adbKeyId, requestKey ?? null, fingerprint, leaseTtlSeconds ?? null, resolvedOptions, resolvedOptions.diskGb, resolvedOptions.sdCardMb / 1024, offerSave, sealed ?? null, selection],
       );
       return { id, created: true };
     });

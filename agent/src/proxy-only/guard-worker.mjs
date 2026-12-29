@@ -1,0 +1,113 @@
+import { randomUUID } from 'node:crypto';
+import { execInContainer } from '../emu-console.mjs';
+import { proxyError } from './policy.mjs';
+
+export const GUARD_LABEL = 'remote-device-farm.session-guard';
+const OWNER = 'remote-device-farm.agent';
+const TICKET = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const ID = /^[a-f0-9]{64}$/;
+const networkMode = id => 'container:' + id;
+
+export async function guardImage(docker, self) {
+  const image = (await docker.inspect(self, { timeoutMs: 4000 })).Image;
+  if (!/^sha256:[a-f0-9]{64}$/.test(image)) throw proxyError();
+  const info = await docker.request('GET', '/images/' + encodeURIComponent(image) + '/json', undefined, { timeoutMs: 4000 });
+  if (info.Id !== image || info.Config?.Labels?.[GUARD_LABEL] !== '1' ||
+      info.Config.Labels['remote-device-farm.proxy-gateway'] !== '1' ||
+      Object.keys(info.Config.Volumes ?? {}).length) throw proxyError();
+  return image;
+}
+
+export function workerSpec(image, id, ticket, agent) {
+  if (typeof agent !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(agent) || !TICKET.test(ticket) ||
+      !ID.test(id) || !/^sha256:[a-f0-9]{64}$/.test(image)) throw proxyError();
+  return {
+    Image: image, User: '0:0', Entrypoint: ['/bin/sleep'], Cmd: ['20'], Healthcheck: { Test: ['NONE'] },
+    Labels: { [GUARD_LABEL]: ticket, [OWNER]: agent },
+    HostConfig: {
+      NetworkMode: networkMode(id), AutoRemove: true, ReadonlyRootfs: true,
+      SecurityOpt: ['no-new-privileges:true'], CapDrop: ['ALL'], CapAdd: ['NET_ADMIN'],
+      Tmpfs: { '/tmp': 'rw,noexec,nosuid,nodev,size=1m,mode=0700' },
+      Memory: 96 * 1024 ** 2, MemorySwap: 96 * 1024 ** 2, NanoCpus: 500_000_000, PidsLimit: 24,
+      LogConfig: { Type: 'none' },
+    },
+  };
+}
+
+function ownedWorker(detail, ticket, agent, id) {
+  return TICKET.test(ticket) && detail?.Name === '/rdf-guard-' + ticket && ID.test(detail.Id) && detail.Id !== id &&
+    detail.Config?.Labels?.[GUARD_LABEL] === ticket && detail.Config.Labels[OWNER] === agent;
+}
+
+function checkWorker(detail, ticket, id, image, agent) {
+  const host = detail?.HostConfig;
+  if (!ownedWorker(detail, ticket, agent, id) || !ID.test(id) || !/^sha256:[a-f0-9]{64}$/.test(image) ||
+      detail.Image !== image || detail.Config.User !== '0:0' || detail.Config.Entrypoint?.join() !== '/bin/sleep' ||
+      detail.Config.Cmd?.join() !== '20' ||
+      host?.NetworkMode !== networkMode(id) || host.Privileged !== false || host.ReadonlyRootfs !== true ||
+      host.AutoRemove !== true || host.CapDrop?.join() !== 'ALL' ||
+      !/^(?:CAP_)?NET_ADMIN$/.test(host.CapAdd?.join()) ||
+      host.SecurityOpt?.includes('no-new-privileges:true') !== true ||
+      host.Binds?.length || host.Mounts?.length || detail.Mounts?.some(m => m.Type !== 'tmpfs')) throw proxyError();
+}
+
+// AutoRemove handles workers that reached start. A crash between create
+// and start leaves no process to time out. Reap only our exact dormant jobs.
+export async function recoverGuardWorkers(docker, agent) {
+  const filters = encodeURIComponent(JSON.stringify({ label: [GUARD_LABEL, OWNER + '=' + agent], status: ['created'] }));
+  const items = await docker.request('GET', '/containers/json?all=1&filters=' + filters, undefined, { timeoutMs: 3000 });
+  for (const item of items) {
+    const ticket = item.Labels?.[GUARD_LABEL];
+    if (!ID.test(item.Id) || item.State !== 'created' || item.Labels?.[OWNER] !== agent || !TICKET.test(ticket)) continue;
+    try {
+      const row = await docker.inspect(item.Id, { timeoutMs: 3000 });
+      if (row.Id !== item.Id || row.State?.Status !== 'created' || row.State.Running !== false) continue;
+      const guest = row.HostConfig?.NetworkMode?.match(/^container:([a-f0-9]{64})$/)?.[1];
+      try { checkWorker(row, ticket, guest, item.ImageID, agent); } catch { continue; }
+      // A concurrent start wins. Never force-remove or remove any volume.
+      await docker.request('DELETE', '/containers/' + row.Id + '?force=false&v=false', undefined, { timeoutMs: 3000 });
+    } catch (error) {
+      if (![404, 409].includes(error.statusCode)) throw error;
+    }
+  }
+}
+
+// A disposable instance of the control image. Its init cannot edit rules.
+// Issue the single fixed command only after Docker confirms the target.
+// No host network, mounts, socket, host tools or persistent capabilities.
+export async function checkGuard(docker, image, id, target, mode, agent, signal) {
+  const ticket = randomUUID();
+  const name = 'rdf-guard-' + ticket;
+  let worker;
+  try {
+    signal?.throwIfAborted();
+    const created = await docker.request('POST', '/containers/create?name=' + name,
+      workerSpec(image, id, ticket, agent), { timeoutMs: 5000 });
+    if (!ID.test(created?.Id) || created.Id === id) throw proxyError();
+    const detail = await docker.inspect(created.Id, { timeoutMs: 4000 });
+    if (detail.Id !== created.Id || !ownedWorker(detail, ticket, agent, id)) throw proxyError();
+    worker = detail.Id;
+    checkWorker(detail, ticket, id, image, agent);
+    signal?.throwIfAborted();
+    await docker.request('POST', '/containers/' + worker + '/start', undefined, { timeoutMs: 5000 });
+    signal?.throwIfAborted();
+    const running = await docker.inspect(worker, { timeoutMs: 4000, signal });
+    if (running.Id !== worker || running.State?.Running !== true) throw proxyError();
+    checkWorker(running, ticket, id, image, agent);
+    signal?.throwIfAborted();
+    const result = await execInContainer(docker, worker, ['/usr/bin/env', '-i', '/usr/local/bin/node',
+      '/app/src/proxy-only/guard-cli.mjs', mode, JSON.stringify(target)], [], 8000, 256);
+    if (result.exitCode !== 0 || result.truncated || result.stderr || result.stdout !== 'verified') throw proxyError();
+    signal?.throwIfAborted();
+  } finally {
+    if (!worker) {
+      // Even if the create reply was lost, never remove an unrelated container.
+      const candidate = await docker.inspect(name, { timeoutMs: 4000 }).catch(() => null);
+      if (ownedWorker(candidate, ticket, agent, id)) worker = candidate.Id;
+    }
+    if (worker) {
+      try { await docker.request('DELETE', '/containers/' + worker + '?force=true&v=false', undefined, { timeoutMs: 5000 }); }
+      catch (error) { if (error.statusCode !== 404) throw error; }
+    }
+  }
+}

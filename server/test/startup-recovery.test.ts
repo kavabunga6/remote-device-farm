@@ -411,15 +411,18 @@ test('protected launch uses a distinct wire command and requires explicit agent 
     const ws = f.socket();
     await f.announce(ws, 'hello', []);
     const start = () => f.hub.command(HOST, ID, 'start', { profile: { proxyOnly: true } }, 2000);
-    const rejected = assert.rejects(start(), { code: 'android_proxy_unavailable' });
-    const first = f.sent.at(-1)!;
-    assert.equal(first.action, 'start-proxy-only');
-    await f.receive(ws, { type: 'result', id: first.id, ok: true, data: ready });
-    await rejected;
+    for (const proxyGuard of [undefined, null, true, 'nft-v0', 'NFT-V1', 'nft-v1 ', 1, {}]) {
+      const rejected = assert.rejects(start(), { code: 'android_proxy_unavailable' });
+      const first = f.sent.at(-1)!;
+      assert.equal(first.action, 'start-proxy-guard-v1');
+      await f.receive(ws, { type: 'result', id: first.id, ok: true, data: { ...ready, proxyOnly: true, proxyGuard } });
+      await rejected;
+      assert.equal(f.hub.hasAgent(HOST, ID), false);
+    }
     const pending = start();
     const next = f.sent.at(-1)!;
-    assert.equal(next.action, 'start-proxy-only');
-    await f.receive(ws, { type: 'result', id: next.id, ok: true, data: { ...ready, proxyOnly: true } });
+    assert.equal(next.action, 'start-proxy-guard-v1');
+    await f.receive(ws, { type: 'result', id: next.id, ok: true, data: { ...ready, proxyOnly: true, proxyGuard: 'nft-v1' } });
     assert.equal((await pending).proxyOnly, true);
   } finally { await f.close(); }
 });
@@ -433,12 +436,23 @@ test('inventory without the protected network cannot recover a proxy-only lease'
     await f.announce(ws, 'hello', [ready]);
     assert.notEqual((await f.state()).state, 'running');
     const status = async () => (await f.db.query('SELECT network_enabled,proxy_status_known FROM sessions')).rows[0];
-    await f.announce(ws, 'heartbeat', [{ ...ready, proxyOnly: true, networkEnabled: true }]);
+    const verified = { ...ready, proxyOnly: true, proxyGuard: 'nft-v1' };
+    for (const proxyGuard of [undefined, false, 'unknown', 1]) {
+      await f.announce(ws, 'heartbeat', [{ ...verified, proxyGuard, networkEnabled: true }]);
+      assert.equal(f.hub.hasAgent(HOST, ID), false);
+      assert.notEqual((await f.state()).state, 'running');
+    }
+    await f.announce(ws, 'heartbeat', [{ ...verified, networkEnabled: true }]);
     await f.waitRunning();
     assert.deepEqual(await status(), { network_enabled: true, proxy_status_known: true });
-    await f.announce(ws, 'heartbeat', [{ ...ready, proxyOnly: true, networkEnabled: null }]);
+    await f.announce(ws, 'heartbeat', [{ ...verified, networkEnabled: null }]);
     assert.deepEqual(await status(), { network_enabled: true, proxy_status_known: false });
-    await f.announce(ws, 'heartbeat', [{ ...ready, proxyOnly: true }]);
+    await f.announce(ws, 'heartbeat', [verified]);
     assert.deepEqual(await status(), { network_enabled: false, proxy_status_known: true });
+    await f.announce(ws, 'heartbeat', [{ ...ready, proxyOnly: true, networkEnabled: true }]);
+    assert.equal(f.hub.hasAgent(HOST, ID), false);
+    assert.deepEqual(await status(), { network_enabled: false, proxy_status_known: false });
+    await f.announce(ws, 'heartbeat', [verified]);
+    assert.equal(f.hub.hasAgent(HOST, ID), true);
   } finally { await f.close(); }
 });

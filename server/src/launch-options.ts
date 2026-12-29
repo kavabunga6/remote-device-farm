@@ -112,7 +112,7 @@ export function assertLaunchOptionsAccess(options: LaunchOptions, user: { role: 
   }
 }
 export function assertHostLaunchOptions(options: LaunchOptions, metrics: Record<string, unknown>): void {
-  if (options.proxyOnly && metrics.androidProxyOnly !== true) {
+  if (options.proxyOnly && (metrics.androidProxyOnly !== true || metrics.androidProxyGuard !== true)) {
     throw new ApiError(409, 'android_proxy_unavailable', uiMessage('androidProxy.unsupported'));
   }
   if (wantsSnapshots(options) && metrics.androidSnapshots !== true) incompatibleBoot();

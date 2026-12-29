@@ -1,4 +1,5 @@
 import { isIPv4 } from 'node:net';
+import { guardImage } from './guard-worker.mjs';
 import { sendProxy } from './exec-input.mjs';
 import { execInContainer } from '../emu-console.mjs';
 import { proxyCommand, proxyError } from './policy.mjs';
@@ -69,6 +70,14 @@ async function command(docker, id, action) {
   throw proxyError();
 }
 
+function confinedGateway(detail) {
+  const host = detail.HostConfig;
+  return detail.Config?.User === '10001:10001' && host?.Privileged === false &&
+    host.ReadonlyRootfs === true && host.CapDrop?.join() === 'ALL' && !host.CapAdd?.length &&
+    host.SecurityOpt?.includes('no-new-privileges:true') && host.RestartPolicy?.Name === 'no' &&
+    host.Sysctls?.['net.ipv4.ip_forward'] === '0' && host.Sysctls['net.ipv6.conf.all.disable_ipv6'] === '1';
+}
+
 async function change(docker, id, params, budget) {
   if (params.op === 'status') return command(docker, id, 'status');
   // Revoke first, including existing tunnels. The one-use epoch prevents
@@ -91,6 +100,7 @@ export async function gatewayOperation(docker, session, agent, expectedId, reque
   if (helper.Id !== expectedId || helper.State?.Running !== true || !nets?.[proxyNetwork(session)] ||
       !nets[egress] || Object.keys(nets).length !== 2) throw proxyError();
   try {
+    if (params.op !== 'clear' && !confinedGateway(helper)) throw proxyError();
     const result = await change(docker, helper.Id, params, budget);
     if (params.op === 'set') budget.signal?.throwIfAborted();
     return result;
@@ -111,24 +121,23 @@ export async function gatewayOperation(docker, session, agent, expectedId, reque
   }
 }
 
-export async function startGateway(docker, session, agent, self, egress, proxy) {
+export async function startGateway(docker, session, agent, self, egress) {
   const network = proxyNetwork(session);
   const bridge = await docker.ensureNetwork(network, session, agent, 'proxy');
-  if (Object.keys(bridge.Containers ?? {}).length) throw proxyError();
-  const image = (await docker.inspect(self)).Image;
-  if (!/^sha256:[a-f0-9]{64}$/.test(image)) throw proxyError();
-  const info = await docker.request('GET', '/images/' + encodeURIComponent(image) + '/json');
-  if (info.Id !== image || info.Config?.Labels?.[LABEL] !== '1' || Object.keys(info.Config.Volumes ?? {}).length) throw proxyError();
+  if (bridge.Name !== network || !ID.test(bridge.Id) || !bridge.Containers || Object.keys(bridge.Containers).length) throw proxyError();
+  const image = await guardImage(docker, self);
   const created = await docker.request('POST', '/containers/create?name=' + NAME(session), gatewaySpec(image, session, agent));
   if (!ID.test(created.Id)) throw proxyError();
   const id = created.Id;
   await docker.request('POST', '/containers/' + id + '/start');
   const current = await inspectGateway(docker, session, agent);
   const ip = current.NetworkSettings?.Networks?.[network]?.IPAddress;
-  if (current.Id !== id || !isIPv4(ip) || (await command(docker, id, 'status')).configured !== false) throw proxyError();
+  if (current.Id !== id || current.Image !== image || !isIPv4(ip) ||
+      current.NetworkSettings.Networks[network].NetworkID !== bridge.Id ||
+      Object.keys(current.NetworkSettings.Networks).length !== 1 || !confinedGateway(current) ||
+      (await command(docker, id, 'status')).configured !== false) throw proxyError();
   await docker.request('POST', '/networks/' + encodeURIComponent(egress) + '/connect', { Container: id });
-  if (proxy) await gatewayOperation(docker, session, agent, id, { op: 'set', proxy });
-  return { id, ip, network };
+  return { id, ip, network, image };
 }
 
 export function configureProtectedEmulator(body, gateway) {

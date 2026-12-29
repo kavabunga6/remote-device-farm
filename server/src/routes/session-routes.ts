@@ -70,7 +70,7 @@ export function registerSessionRoutes(app: Express, context: ServerContext): voi
   }));
   app.post('/api/sessions', requireAuth, route(async (req, res) => {
     const deviceKind = parseDeviceKind(req.body?.deviceKind);
-    const { options, choice } = splitProxyLaunch(req.body ?? {});
+    const { options, choice, direct } = splitProxyLaunch(req.body ?? {});
     const launchOptions = mergeLaunchStorage(options, parseStorageRequest(req.body));
     const leaseTtlSeconds = parseLeaseTtlSeconds(req.body?.leaseTtlSeconds);
     if (deviceKind) {
@@ -94,7 +94,7 @@ export function registerSessionRoutes(app: Express, context: ServerContext): voi
     const requestedAdbKeyId = req.body?.adbKeyId === undefined ? undefined : parseSessionAdbKeyId(req.body.adbKeyId);
     const rawLabel = req.body?.label;
     const label = typeof rawLabel === 'string' ? rawLabel.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 60) || null : null;
-    const id = await createSession(context, current(res).user, { hostId, profileId, gpuMode, launchOptions, proxyChoice: choice, adbKeyId: requestedAdbKeyId, label, leaseTtlSeconds, saveOnStop: saveOnStop(req.body?.saveOnStop) });
+    const id = await createSession(context, current(res).user, { hostId, profileId, gpuMode, launchOptions, directNetwork: direct, proxyChoice: choice, adbKeyId: requestedAdbKeyId, label, leaseTtlSeconds, saveOnStop: saveOnStop(req.body?.saveOnStop) });
     res.status(202).json({ session: await ownedSession(id, current(res)) });
   }));
 

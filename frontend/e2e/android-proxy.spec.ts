@@ -72,6 +72,117 @@ async function layout(group: Locator, info: TestInfo, tag: string) {
   await group.page().screenshot({ path: info.outputPath(tag + '-page.png'), animations: 'disabled' });
 }
 
+async function launchDialog(page: Page, variant: typeof variants[number], defaultNetwork?: 'offline' | { presetId: string }, restricted = false) {
+  await prepare(page, variant);
+  const busy = variant.theme === 'dark';
+  const requests: Record<string, unknown>[] = [];
+  const profile = { id: 'test-37', name: 'Android 17', image: 'registry/rdf-emulator@sha256:' + 'b'.repeat(64),
+    deviceType: 'mobile', cpu: 4, memoryMb: 4096, diskGb: 8, enabled: true, emulatorParams: '', abi: 'x86_64', defaultNetwork };
+  const profiles = restricted ? [
+    { ...profile, launchOverridesAllowed: true },
+    { ...profile, id: 'locked', name: 'Locked', launchOverridesAllowed: false, defaultNetwork: 'offline' },
+    { ...profile, id: 'direct', name: 'Direct', launchOverridesAllowed: false, defaultNetwork: 'direct' },
+  ] : [profile];
+  if (restricted) await page.route('**/api/me', route => route.fulfill({ json: {
+    user: { id: 'u1', username: 'qa', role: 'user', permissions: ['sessions.view', 'sessions.create', 'sessions.launchOptions'] },
+  } }));
+  await page.route('**/api/profiles', route => route.fulfill({ json: { profiles } }));
+  await page.route('**/api/hosts', async route => {
+    const data = await (await route.fetch()).json();
+    for (const host of data.hosts) {
+      host.usedSlots = busy ? host.slots : 0;
+      host.lastSeenAt = new Date().toISOString();
+      host.metrics = { ...host.metrics, androidProxyOnly: true, androidSnapshots: true };
+    }
+    await route.fulfill({ json: data });
+  });
+  for (const path of ['sessions', 'queue']) await page.route('**/api/' + path, route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: path === 'queue' ? { entries: [] } : { sessions: [] } });
+    expect(path).toBe(busy ? 'queue' : 'sessions');
+    requests.push(route.request().postDataJSON().launchOptions);
+    return route.fulfill({ status: 409, json: { error: { code: 'android_proxy_unavailable', message: 'Test' } } });
+  });
+  await page.goto('/#/overview');
+  await page.locator('button').filter({ hasText: variant.lang === 'en' ? 'New session' : variant.lang === 'ar' ? /جلسة جديدة/ : 'Новая сессия' }).first().click();
+  const modal = page.locator('.create-session-modal');
+  if (restricted) await modal.locator('.profile-picker select').selectOption('test-37');
+  await modal.locator('#create-settings-toggle').click();
+  const group = modal.locator('.android-proxy-launch');
+  await group.locator('summary').click();
+  return { modal, group, requests };
+}
+
+for (const [variant, network] of [[variants[0], 'offline'], [variants[1], { presetId: preset.id }]] as const) {
+  test('profile network can be overridden for a single launch · ' + variant.theme, async ({ page }) => {
+    const { modal, group, requests } = await launchDialog(page, variant, network);
+    const checkbox = group.getByRole('checkbox').first();
+    await expect(checkbox).toBeChecked();
+    await expect(group.locator('.android-proxy-fields > label select')).toHaveValue(network === 'offline' ? network : network.presetId);
+    const submit = modal.locator('.modal-actions button[type=submit]');
+    await submit.click();
+    await expect.poll(() => requests.length).toBe(1);
+    expect(requests[0]).toMatchObject({ proxyOnly: true, ...(network !== 'offline' && { proxy: network }) });
+    if (network === 'offline') expect(requests[0]).not.toHaveProperty('proxy');
+    await checkbox.uncheck();
+    await submit.click();
+    await expect.poll(() => requests.length).toBe(2);
+    expect(requests[1]).toMatchObject({ proxyOnly: false });
+    expect(requests[1]).not.toHaveProperty('proxy');
+  });
+}
+
+test('a restricted profile never sends a stale proxy or silently allows direct access', async ({ page }) => {
+  const { modal, group, requests } = await launchDialog(page, variants[0], undefined, true);
+  const select = modal.locator('.profile-picker select');
+  const submit = modal.locator('.modal-actions button[type=submit]');
+  const confirm = modal.locator('.create-launch-blocker button');
+  for (const id of ['locked', 'direct']) {
+    await select.selectOption('test-37');
+    if (!await group.locator('summary').evaluate(el => el.parentElement?.hasAttribute('open'))) {
+      await group.locator('summary').click();
+    }
+    await group.getByRole('checkbox').first().check();
+    await group.locator('.android-proxy-fields > label select').selectOption('manual');
+    await fill(group);
+    await select.selectOption(id);
+    await expect(submit).toBeDisabled();
+    await expect(group.locator('input[type=password]')).toHaveCount(0);
+    await expect(confirm).toHaveText(id === 'locked' ? 'Без интернета' : 'Прямой доступ');
+    await confirm.click();
+    await submit.click();
+    await expect.poll(() => requests.length).toBe(id === 'locked' ? 1 : 2);
+    expect(requests.at(-1)).not.toHaveProperty('proxy');
+    expect(Boolean(requests.at(-1)?.proxyOnly)).toBe(id === 'locked');
+  }
+  expect(JSON.stringify(requests)).not.toContain(auth.password);
+});
+
+test('profile editor stores a route or preset id without copying credentials', async ({ page }, info) => {
+  await prepare(page, variants[0]);
+  const changes: Record<string, unknown>[] = [];
+  await page.route('**/api/admin/profiles/*', route => {
+    if (route.request().method() !== 'PATCH') return route.fallback();
+    changes.push(route.request().postDataJSON());
+    return route.fulfill({ json: { profile: changes.at(-1) } });
+  });
+  await page.goto('/#/admin/profiles');
+  for (const value of ['offline', preset.id, 'direct']) {
+    await page.locator('.admin-profile-row .card-primary-action').first().click();
+    const dialog = page.locator('.profile-modal');
+    const network = dialog.locator('select[aria-describedby=profile-network-help]');
+    await network.selectOption(value);
+    await expect(network).toHaveValue(value);
+    if (value === preset.id) {
+      await network.evaluate(field => field.scrollIntoView({ block: 'center' }));
+      await page.screenshot({ path: info.outputPath('profile-network.png') });
+    }
+    await dialog.locator('button[type="submit"]').click();
+    await expect(dialog).toHaveCount(0);
+    expect(changes.at(-1)?.defaultNetwork).toEqual(value === preset.id ? { presetId: preset.id } : value);
+  }
+  expect(JSON.stringify(changes)).not.toContain(auth.password);
+});
+
 for (const variant of variants) {
   const name = variant.theme + ' ' + variant.width + ' ' + variant.lang;
   test('edit protected route, switch protocol, remove auth and clear · ' + name, async ({ page }, info) => {
@@ -136,33 +247,7 @@ for (const variant of variants) {
   });
 
   test('protected launch carries only the chosen fields · ' + name, async ({ page }, info) => {
-    await prepare(page, variant);
-    const busy = variant.theme === 'dark';
-    const requests: Record<string, unknown>[] = [];
-    const profile = { id: 'test-37', name: 'Android 17', image: 'registry/rdf-emulator@sha256:' + 'b'.repeat(64),
-      deviceType: 'mobile', cpu: 4, memoryMb: 4096, diskGb: 8, enabled: true, emulatorParams: '', abi: 'x86_64' };
-    await page.route('**/api/profiles', route => route.fulfill({ json: { profiles: [profile] } }));
-    await page.route('**/api/hosts', async route => {
-      const data = await (await route.fetch()).json();
-      for (const host of data.hosts) {
-        host.usedSlots = busy ? host.slots : 0;
-        host.lastSeenAt = new Date().toISOString();
-        host.metrics = { ...host.metrics, androidProxyOnly: true, androidSnapshots: true };
-      }
-      await route.fulfill({ json: data });
-    });
-    for (const path of ['sessions', 'queue']) await page.route('**/api/' + path, route => {
-      if (route.request().method() === 'GET') return route.fulfill({ json: path === 'queue' ? { entries: [] } : { sessions: [] } });
-      expect(path).toBe(busy ? 'queue' : 'sessions');
-      requests.push(route.request().postDataJSON().launchOptions);
-      return route.fulfill({ status: 409, json: { error: { code: 'android_proxy_unavailable', message: 'Test' } } });
-    });
-    await page.goto('/#/overview');
-    await page.locator('button').filter({ hasText: variant.lang === 'en' ? 'New session' : variant.lang === 'ar' ? /جلسة جديدة/ : 'Новая сессия' }).first().click();
-    const modal = page.locator('.create-session-modal');
-    await modal.locator('#create-settings-toggle').click();
-    const group = modal.locator('.android-proxy-launch');
-    await group.locator('summary').click();
+    const { modal, group, requests } = await launchDialog(page, variant);
     const isolated = group.getByRole('checkbox').first();
     await isolated.check();
     const quickBoot = modal.locator('input[name=quickBoot]');

@@ -6,7 +6,7 @@ export function useInputPopup(input: RefObject<HTMLInputElement | null>, open: b
   useLayoutEffect(() => {
     const field = input.current, menu = popup.current;
     if (!open || !field || !menu) return;
-    const container = field.closest('fieldset');
+    const container = field.closest('[data-popup-boundary]') ?? field.closest('fieldset');
     const viewport = window.visualViewport;
     const place = (event?: Event) => {
       if (event?.target === menu) return;

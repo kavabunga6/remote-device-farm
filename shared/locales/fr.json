@@ -1,4 +1,8 @@
 {
+  "androidProxy.profileSwitch": "Ce réseau est indisponible pour le profil sélectionné. Confirmez le réglage réseau du profil.",
+  "androidProxy.profileDefault": "Réseau par défaut",
+  "androidProxy.direct": "Accès direct",
+  "androidProxy.profileHint": "Les utilisateurs autorisés à modifier les options de démarrage peuvent choisir un autre réseau au lancement. En mode hors ligne, l’accès à Internet nécessite une connexion à un proxy.",
   "androidProxy.add": "Ajouter un proxy",
   "androidProxy.title": "Proxy de l’émulateur",
   "androidProxy.only": "Proxy uniquement",

@@ -28,10 +28,12 @@ export function validateProxy(value) {
   return { protocol, host, port, ...(username && { username, password }) };
 }
 
+export const SESSION_GUARD = 'nft-v1';
+
 export function proxyOptions(profile) {
   if (profile.proxyOnly === undefined && profile.proxy === undefined) return {};
   if (profile.proxyOnly !== true || profile.privileged || profile.quickBoot || profile.snapshots || profile.snapshot) throw proxyError();
-  return { proxyOnly: true, ...(profile.proxy !== undefined && { proxy: validateProxy(profile.proxy) }) };
+  return { proxyOnly: true, proxyGuard: SESSION_GUARD, ...(profile.proxy !== undefined && { proxy: validateProxy(profile.proxy) }) };
 }
 
 export function proxyCommand(params) {

@@ -68,7 +68,7 @@ export function validateNetwork(current, name, sessionId, agentId, purpose) {
     throw new Error(diagnostic('docker.4ceddd1f74', { p0: name }));
   }
   if (current.Driver !== 'bridge' || current.EnableIPv6 ||
-      (purpose === 'proxy' && (name !== proxyNetwork(sessionId) || !current.Internal ||
+      (purpose === 'proxy' && (name !== proxyNetwork(sessionId) || current.Internal !== true || current.EnableIPv6 !== false ||
         current.Options?.['com.docker.network.bridge.gateway_mode_ipv4'] !== 'isolated' ||
         current.Options?.['com.docker.network.bridge.enable_icc'] !== 'true')) ||
       (purpose === 'management' &&

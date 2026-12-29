@@ -1,3 +1,4 @@
+import { profileNetwork } from './profile-network.js';
 import { uiMessage } from './messages.js';
 import { ApiError, parseProfile } from './http-common.js';
 
@@ -48,7 +49,7 @@ export function parseManifest(body: unknown): { profiles: ManifestProfile[]; iss
   const profiles = (body.profiles as unknown[]).map((raw, index): ManifestProfile => {
     const path = `$.profiles[${index}]`;
     const issues: ManifestIssue[] = []; const warnings: string[] = [];
-    const item = strict(raw, ['id', 'name', 'recommended', 'allowLaunchOverrides', 'image', 'android', 'resources', 'emulator', 'container', 'launch', 'gpu', ...(body.version === 1 ? ['gpuImage'] : [])], path, issues);
+    const item = strict(raw, ['id', 'name', 'recommended', 'allowLaunchOverrides', 'defaultNetwork', 'image', 'android', 'resources', 'emulator', 'container', 'launch', 'gpu', ...(body.version === 1 ? ['gpuImage'] : [])], path, issues);
     const android = strict(item.android ?? {}, ['version', 'api', 'abi', 'deviceModel', 'resolution', 'flavor', 'deviceType'], `${path}.android`, issues);
     const resources = strict(item.resources ?? {}, ['cpu', 'memoryMb', 'guestMemoryMb', 'guestCores', 'diskGb', 'diskMaxGb', 'sdcardGb', 'sdcardMaxGb'], `${path}.resources`, issues);
     const emulator = strict(item.emulator ?? {}, ['params'], `${path}.emulator`, issues);
@@ -58,7 +59,7 @@ export function parseManifest(body: unknown): { profiles: ManifestProfile[]; iss
       warnings.push(uiMessage('manifest.legacyGpu', {}, 'en'));
     }
     const input: Obj = {
-      id: item.id, name: item.name, recommended: item.recommended, allowLaunchOverrides: item.allowLaunchOverrides,
+      id: item.id, name: item.name, recommended: item.recommended, defaultNetwork: item.defaultNetwork, allowLaunchOverrides: item.allowLaunchOverrides,
       image: imageReference(item.image, `${path}.image`, issues, warnings),
       androidVersion: android.version == null ? undefined : String(android.version), apiLevel: android.api, abi: android.abi,
       deviceModel: android.deviceModel, resolution: android.resolution, imageFlavor: android.flavor, deviceType: android.deviceType,
@@ -99,7 +100,7 @@ export function exportManifest(rows: Array<Record<string, unknown>>) {
       const options = (row.docker_options && typeof row.docker_options === 'object' ? row.docker_options : {}) as Obj;
       const env = Object.fromEntries(Object.keys((row.container_env as Obj) || {}).map(name => [name, null]));
       return {
-        id: row.id, name: row.name, recommended: row.recommended === true, allowLaunchOverrides: typeof row.allow_launch_overrides === 'boolean' ? row.allow_launch_overrides : null,
+        id: row.id, name: row.name, recommended: row.recommended === true, ...(row.default_proxy_only === true && { defaultNetwork: profileNetwork(row) }), allowLaunchOverrides: typeof row.allow_launch_overrides === 'boolean' ? row.allow_launch_overrides : null,
         image: String(row.image),
         android: { version: row.android_version, api: row.api_level, abi: row.abi, deviceModel: row.device_model, resolution: row.resolution, flavor: row.image_flavor, deviceType: row.device_type },
         resources: { cpu: row.cpu, memoryMb: row.memory_mb, guestMemoryMb: row.guest_memory_mb, guestCores: row.guest_cores, diskGb: row.disk_gb, diskMaxGb: row.disk_max_gb, sdcardGb: row.sdcard_gb, sdcardMaxGb: row.sdcard_max_gb },

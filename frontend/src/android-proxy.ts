@@ -1,3 +1,4 @@
+import type { ProfileNetwork } from './profiles-api';
 import { apiRequest, jsonBody } from './api-request';
 
 export type ProxyProtocol = 'http' | 'socks5';
@@ -12,6 +13,11 @@ export type ProxyDraft = {
 
 export function blankProxy(source = 'manual'): ProxyDraft {
   return { source, protocol: 'http', host: '', port: '', authenticate: false, username: '', password: '' };
+}
+
+export function profileProxyDraft(network: ProfileNetwork = 'direct'): ProxyDraft | null {
+  if (network === 'direct') return null;
+  return blankProxy(network === 'offline' ? 'offline' : network.presetId);
 }
 
 export function endpointFromDraft(draft: ProxyDraft): ProxyEndpoint | undefined {

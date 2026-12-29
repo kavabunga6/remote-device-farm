@@ -28,6 +28,13 @@ function matchesDisk(expected: unknown, reported: unknown): boolean {
     validDigest(imageDigest) && actual.id === id && actual.ownerId === ownerId && actual.imageDigest === imageDigest;
 }
 
+// A legacy agent may report a working gateway without the session firewall.
+export function confirmedProxyStart(result: Record<string, unknown>): boolean {
+  return result.proxyOnly === true && result.proxyGuard === 'nft-v1' && result.bootReady === true &&
+    result.preparing !== true && result.recoveryPending !== true &&
+    typeof result.containerId === 'string' && result.containerId.length > 0;
+}
+
 export function confirmedDiskStart(expected: unknown, result: Record<string, unknown>): boolean {
   return result.bootReady === true && result.preparing !== true && result.recoveryPending !== true &&
     typeof result.containerId === 'string' && result.containerId.length > 0 &&
@@ -36,6 +43,7 @@ export function confirmedDiskStart(expected: unknown, result: Record<string, unk
 
 export function canResume(row: LeaseRecord, report: ActiveSessionReport, disk?: Binding): boolean {
   if ((row.launch_options?.proxyOnly === true) !== (report.proxyOnly === true)) return false;
+  if (report.proxyOnly && !confirmedProxyStart(report)) return false;
   if (report.preparing || report.recoveryPending) return false;
   if (row.device_kind && row.device_kind !== 'emulator') return !row.disk_mode && report.virtualDevice === undefined;
   if (!report.bootReady || !report.containerId || (row.container_id && row.container_id !== report.containerId)) return false;

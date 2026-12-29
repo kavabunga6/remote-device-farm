@@ -102,7 +102,9 @@ test('read-only roles and registration do not expose floating mutation controls'
 });
 
 test('profile save accepts normalized response and hidden account sections release dock', async ({ page }) => {
-  await page.setViewportSize(includeViewport(390) ? { width: 390, height: 280 } : { width: 1366, height: 768 }); await fixture(page, { scale: 1.5 });
+  // Use a short desktop window so the inline save button really leaves the viewport.
+  await page.setViewportSize(includeViewport(390) ? { width: 390, height: 280 } : { width: 1366, height: 320 });
+  await fixture(page, { scale: 1.5 });
   let profile = { id: 'u1', username: 'admin', displayName: 'Example', role: 'user', provider: 'local', firstName: 'Alex', lastName: '', company: '', jobTitle: '', managedByProvider: false }, writes = 0;
   await page.route('**/api/me/profile', route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: { profile } });
@@ -110,9 +112,12 @@ test('profile save accepts normalized response and hidden account sections relea
     return route.fulfill({ json: { profile } });
   });
   await page.goto('/#/account/profile'); const firstName = page.locator('#account-profile-form input').first();
-  await firstName.fill(' Alex updated '); await firstName.evaluate(input => input.scrollIntoView({ block: 'start' })); await expect(floating(page)).toBeVisible();
+  await firstName.fill(' Alex updated ');
+  await firstName.evaluate(input => input.scrollIntoView({ block: 'end', behavior: 'instant' }));
+  await expect(page.locator('#account-profile-form button[type=submit]')).not.toBeInViewport({ ratio: 1 });
+  await expect(floating(page)).toBeVisible();
   await page.evaluate(() => { location.hash = '/account/appearance'; }); await expect(floating(page)).toHaveCount(0);
-  await page.evaluate(() => { location.hash = '/account/profile'; }); await firstName.evaluate(input => input.scrollIntoView({ block: 'start' })); await expect(floating(page)).toBeVisible();
+  await page.evaluate(() => { location.hash = '/account/profile'; }); await firstName.evaluate(input => input.scrollIntoView({ block: 'end', behavior: 'instant' })); await expect(floating(page)).toBeVisible();
   await floating(page).getByRole('button').click(); await expect(floating(page)).toHaveCount(0);
   await expect(firstName).toHaveValue('Alex updated');
   await expect(page.locator('#account-profile-form button[type=submit]')).toBeDisabled(); expect(writes).toBe(1);

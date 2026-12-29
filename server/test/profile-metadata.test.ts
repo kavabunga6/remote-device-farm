@@ -50,6 +50,11 @@ test('profile metadata migrates existing rows safely and round-trips through cre
     await database.exec(await readFile(new URL('../migrations/036_profile_removal.sql', import.meta.url), 'utf8'));
     await database.exec(await readFile(new URL('../migrations/039_profile_gpu_support.sql', import.meta.url), 'utf8'));
     await database.exec(await readFile(new URL('../migrations/045_launch_permissions.sql', import.meta.url), 'utf8'));
+    // This historical profile-only fixture omits the queue, device and proxy migrations.
+    await database.exec(`CREATE TABLE android_proxy_presets (id uuid PRIMARY KEY);
+      CREATE TABLE queue_entries (id uuid PRIMARY KEY);
+      CREATE TABLE virtual_devices (id uuid PRIMARY KEY);`);
+    await database.exec(await readFile(new URL('../migrations/073_profile_network.sql', import.meta.url), 'utf8'));
     const pool = { query: database.query.bind(database) } as unknown as Pool;
     const pass: express.RequestHandler = (_req, _res, next) => next();
     const context = { pool, config: {}, hub: {}, requireAuth: pass, requireAdmin: pass, current: () => ({ user: { role: 'admin' } }) } as unknown as ServerContext;

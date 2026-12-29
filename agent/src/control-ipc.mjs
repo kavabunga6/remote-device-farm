@@ -114,10 +114,14 @@ export function validateControlRequest(request) {
   if (request.op === 'emulatorJobs' && request.acknowledged !== undefined && (!Array.isArray(request.acknowledged) || request.acknowledged.length > 50 || request.acknowledged.some(id => typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,64}$/.test(id)))) throw new Error(diagnostic('control-ipc.bd727c5d26'));
   if (request.op === 'start' &&
       (!request.profile || typeof request.profile !== 'object' || Array.isArray(request.profile) ||
-       Object.keys(request.profile).some((key) => !['proxyOnly', 'proxy', 'virtualDevice', 'quickBoot', 'snapshots', 'snapshot', 'image', 'cpu', 'memoryMb', 'guestMemoryMb', 'guestCores', 'diskGb', 'sdcardGb', 'sdCardMb', 'emulatorParams', 'containerEnv', 'dockerOptions', 'gpuMode', 'gpuBackend', 'deviceType', 'form', 'model', 'customDisplay', 'resolution', 'density', 'registryAuth'].includes(key)))) {
+       Object.keys(request.profile).some((key) => !['proxyOnly', 'proxyGuard', 'proxy', 'virtualDevice', 'quickBoot', 'snapshots', 'snapshot', 'image', 'cpu', 'memoryMb', 'guestMemoryMb', 'guestCores', 'diskGb', 'sdcardGb', 'sdCardMb', 'emulatorParams', 'containerEnv', 'dockerOptions', 'gpuMode', 'gpuBackend', 'deviceType', 'form', 'model', 'customDisplay', 'resolution', 'density', 'registryAuth'].includes(key)))) {
     throw new Error(diagnostic('control-ipc.dc8c1d2ec2'));
   }
-  if (request.op === 'start') { snapshotOptions(request.profile); proxyOptions(request.profile); }
+  if (request.op === 'start') {
+    snapshotOptions(request.profile);
+    const { proxyGuard } = proxyOptions(request.profile);
+    if (request.profile.proxyGuard !== proxyGuard) throw new Error('android_proxy_unavailable');
+  }
   if (request.op === 'start' && request.profile.customDisplay !== undefined) validateCustomDisplay(request.profile);
   if (request.op === 'start' && request.profile.virtualDevice !== undefined) validateVirtualDevice(request.profile.virtualDevice);
   if (request.op === 'start' &&

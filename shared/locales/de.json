@@ -1,4 +1,8 @@
 {
+  "androidProxy.profileSwitch": "Dieses Netzwerk ist für das gewählte Profil nicht verfügbar. Bestätigen Sie die Netzwerkeinstellung des Profils.",
+  "androidProxy.profileDefault": "Standardnetzwerk",
+  "androidProxy.direct": "Direkter Zugriff",
+  "androidProxy.profileHint": "Wer die Startoptionen ändern darf, kann beim Start ein anderes Netzwerk wählen. Im Offlinemodus ist der Internetzugang erst nach dem Verbinden mit einem Proxy möglich.",
   "androidProxy.add": "Proxy hinzufügen",
   "androidProxy.title": "Emulator-Proxy",
   "androidProxy.only": "Nur über Proxy",

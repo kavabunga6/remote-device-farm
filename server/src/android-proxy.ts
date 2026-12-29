@@ -45,7 +45,9 @@ export function parseProxyChoice(input: unknown): ProxyChoice {
 export function splitProxyLaunch(body: Record<string, unknown>) {
   if (Object.hasOwn(body, 'proxy') || Object.hasOwn(body, 'proxyOnly')) throw invalidProxy();
   const raw = body.launchOptions;
-  if (!object(raw) || !Object.hasOwn(raw, 'proxy')) return { options: raw };
+  if (!object(raw) || !Object.hasOwn(raw, 'proxy')) {
+    return { options: raw, direct: object(raw) && raw.proxyOnly === false };
+  }
   const { proxy, ...options } = raw;
   if (options.proxyOnly !== undefined && options.proxyOnly !== true) throw invalidProxy();
   return { options: { ...options, proxyOnly: true }, choice: parseProxyChoice(proxy) };
@@ -65,11 +67,20 @@ async function endpoint(db: Pool | PoolClient, box: SecretBox, choice: ProxyChoi
   return parseAndroidProxy(open(box, row?.endpoint));
 }
 
+// Use the caller's connection while holding the profile lock. A second pool
+// checkout here would deadlock when many sessions start simultaneously.
+export async function profileProxy(client: PoolClient, config: ProxyContext['config'], presetId: string) {
+  const box = await getSecretBox(client, config.secretsKey);
+  const preset = { presetId };
+  const proxy = await endpoint(client, box, preset);
+  return { proxy, seal: () => box.seal(JSON.stringify(preset)) };
+}
+
 export async function prepareProxy({ pool, config }: ProxyContext, choice?: ProxyChoice, queued?: string) {
   if (!choice && queued === undefined) return undefined;
   const box = await getSecretBox(pool, config.secretsKey);
   const requested = queued === undefined ? parseProxyChoice(choice) : parseProxyChoice(open(box, queued));
-  return (db: Pool | PoolClient) => endpoint(db, box, requested);
+  return { choice: requested, resolve: (db: Pool | PoolClient) => endpoint(db, box, requested) };
 }
 
 export async function resolveProxy(context: ProxyContext, choice: ProxyChoice) {

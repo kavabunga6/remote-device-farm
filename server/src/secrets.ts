@@ -31,10 +31,11 @@ export class SecretBox {
   }
 }
 
-const boxes = new WeakMap<Pool, Promise<SecretBox>>();
+type SecretStore = Pick<Pool, 'query'>;
+const boxes = new WeakMap<SecretStore, Promise<SecretBox>>();
 
 /** The key is SECRETS_KEY when configured, otherwise generated on first use and stored in app_secrets. */
-export function getSecretBox(pool: Pool, secretsKey?: string): Promise<SecretBox> {
+export function getSecretBox(pool: SecretStore, secretsKey?: string): Promise<SecretBox> {
   const cached = boxes.get(pool);
   if (cached) return cached;
   const created = (async () => {

@@ -2,7 +2,7 @@ import { devicePlatform, normalizeCapabilities, normalizeDeviceMetadata, type De
 import { cleanLiveTelemetry } from './live-telemetry.js';
 
 // Untrusted agent payload normalization; transport and persistence belong to AgentHub.
-export type ActiveSessionReport = { proxyOnly?: boolean; containerId: string; networkEnabled: boolean | null; recoveryPending: boolean; virtualDevice?: unknown; preparing: boolean; bootReady: boolean; details?: Partial<DeviceDescriptor> };
+export type ActiveSessionReport = { proxyOnly?: boolean; proxyGuard?: 'nft-v1'; containerId: string; networkEnabled: boolean | null; recoveryPending: boolean; virtualDevice?: unknown; preparing: boolean; bootReady: boolean; details?: Partial<DeviceDescriptor> };
 
 export function parseActiveSessions(input: unknown[]): Map<string, ActiveSessionReport> {
   const sessions = new Map<string, ActiveSessionReport>();
@@ -13,6 +13,7 @@ export function parseActiveSessions(input: unknown[]): Map<string, ActiveSession
     const containerId = String(record.containerId || '');
     if (/^[a-f0-9-]{36}$/i.test(sessionId) && containerId.length <= 128) sessions.set(sessionId, {
       ...(record.proxyOnly === true && { proxyOnly: true }),
+      ...(record.proxyGuard === 'nft-v1' && { proxyGuard: 'nft-v1' }),
       recoveryPending: record.recoveryPending === true, virtualDevice: record.virtualDevice,
       containerId, preparing: record.preparing === true, bootReady: record.bootReady === true,
       ...(Array.isArray(record.capabilities) ? { details: normalizeDeviceMetadata(record) } : {}),
@@ -42,7 +43,7 @@ export function cleanAgentMetrics(input: unknown): Record<string, unknown> {
   const numbers = ['cpuCores', 'cpuThreads', 'cpuPhysicalCores', 'memoryTotalMb',
     'memoryFreeMb', 'memoryAvailableMb', 'diskFreeGb', 'diskTotalGb',
     'maxNodeSlots', 'dynamicSlotLimit', 'cpuAllocatableCores', 'memoryAllocatableMb', 'agentCpuLimitCores', 'agentMemoryLimitMb'];
-  const booleans = ['kvm', 'nvidiaGpuAvailable', 'driGpuAvailable', 'gpuPresent', 'privilegedEmulatorsAllowed', 'androidHardwareModels', 'androidCustomDisplay', 'androidSnapshots', 'androidProxyOnly', 'androidDiskUsage'];
+  const booleans = ['kvm', 'nvidiaGpuAvailable', 'driGpuAvailable', 'gpuPresent', 'privilegedEmulatorsAllowed', 'androidHardwareModels', 'androidCustomDisplay', 'androidSnapshots', 'androidProxyOnly', 'androidProxyGuard', 'androidDiskUsage'];
   const strings = ['cpuModel', 'architecture', 'gpuModel', 'gpuVendor', 'virtualizationType', 'hostIp'];
   if (Array.isArray(source.gpuCapabilities)) result.gpuCapabilities = [...new Set(source.gpuCapabilities.filter(value => value === 'cuda' || value === 'gpu'))];
   for (const key of numbers) {
@@ -52,6 +53,7 @@ export function cleanAgentMetrics(input: unknown): Record<string, unknown> {
   for (const key of booleans) {
     if (typeof source[key] === 'boolean') result[key] = source[key];
   }
+  if (result.androidProxyOnly === true && result.androidProxyGuard !== true) result.androidProxyOnly = false;
   for (const key of strings) {
     const value = source[key];
     if (typeof value === 'string' && value.length > 0 && value.length <= 200 && !/[\x00-\x1f\x7f]/.test(value)) result[key] = value;

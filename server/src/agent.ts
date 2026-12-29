@@ -19,7 +19,7 @@ import { liveAgent, AGENT_TIMEOUT_MS, type AgentLink } from './agent-link.js';
 import { AgentDevices } from './agent-devices.js';
 import { AgentDiagnostics } from './agent-diagnostics.js';
 import { AgentPolicy } from './agent-policy.js';
-import { confirmedDiskStart } from './recovery-identity.js';
+import { confirmedDiskStart, confirmedProxyStart } from './recovery-identity.js';
 import { AgentSessionRecovery } from './agent-session-recovery.js';
 import { AgentTunnels } from './agent-tunnels.js';
 
@@ -177,7 +177,7 @@ export class AgentHub {
     const agent = this.agents.get(hostId);
     if (!liveAgent(agent)) throw new ApiError(503, 'agent_offline', uiMessage('api.agent_offline'));
     const proxyOnly = action === 'start' && (params.profile as Record<string, unknown> | undefined)?.proxyOnly === true;
-    const wireAction = proxyOnly ? 'start-proxy-only' : action;
+    const wireAction = proxyOnly ? 'start-proxy-guard-v1' : action;
     const disk = action === 'start' ? (params.profile as Record<string, unknown> | undefined)?.virtualDevice : undefined;
     if (disk && !this.diskAgents.has(agent)) {
       throw new ApiError(409, 'virtual_device_conflict', uiMessage('vd.incompatible'));
@@ -190,7 +190,7 @@ export class AgentHub {
       agent.ws.send(JSON.stringify({ type: 'command', id, sessionId, action: wireAction, params, ...(input ? { input } : {}) }),
         error => { if (error) fail(error); });
     }, signal);
-    if (proxyOnly && result.proxyOnly !== true) throw new ApiError(409, 'android_proxy_unavailable', uiMessage('androidProxy.unsupported'));
+    if (proxyOnly && !confirmedProxyStart(result)) throw new ApiError(409, 'android_proxy_unavailable', uiMessage('androidProxy.unsupported'));
     if (disk && !confirmedDiskStart(disk, result)) {
       throw new StartUnconfirmed(uiMessage('ui.b9683f8115fc', {}, 'en'));
     }

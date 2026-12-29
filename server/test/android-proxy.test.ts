@@ -48,7 +48,7 @@ test('generated proxy inputs are canonical, bounded and never fall back to a nor
 async function ready() {
   const f = await fixture();
   await f.db.query('UPDATE launch_settings SET allow_launch_overrides=true');
-  await f.db.query(`UPDATE hosts SET metrics='{"androidProxyOnly":true}'`);
+  await f.db.query(`UPDATE hosts SET metrics='{"androidProxyOnly":true,"androidProxyGuard":true}'`);
   return f;
 }
 
@@ -60,7 +60,7 @@ test('direct API blocks unsupported agents and old controls, checks ownership an
   await db.query('UPDATE launch_settings SET allow_launch_overrides=true');
   await request('!sessions', 'POST', launch, 409);
   await request('!queue', 'POST', launch, 409);
-  await db.query(`UPDATE hosts SET metrics='{"androidProxyOnly":true}'`);
+  await db.query(`UPDATE hosts SET metrics='{"androidProxyOnly":true,"androidProxyGuard":true}'`);
   await request('!sessions', 'POST', { ...launch, proxyOnly: true }, 400);
   const { session } = await request('!sessions', 'POST', { ...base, launchOptions: { proxyOnly: true } }, 202);
   assert.equal(session.launchOptions.proxyOnly, true);

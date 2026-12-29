@@ -2,7 +2,7 @@ ARG NODE_IMAGE=node:24-bookworm-slim
 FROM ${NODE_IMAGE}
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends adb ca-certificates curl unzip tcpdump iproute2 openjdk-17-jre-headless python3 \
+    && apt-get install -y --no-install-recommends adb ca-certificates curl unzip tcpdump iproute2 nftables openjdk-17-jre-headless python3 \
     && rm -rf /var/lib/apt/lists/*
 
 ARG BUNDLETOOL_VERSION=1.18.3
@@ -31,6 +31,7 @@ RUN groupadd --gid 10001 rdf \
 LABEL remote-device-farm.packet-capture="1"
 LABEL remote-device-farm.network-proxy="1"
 LABEL remote-device-farm.proxy-gateway="1"
+LABEL remote-device-farm.session-guard="1"
 LABEL remote-device-farm.disk-usage-reader="1"
 
 WORKDIR /app

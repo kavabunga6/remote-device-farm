@@ -1,4 +1,8 @@
 {
+  "androidProxy.profileSwitch": "所选配置无法使用此网络。请确认该配置的网络设置。",
+  "androidProxy.profileDefault": "默认网络",
+  "androidProxy.direct": "直接访问",
+  "androidProxy.profileHint": "有权更改启动选项的用户可以在启动时选择其他网络。离线模式下，只有连接代理后才能访问互联网。",
   "androidProxy.add": "添加代理",
   "androidProxy.title": "模拟器代理",
   "androidProxy.only": "仅通过代理连接",

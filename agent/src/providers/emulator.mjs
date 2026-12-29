@@ -1,3 +1,4 @@
+import { proxyError, SESSION_GUARD } from '../proxy-only/policy.mjs';
 import { diagnostic } from '../diagnostics.mjs';
 import { lockedRotation, usesMappedEncoder } from '../nvenc-rotation.mjs';
 import { NetworkInspector } from '../network-inspector.mjs';
@@ -132,6 +133,7 @@ export class EmulatorProvider extends DeviceProvider {
     const preparing = entry.startupPending === true || entry.cleanupPending === true;
     return { ...(entry.details ?? androidCapabilities(this.capabilities, null)),
       containerId: entry.containerId, networkEnabled: entry.networkEnabled, ...(entry.proxyOnly && { proxyOnly: true }),
+      ...(entry.proxyOnly && !preparing && entry.proxyGuard === SESSION_GUARD && { proxyGuard: entry.proxyGuard }),
       ...(entry.virtualDevice && { virtualDevice: entry.virtualDevice }),
       ...(entry.recoveryPending && { recoveryPending: true }),
       preparing, bootReady: !preparing && entry.bootReady === true };
@@ -254,6 +256,7 @@ export class EmulatorProvider extends DeviceProvider {
           if (!profile.virtualDevice?.requireExisting) await this.setupJournal.begin(sessionId);
           signal?.throwIfAborted();
           const created = await this.control.start(sessionId, profile, key, report, { signal, onLog: emit });
+          if (profile.proxyOnly && (created.proxyOnly !== true || created.proxyGuard !== SESSION_GUARD)) throw proxyError();
           const bootingAt = performance.now();
           log('session.startup_timing', JSON.stringify({ phase: 'preparation', durationMs: Math.round(bootingAt - preparingAt) }));
           Object.assign(entry, created, { captureDisplay: Boolean(created.existingDisk), serial: `${created.name}:5555` });
