@@ -182,11 +182,16 @@ test('an in-flight hello cannot re-register an agent after hub disposal', async 
   assert.equal(socket.sent.length, 0);
 });
 
-test('server shutdown closes live WebSockets and pending upgrades before ending the pool', { timeout: 5000 }, async () => {
+test('server shutdown closes live WebSockets and pending upgrades before ending the pool', { timeout: 5000 }, async t => {
   const credential = deferred<{ rows: { host_id: string }[] }>();
   const authenticating = deferred();
-  let ended = 0;
-  const pool = { query: async (sql: string) => {
+  let ended = 0, bootstrapChecks = 0;
+  const pool = { query: async (sql: string, params: unknown[]) => {
+    if (/FROM hosts WHERE id=\$1 AND removed_at IS NOT NULL/.test(sql)) {
+      assert.deepEqual(params, ['host']);
+      bootstrapChecks++;
+      return empty;
+    }
     assert.match(sql, /agent_credentials/);
     authenticating.resolve();
     return credential.promise;
@@ -197,33 +202,36 @@ test('server shutdown closes live WebSockets and pending upgrades before ending 
     pool, hub, config: { agentToken: 'bootstrap-token', bootstrapAgentId: 'host' },
   } as unknown as ServerContext);
   const stop = createServerShutdown(server, pool, async () => { await Promise.all([hub.dispose(), stopWebSocket()]); });
+  // Register cleanup before the first handshake so an upgrade error cannot leave the test server listening.
+  const clients: WebSocket[] = [];
+  t.after(async () => {
+    credential.resolve({ rows: [] });
+    for (const client of clients) client.terminate();
+    await stop();
+  });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const port = (server.address() as { port: number }).port;
   const agent = new WebSocket('ws://127.0.0.1:' + port + '/agent/connect', { headers: { Authorization: 'Bearer bootstrap-token' } });
+  clients.push(agent);
   await once(agent, 'open');
+  assert.equal(bootstrapChecks, 1);
   const agentClosed = new Promise<void>(resolve => agent.once('close', () => resolve()));
   const pending = new WebSocket('ws://127.0.0.1:' + port + '/agent/connect', { headers: { Authorization: 'Bearer other-token' } });
+  clients.push(pending);
   pending.on('error', () => {});
   const pendingClosed = new Promise<void>(resolve => pending.once('close', () => resolve()));
-  try {
-    await authenticating.promise;
-    const stopping = stop();
-    assert.equal(stopping, stop(), 'repeated signals reuse the same shutdown');
-    await Promise.all([agentClosed, pendingClosed]);
-    assert.equal(ended, 0, 'credential lookup still owns the pool');
-    credential.resolve({ rows: [{ host_id: 'late-host' }] });
-    await stopping;
-    assert.equal(ended, 1);
-    assert.equal(hub.hasAgent('late-host'), false);
-    assert.equal(server.listening, false);
-    assert.equal(server.listenerCount('upgrade'), 0);
-  } finally {
-    credential.resolve({ rows: [] });
-    agent.terminate();
-    pending.terminate();
-    await stop();
-  }
+  await authenticating.promise;
+  const stopping = stop();
+  assert.equal(stopping, stop(), 'repeated signals reuse the same shutdown');
+  await Promise.all([agentClosed, pendingClosed]);
+  assert.equal(ended, 0, 'credential lookup still owns the pool');
+  credential.resolve({ rows: [{ host_id: 'late-host' }] });
+  await stopping;
+  assert.equal(ended, 1);
+  assert.equal(hub.hasAgent('late-host'), false);
+  assert.equal(server.listening, false);
+  assert.equal(server.listenerCount('upgrade'), 0);
 });
 
 test('failed service cleanup still drains active HTTP before ending the pool', { timeout: 5000 }, async () => {
