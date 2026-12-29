@@ -1,0 +1,23 @@
+.settings-disclosure {min-width:0}
+.settings-disclosure > summary {
+  display:block;
+  cursor:pointer;
+  list-style:none;
+  color:var(--ui-text);
+  border-radius:6px;
+}
+.settings-disclosure > summary::-webkit-details-marker {display:none}
+.settings-disclosure > summary > :is(h2,h3) {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  min-block-size:2rem;
+  gap:1rem;
+  margin:0;
+  overflow-wrap:anywhere;
+}
+.settings-disclosure > summary svg {flex:none;color:var(--ui-subtle)}
+.settings-disclosure[open] > summary svg {transform:rotate(180deg)}
+.settings-disclosure > summary:hover svg {color:var(--accent)}
+.settings-disclosure > summary:focus-visible {outline:2px solid var(--accent);outline-offset:3px}
+.settings-disclosure-body {min-width:0}

@@ -11,6 +11,7 @@ import './AdminAgents.css';
 import { NodeDiagnostics, NodeFreshness } from './NodeHealth';
 import { cpuCapacityLabel, emulatorCpu, nodeSlotLimit, previewNodeCapacity, profilesExceedingSlot } from './node-capacity';
 import { HostCard } from './HostCard';
+import { NodeRemovalDialog } from './NodeRemovalDialog';
 import { AgentOnboardingDialog } from './AgentOnboardingDialog';
 import { HeadingSlot } from './HeadingSlot';
 import { nodePoolStats } from './node-statistics';
@@ -230,6 +231,8 @@ export function NodeManagement({ hosts, profiles = [], onRefresh }: { hosts: Hos
     if (selectedHostFromHash()) { window.history.replaceState(null, '', '#/admin/nodes'); window.dispatchEvent(new HashChangeEvent('hashchange')); }
   };
   const [connectOpen, setConnectOpen] = useState(() => new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('connect') === '1');
+  const [removingId, setRemovingId] = useState<string>();
+  const removing = hosts.find(host => host.id === removingId);
   const [nodeQuery, setNodeQuery] = useState('');
   const nodeNeedle = nodeQuery.trim().toLowerCase();
   const visibleHosts = nodeNeedle ? hosts.filter(host => [host.name, host.displayName, host.agentName, host.hostIp, host.id].some(value => (value ?? '').toLowerCase().includes(nodeNeedle))) : hosts;
@@ -239,10 +242,13 @@ export function NodeManagement({ hosts, profiles = [], onRefresh }: { hosts: Hos
     {hosts.length > 1 && <div className="admin-filter-bar"><AdminSearch label={t('ui.f211301b5e9a')} placeholder={t('ui.621fad681f19')} value={nodeQuery} onChange={setNodeQuery}/>{nodeNeedle && <button type="button" className="button outline small" onClick={() => setNodeQuery('')}>{t('ui.407f871778d3')}</button>}</div>}
     {hosts.length && !visibleHosts.length ? <p className="agent-empty">{t('ui.1766b97ee90b')}</p> : null}
     {hosts.length ? <div className="node-overview-grid">{visibleHosts.map(host =>
-      <HostCard key={host.id} host={host} canManage={can('nodes.manage')} className="node-overview" />
+      <HostCard key={host.id} host={host} canManage={can('nodes.manage')} className="node-overview"
+        action={can('nodes.manage') && <button type="button" className="icon-button danger-icon"
+          title={t('node.remove.title', { name: host.name })} aria-label={t('node.remove.title', { name: host.name })}
+          onClick={() => setRemovingId(host.id)}><Icon name="trash"/></button>}/>
     )}</div> : <p className="agent-empty">{t('ui.6bfe8c2f019e')}</p>}
-
-
+    {can('nodes.manage') && removing && <NodeRemovalDialog key={removing.id} host={removing}
+      onClose={() => setRemovingId(undefined)} onRemoved={() => { setRemovingId(undefined); onRefresh(); }}/>}
     {can('nodes.manage') && selected && <NodeDialog key={selected.id} host={selected} profiles={profiles} onClose={closeNode} onRefresh={onRefresh} />}
     {selectedId && !selected && <p className="inline-warning"><TranslatedText message="copy.NodeManagement.6595a07c" values={{ p0: selectedId }} /></p>}
   {connectOpen && <AgentOnboardingDialog onClose={() => setConnectOpen(false)} onChanged={onRefresh} />}</section>;

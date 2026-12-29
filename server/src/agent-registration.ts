@@ -37,6 +37,11 @@ export class AgentRegistration {
 
   constructor(private readonly owner: Registration) {}
 
+  disconnect(hostId: string): void {
+    this.connecting.get(hostId)?.close(4003, diagnostic('agent.link.credential_changed'));
+    this.connecting.delete(hostId);
+  }
+
   dispose(): void {
     this.stopped = true;
     this.connecting.clear();
@@ -65,9 +70,10 @@ export class AgentRegistration {
       existing.ws.close(1012, diagnostic('agent.link.replaced'));
       for (const id of existing.readySessions) this.owner.closeSessionChannels(id);
     }
-    const metrics = cleanAgentMetrics(message.metrics);
+    const metrics = cleanAgentMetrics(message.metrics, message.providers);
     const policyVersion = message.policyVersion === 1 ? 1 : 0;
-    await registerHost(this.owner.pool, hostId, name, policyVersion ? 0 : slots, metrics, policyVersion);
+    const registered = await registerHost(this.owner.pool, hostId, name, policyVersion ? 0 : slots, metrics, policyVersion);
+    if (!registered) { ws.close(4003, diagnostic('agent.link.credential_changed')); return; }
     const currentHello = () => !this.stopped && !(ws.readyState >= WebSocket.CLOSING) && this.connecting.get(hostId) === ws;
     if (!currentHello()) return;
     await this.owner.devices.storeDevices(hostId, message.providers);
@@ -102,7 +108,7 @@ export class AgentRegistration {
     if (message.hostId !== link.hostId) { ws.close(1008, diagnostic('agent.link.host_mismatch')); return; }
     const slots = Number(message.slots);
     if (!validSlots(slots)) { ws.close(1008, diagnostic('agent.link.invalid_slots')); return; }
-    const metrics = cleanAgentMetrics(message.metrics);
+    const metrics = cleanAgentMetrics(message.metrics, message.providers);
     // A valid heartbeat proves liveness before potentially slow log storage.
     link.lastHeartbeat = Date.now();
     const inventory = this.owner.recovery.beginInventory(link);

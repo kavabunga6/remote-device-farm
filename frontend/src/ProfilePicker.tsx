@@ -1,6 +1,5 @@
 import { getLocale, getLanguage, t } from './i18n';
 import { useMemo } from 'react';
-import { Icon } from './icons';
 import { profileOptionLabel, type CatalogProfile } from './profile-catalog';
 import './ProfilePicker.css';
 
@@ -12,9 +11,8 @@ export function ProfilePicker({ profiles, selectedId, onSelect, disabled = false
   const selected = sorted.find(profile => profile.id === selectedId);
   return <section className="profile-picker" aria-label={t('ui.c1f4d70adc83')}>
     <label className="create-device-field"><span>{t('ui.dba20ab53801')}</span><select aria-label={t('ui.dba20ab53801')} value={selectedId} title={selected && profileOptionLabel(selected, profiles)} disabled={disabled || !sorted.length} onChange={event => onSelect(event.target.value)}>
-      {!sorted.some(profile => profile.id === selectedId) && <option value={selectedId} disabled>{sorted.length ? t('ui.8e6e447e0336') : t('ui.bf64faea0d9c')}</option>}
+      {!sorted.some(profile => profile.id === selectedId) && <option value={selectedId} disabled>{t('ui.8e6e447e0336')}</option>}
       {sorted.map(profile => <option key={profile.id} value={profile.id} disabled={profile.enabled === false}>{profileOptionLabel(profile, profiles)}{profile.enabled === false ? t('ui.f29d2159ba06') : ''}</option>)}
     </select></label>
-    {!sorted.length && <div className="profile-picker-empty"><Icon name="phone" size={22}/><strong>{t('ui.bf64faea0d9c')}</strong><p>{t('ui.6b300bd298b7')}</p></div>}
   </section>;
 }

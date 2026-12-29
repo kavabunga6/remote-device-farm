@@ -3,6 +3,7 @@ import examples from '../../shared/interface-examples.json';
 import { localizeText, t } from './i18n';
 import { useAccess } from './permissions';
 import { ActivityIndicator } from './ActivityIndicator';
+import { SettingsSection } from './SettingsSection';
 import { AndroidProxySettings } from './AndroidProxySettings';
 import { FormSaveActions } from './FormSaveActions';
 import { outboundProxyApi, type ProxySettings } from './outbound-proxy-api';
@@ -36,8 +37,8 @@ export function ServerSettings() {
     } catch (cause) { setError(cause instanceof Error ? cause.message : t('ui.8f9c4884b8f9')); }
     finally { setBusy(false); }
   };
-  return <><section className="server-settings" aria-labelledby="outbound-proxy-heading">
-    <header><h2 id="outbound-proxy-heading">{t('proxy.title')}</h2><p>{t('proxy.description')}</p></header>
+  return <><SettingsSection className="server-settings" headingId="outbound-proxy-heading" title={t('proxy.title')}>
+    <p className="server-settings-description">{t('proxy.description')}</p>
     {!draft && !error && <p role="status"><ActivityIndicator />{t('ui.22a5d9112486')}</p>}
     {draft && <form id="outbound-proxy-form" onSubmit={event => void save(event)} aria-busy={busy}>
       <label className="registration-toggle"><span>{t('proxy.enable')}</span><input type="checkbox" role="switch" checked={draft.enabled} disabled={!editable} onChange={event => change({ enabled: event.target.checked })} /></label>
@@ -53,5 +54,5 @@ export function ServerSettings() {
     </form>}
     {error && <div className="inline-error" role="alert">{localizeText(error)}{!draft && <button type="button" className="button outline" onClick={() => setAttempt(value => value + 1)}>{t('ui.5189135a6110')}</button>}</div>}
     {done && <p className="proxy-saved" role="status">{t('proxy.saved')}</p>}
-  </section>{can('server.settings') && <AndroidProxySettings/>}</>;
+  </SettingsSection>{can('server.settings') && <AndroidProxySettings/>}</>;
 }

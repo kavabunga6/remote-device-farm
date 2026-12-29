@@ -36,7 +36,18 @@ export function cleanProviderCapabilities(input: unknown): Record<string, string
 }
 
 
-export function cleanAgentMetrics(input: unknown): Record<string, unknown> {
+// Other platforms are not part of the Android device contract. Check the
+// complete report before normalization drops those entries. Missing, mixed or
+// malformed reports must still go through legacy Android job checks.
+function otherPlatformsOnly(value: unknown): boolean {
+  const valid = (field: unknown): field is string =>
+    typeof field === 'string' && /^[a-z][a-z0-9-]{0,62}$/.test(field);
+  return Array.isArray(value) && value.length > 0 && value.length <= 8 && value.every(provider =>
+    provider && valid(provider.kind) && !devicePlatform(provider.kind) &&
+    valid(provider.platform) && provider.platform !== 'android' && Array.isArray(provider.capabilities));
+}
+
+export function cleanAgentMetrics(input: unknown, providers?: unknown): Record<string, unknown> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
   const source = input as Record<string, unknown>;
   const result: Record<string, unknown> = cleanLiveTelemetry(source);
@@ -53,6 +64,8 @@ export function cleanAgentMetrics(input: unknown): Record<string, unknown> {
   for (const key of booleans) {
     if (typeof source[key] === 'boolean') result[key] = source[key];
   }
+  // Do not accept this flag directly from raw agent telemetry.
+  if (result.kvm === false && otherPlatformsOnly(providers)) result.androidImages = false;
   if (result.androidProxyOnly === true && result.androidProxyGuard !== true) result.androidProxyOnly = false;
   for (const key of strings) {
     const value = source[key];

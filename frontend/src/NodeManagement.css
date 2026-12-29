@@ -1,3 +1,5 @@
+.node-remove-builder{display:flex;align-items:center;gap:.75rem;line-height:1.5;cursor:pointer}
+.node-remove-builder input[type=checkbox]{flex:none;width:1.125rem;height:1.125rem;margin:0;accent-color:var(--danger)}
 .node-overview-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,23rem),1fr));gap:20px}
 .node-state{font-size:0.7812rem;border-radius:99px;padding:5px 8px;background:#ecefeb;color:#64746f;white-space:nowrap}
 .node-state.online{background:#e8f4ec;color:#318165}.node-state.offline{background:#fff0ed;color:#a44d42}

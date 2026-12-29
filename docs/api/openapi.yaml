@@ -901,6 +901,25 @@ paths:
                     items: { $ref: "#/components/schemas/AndroidProxyPreset" }
         default: { $ref: "#/components/responses/Error" }
   /api/admin/android-proxies:
+    get:
+      operationId: listAdminAndroidProxies
+      tags: [ Administration ]
+      x-permission: server.settings
+      summary: List shared proxies with their addresses for editing
+      description: Only administrators with server.settings can see endpoints. Neither usernames nor passwords are returned.
+      responses:
+        "200":
+          description: Proxy settings and opaque revisions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ proxies ]
+                properties:
+                  proxies:
+                    type: array
+                    items: { $ref: "#/components/schemas/AndroidProxyAdminPreset" }
+        default: { $ref: "#/components/responses/Error" }
     post:
       operationId: createAndroidProxy
       tags: [ Administration ]
@@ -929,6 +948,42 @@ paths:
                   proxy: { $ref: "#/components/schemas/AndroidProxyPreset" }
         default: { $ref: "#/components/responses/Error" }
   /api/admin/android-proxies/{id}:
+    put:
+      operationId: updateAndroidProxy
+      tags: [ Administration ]
+      x-permission: server.settings
+      summary: Edit a proxy without changing its ID or active sessions
+      description: >
+        Supply the revision from the administrative list. Use keep to retain existing credentials
+        only for the same protocol, IP and port. Use clear for no authentication or replace to supply
+        both username and password. Omit both fields for keep and clear. Queued launches resolve
+        the preset ID when assigned. A stale revision or duplicate name returns 409.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ name, revision, credentials, proxy ]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 64 }
+                revision: { type: string, pattern: "^[0-9a-f]{64}$" }
+                credentials: { type: string, enum: [ keep, clear, replace ] }
+                proxy: { $ref: "#/components/schemas/AndroidProxyEndpoint" }
+      responses:
+        "200":
+          description: Updated proxy without credentials
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ proxy ]
+                properties:
+                  proxy: { $ref: "#/components/schemas/AndroidProxyAdminPreset" }
+        default: { $ref: "#/components/responses/Error" }
     delete:
       operationId: deleteAndroidProxy
       tags: [ Administration ]
@@ -936,6 +991,11 @@ paths:
       summary: Remove a preset from future launches and changes
       description: Already configured gateways retain their current route. Pending requests using the removed preset fail closed.
       parameters:
+        - name: If-Match
+          in: header
+          required: false
+          description: Quoted revision from the administrative list. If the preset changed, the server returns 409 and keeps it.
+          schema: { type: string }
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
         "200":
@@ -3556,7 +3616,17 @@ paths:
       operationId: deleteAdminHostsById
       tags: [ Administration ]
       summary: Remove a node
+      description: >
+        Revokes access and disconnects the agent without uninstalling software or deleting any disks.
+        A new ID is required to reconnect. Returns 409 for active sessions, occupied slots, saved
+        sessions, requests waiting for this node, an active image build, or an assigned image builder
+        unless you explicitly unassign it. Check offline nodes for unfinished work before removing them.
       parameters:
+        - name: unassignBuilder
+          in: query
+          required: false
+          description: Also remove the image builder assignment. Requires images.settings.
+          schema: { type: boolean, default: false }
         - name: id
           in: path
           required: true
@@ -5805,6 +5875,19 @@ components:
         id: { type: string, format: uuid }
         name: { type: string }
         protocol: { $ref: "#/components/schemas/AndroidProxyProtocol" }
+    AndroidProxyAdminPreset:
+      description: An unreadable endpoint has null host, port and hasCredentials. Replace the endpoint or remove the preset.
+      type: object
+      additionalProperties: false
+      required: [ id, name, protocol, host, port, hasCredentials, revision ]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        protocol: { $ref: "#/components/schemas/AndroidProxyProtocol" }
+        host: { nullable: true, type: string, format: ipv4 }
+        port: { nullable: true, type: integer, minimum: 1, maximum: 65535 }
+        hasCredentials: { nullable: true, type: boolean }
+        revision: { type: string, pattern: "^[0-9a-f]{64}$" }
     AndroidProxyStatus:
       oneOf:
         - type: object

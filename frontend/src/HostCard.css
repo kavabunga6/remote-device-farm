@@ -2,6 +2,11 @@
    The dedicated hosts page retains its existing horizontal layout. */
 .host-card.host-card-compact{display:grid;grid-template-rows:subgrid;grid-row:span 13;row-gap:0;padding:0}
 .host-card.host-card-compact .host-card-heading{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:subgrid;grid-row:span 3;row-gap:4px;min-width:0}
+.host-card.host-card-compact .host-card-heading:has(.host-card-action){grid-template-columns:minmax(0,1fr) auto;column-gap:.75rem}
+.host-card .host-card-heading:has(.host-card-action) :is(.host-address,.node-freshness){grid-column:1/-1}
+.host-card.host-card-compact .host-card-heading:has(.host-card-action) h3{align-self:center;overflow-wrap:anywhere}
+.host-card-action{grid-column:2;grid-row:1;align-self:start;position:relative;z-index:2}
+.host-card-action .icon-button{display:grid;place-items:center;box-sizing:border-box;width:2.5rem;height:2.5rem;padding:0}
 .host-card-compact .host-card-identity,.host-card-compact .host-card-identity>div{display:contents}
 .host-card.host-card-compact h3{display:block;align-self:start;margin:0;white-space:normal;line-height:1.4}
 .host-card.host-card-compact .host-address{display:block;max-width:100%;min-width:0;box-sizing:border-box;overflow-wrap:anywhere;line-height:1.4;align-self:start;justify-self:start}

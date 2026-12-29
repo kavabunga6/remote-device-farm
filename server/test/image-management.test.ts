@@ -1,3 +1,4 @@
+import { cleanAgentMetrics } from '../src/agent-report.js';
 import { ImageBuildWorker } from '../src/image-build-worker.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -33,6 +34,50 @@ async function fixture() {
   const profile = async (id = 'profile', image = repo + ':a@' + A) => db.query("INSERT INTO profiles(id,name,android_version,image,cpu,memory_mb,disk_gb) VALUES($1,$1,'16',$2,2,4096,8)", [id, image]);
   return { db, pool, manager, submissions, profile, inventory, registry, hub, close: () => db.close() };
 }
+test('registry preview skips only explicit foreign providers and fails closed on uncertain Android jobs', async t => {
+  const f = await fixture();
+  t.after(() => f.close());
+  const remote = { kind: 'external', platform: 'external', capabilities: ['console'] };
+  const metrics = cleanAgentMetrics({ kvm: false }, [remote]);
+  assert.equal(metrics.androidImages, false);
+  for (const kvm of [true, false, undefined, 'false']) {
+    for (const providers of [undefined, [], [null], ['emulator'], [remote, {}], [remote, { ...remote, kind: 'emulator' }],
+      [remote, { ...remote, platform: 'android' }], [{ ...remote, capabilities: null }], Array(9).fill(remote)]) {
+      assert.equal(cleanAgentMetrics({ kvm, androidImages: false }, providers).androidImages, undefined);
+    }
+    if (kvm !== false) assert.equal(cleanAgentMetrics({ kvm }, [remote]).androidImages, undefined);
+  }
+  await f.db.query("INSERT INTO hosts(id,name,slots,metrics) VALUES('other','Other',2,$1)", [metrics]);
+  const input = { scope: 'registry', action: 'delete', digests: [A] };
+  const calls: string[] = [];
+  let reply: unknown = { jobs: [] };
+  Object.assign(f.hub, { command: async (id: string, _session: string, command: string) => {
+    assert.equal(command, 'emulator-jobs');
+    calls.push(id);
+    if (id === 'other') throw new Error('unsupported command');
+    return reply;
+  } });
+  assert.equal((await f.manager.preview(input)).blocked, false);
+  await f.manager.preview({ scope: 'registry', action: 'retention' });
+  assert.deepEqual(calls, ['node', 'node']);
+  for (const state of ['queued', 'building', 'validating', 'pushing', 'cancelling', 'done', 'failed', 'cancelled']) {
+    reply = { jobs: [{ state, image: repo + ':a' }] };
+    assert.equal((await f.manager.preview(input)).blocked, !['done', 'failed', 'cancelled'].includes(state));
+  }
+  const unavailable = (error: unknown) => error instanceof ApiError && error.status === 503 && error.code === 'unavailable';
+  for (reply of [null, {}, { jobs: [null] }, { jobs: [{ state: 'building' }] }, { jobs: [{ state: 'future', image: repo + ':a' }] }]) {
+    await assert.rejects(f.manager.preview(input), unavailable);
+  }
+  reply = { jobs: [] };
+  await f.db.query("UPDATE hosts SET image_builder=true WHERE id='other'");
+  await assert.rejects(f.manager.preview(input), unavailable);
+  await f.db.query("UPDATE hosts SET image_builder=false WHERE id='other'");
+  await f.db.query(`INSERT INTO emulator_image_job_receipts(host_id,job_id,state,repository,package)
+    VALUES('other','past','failed',$1,'sdk')`, [repo]);
+  await assert.rejects(f.manager.preview(input), unavailable);
+  assert.equal(f.submissions.length, 0);
+});
+
 test('retention groups by package and protects references, unknown builds and recent versions', () => {
   const make = (digest: string, createdAt: string): ManagedImage => ({ digest, createdAt, tags: [], children: [], package: 'sdk', sizeBytes: 1, uses: [], blockers: [], known: true });
   const items = [make(A, '2026-01-01T00:00:00Z'), make(B, '2026-02-01T00:00:00Z'), make(C, '2026-03-01T00:00:00Z')];

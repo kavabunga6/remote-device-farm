@@ -50,6 +50,7 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
     const allowed = new Set(allowedProfileIds);
     return allProfiles.filter(profile => allowed.has(profile.id));
   }, [allProfiles, allowedProfileIds]);
+  const empty = !profiles.some(profile => profile.enabled !== false);
   const [hostId, setHostId] = useState('');
   // Keep the lock independent of resource/profile resets. A user must
   // explicitly turn it off before a direct launch can become possible.
@@ -137,6 +138,7 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
     const previous = document.activeElement as HTMLElement | null; dialogRef.current?.focus(); return () => previous?.focus();
   }, []);
   useEffect(() => {
+    if (empty) return;
     if (!canUseAdb) { setKeyLoading(false); setKeys([]); setAdbKeyId(''); setKeyError(''); return; }
     let active = true; setKeyLoading(true); setKeyError('');
     void Promise.allSettled([api.listAdbPublicKeys(), api.adbUserKey(), settingsApi.preferences()]).then(([uploaded, farm, preferences]) => {
@@ -149,7 +151,7 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
       if (uploaded.status === 'rejected' || farm.status === 'rejected' || preferences.status === 'rejected') setKeyError(t('ui.88af43035260'));
     }).finally(() => { if (active) setKeyLoading(false); });
     return () => { active = false; };
-  }, [keyLoadAttempt, canUseAdb]);
+  }, [keyLoadAttempt, canUseAdb, empty]);
   // During expansion the body may not have enough scroll range to reveal the fields yet.
   useEffect(() => {
     const panel = settingsRef.current;
@@ -232,7 +234,7 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
     catch (cause) { setError(cause instanceof Error ? cause.message : t('ui.16bb1217be82')); setBusy(false); }
   };
   return <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !busy) onClose(); }}>
-    <div ref={dialogRef} tabIndex={-1} className="modal create-session-modal" role="dialog" aria-modal="true" aria-label={t('ui.f7556fd66224')} aria-describedby="create-description" onKeyDown={event => {
+    <div ref={dialogRef} tabIndex={-1} className="modal create-session-modal" data-empty={empty || undefined} role="dialog" aria-modal="true" aria-label={t('ui.f7556fd66224')} aria-describedby="create-description" onKeyDown={event => {
       if (event.key === 'Escape' && !busy) onClose();
       if (event.key === 'Tab') {
         const elements = [...(dialogRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled):not([tabindex="-1"]), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], summary') || [])].filter(element => element.getClientRects().length > 0);
@@ -241,12 +243,13 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
       }
     }}>
-      <p id="create-description" className="sr-only">{t('ui.91fdf8e1a129')}</p>
+      <div className="create-session-toolbar">
+        <h2>{t('ui.f7556fd66224')}</h2>
+        <button type="button" className="icon-button create-session-close" aria-label={t('ui.a7a4033657e8')} onClick={onClose} disabled={busy}><Icon name="close" size={19}/></button>
+      </div>
+      {empty ? <p id="create-description" className="create-empty" role="status">{t('ui.bf64faea0d9c')}</p> :
       <form onSubmit={event => void submit(event)}>
-        <div className="create-session-toolbar">
-          <h2>{t('ui.f7556fd66224')}</h2>
-          <button type="button" className="icon-button create-session-close" aria-label={t('ui.a7a4033657e8')} onClick={onClose} disabled={busy}><Icon name="close" size={19}/></button>
-        </div>
+        <p id="create-description" className="sr-only">{t('ui.91fdf8e1a129')}</p>
         <div className="create-session-panels">
         <div className="create-session-body">
           <ProfilePicker profiles={profiles} selectedId={profileId} onSelect={chooseProfile} disabled={busy}/>
@@ -369,7 +372,7 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
           </div>
           <div className="modal-actions">{canEditLaunch && <button type="button" className="button outline create-reset" title={t('ui.8c1ad85ab600')} disabled={busy || !launchSettingsChanged} onClick={() => { setDraft({}); setStorageChoice(null); setError(''); }}>{t('ui.407f871778d3')}</button>}<button type="button" className="button outline" onClick={onClose} disabled={busy}>{t('ui.8fbe9b75cbdf')}</button><button className="button primary" type="submit" disabled={busy || keyLoading || Boolean(launchError) || readiness.state === 'blocked' || !selectedProfile || selectedProfile.enabled === false}>{busy ? t('ui.2f6c41f7dfb1') : queueMode ? t('ui.41c64fd5c674') : count > 1 ? t('ui.6a5418bb1355') + count : t('ui.c9d2fdd1623c')}<Icon name="arrowRight" size={17}/></button></div>
         </div>
-      </form>
+      </form>}
     </div>
   </div>;
 }

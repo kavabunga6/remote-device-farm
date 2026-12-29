@@ -1,5 +1,5 @@
 import { imageDisplay } from './registry-images';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Host } from './api';
 import { t, getLocale, localizeText } from './i18n';
 import { dateLabel } from './localized-format';
@@ -38,7 +38,8 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
   const [tab, setTab] = useState<'registry' | 'cache' | 'policy' | 'history'>('registry');
   const [registry, setRegistry] = useState<RegistryInventory | null>(null);
   const [cache, setCache] = useState<ManagedImage[]>([]), [policy, setPolicy] = useState<CleanupPolicy | null>(null), [jobs, setJobs] = useState<CleanupJob[]>([]);
-  const [hostId, setHostId] = useState(hosts[0]?.id ?? ''), [query, setQuery] = useState(''), [selected, setSelected] = useState<string[]>([]);
+  const cacheHosts = useMemo(() => hosts.filter(host => host.androidImages !== false), [hosts]);
+  const [hostId, setHostId] = useState(cacheHosts[0]?.id ?? ''), [query, setQuery] = useState(''), [selected, setSelected] = useState<string[]>([]);
   const [usage, setUsage] = useState<'all' | 'unused' | 'protected'>('all');
   const [androidVersion, setAndroidVersion] = useState('all');
   const [savedPolicy, setSavedPolicy] = useState<CleanupPolicy | null>(null);
@@ -46,7 +47,7 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
   const [plans, setPlans] = useState<CleanupPlan[] | null>(null), [dialogError, setDialogError] = useState('');
   const close = () => { if (!busy) setPlans(null); }, dialog = useAdminDialog(Boolean(plans), busy, close);
   const active = jobs.some(job => ['queued', 'running'].includes(job.state)) || Boolean(registry?.maintenance);
-  useEffect(() => { setHostId(current => hosts.some(host => host.id === current) ? current : hosts[0]?.id ?? ''); }, [hosts]);
+  useEffect(() => { setHostId(current => cacheHosts.some(host => host.id === current) ? current : cacheHosts[0]?.id ?? ''); }, [cacheHosts]);
   const reload = async (signal?: AbortSignal) => {
     // Cleanup polling, a published build and a node change can overlap.
     const revision = ++inventoryRevision.current;
@@ -77,7 +78,7 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
     setBusy(true); setError(''); setDialogError('');
     try {
       const next: CleanupPlan[] = [];
-      if (all) { for (const host of hosts.filter(host => host.status === 'online')) next.push((await api.preview({ ...input, hostId: host.id })).plan); }
+      if (all) { for (const host of cacheHosts.filter(host => host.status === 'online')) next.push((await api.preview({ ...input, hostId: host.id })).plan); }
       else next.push((await api.preview(input)).plan);
       setPlans(next);
     } catch (cause) { setError(cause instanceof Error ? cause.message : t('images.error.unavailable')); }
@@ -155,7 +156,7 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
         <div className="image-cleanup-options">
           <button type="button" disabled={busy || active || loading || tab === 'cache' && !hostId} onClick={() => void preview({ scope: tab, action: 'retention', ...(tab === 'cache' ? { hostId } : {}) })}><Icon name="list" size={16}/>{t('images.previewCleanup')}</button>
           {tab === 'registry' ? <button type="button" disabled={busy || active || loading} onClick={() => void preview({ scope: 'registry', action: 'gc' })}><Icon name="rotate" size={16}/>{t('images.gc')}</button>
-            : <button type="button" disabled={busy || active || loading || !hosts.some(host => host.status === 'online')} onClick={() => void preview({ scope: 'cache', action: 'retention' }, true)}><Icon name="server" size={16}/>{t('images.allNodes')}</button>}
+            : <button type="button" disabled={busy || active || loading || !cacheHosts.some(host => host.status === 'online')} onClick={() => void preview({ scope: 'cache', action: 'retention' }, true)}><Icon name="server" size={16}/>{t('images.allNodes')}</button>}
         </div>
       </details>}
       {can('images.view') && <button type="button" className="button primary small" disabled={busy} onClick={() => setCatalogOpen(true)}><Icon name="grid" size={16}/>{t('ui.0f624ca5f08a')}</button>}
@@ -178,7 +179,7 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
         {tab === 'registry' && !registry?.supported ? empty(t('images.registryMissing'), t('images.externalDescription')) : <>
           <ImageInventorySummary items={items} usage={usage} onFilter={setUsage} formatBytes={bytes} />
           <div className={'image-controls' + (tab === 'cache' ? ' has-node' : '')}>
-            {tab === 'cache' && <label className="image-node-field"><span className="sr-only">{t('images.node')}</span><select value={hostId} disabled={busy || loading} onChange={event => setHostId(event.target.value)}>{hosts.map(host => <option key={host.id} value={host.id}>{host.name}{host.status === 'offline' ? ' · ' + t('images.offline') : ''}</option>)}</select></label>}
+            {tab === 'cache' && <label className="image-node-field"><span className="sr-only">{t('images.node')}</span><select value={hostId} disabled={busy || loading} onChange={event => setHostId(event.target.value)}>{cacheHosts.map(host => <option key={host.id} value={host.id}>{host.name}{host.status === 'offline' ? ' · ' + t('images.offline') : ''}</option>)}</select></label>}
             <AdminSearch className="image-search-field" label={t('images.search')} placeholder={t('images.searchHint')} value={query} onChange={setQuery}/>
             <label className="image-usage-field"><span className="sr-only">{t('images.state')}</span><select value={usage} onChange={event => setUsage(event.target.value as typeof usage)}>
               <option value="all">{t('images.filter.all')}</option><option value="unused">{t('images.filter.unused')}</option><option value="protected">{t('images.filter.protected')}</option>

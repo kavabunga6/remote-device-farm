@@ -59,12 +59,16 @@ function open(box: SecretBox, sealed: unknown): unknown {
   catch { throw unavailable(); }
 }
 
+export function readProxyEndpoint(box: SecretBox, sealed: unknown): AndroidProxy {
+  return parseAndroidProxy(open(box, sealed));
+}
+
 // Acquire the preset lock in the transaction which reserves the queue entry
 // or slot, after any external image probes and idempotent replay checks.
 async function endpoint(db: Pool | PoolClient, box: SecretBox, choice: ProxyChoice) {
   if (!('presetId' in choice)) return choice;
   const row = (await db.query('SELECT endpoint FROM android_proxy_presets WHERE id=$1 FOR SHARE', [choice.presetId])).rows[0];
-  return parseAndroidProxy(open(box, row?.endpoint));
+  return readProxyEndpoint(box, row?.endpoint);
 }
 
 // Use the caller's connection while holding the profile lock. A second pool

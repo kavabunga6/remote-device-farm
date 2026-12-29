@@ -95,7 +95,16 @@
 .android-proxy-settings {margin-block-start:1.25rem}
 .android-proxy-settings ul {list-style:none;padding:0;margin:0 0 1.25rem}
 .android-proxy-settings li {flex-wrap:wrap;padding-block:.5rem;border-block-end:1px solid var(--ui-border)}
-.android-proxy-settings li span {flex:1;overflow-wrap:anywhere}
+.proxy-identity {flex:1 1 16rem;min-width:0;display:grid;gap:.25rem;overflow-wrap:anywhere;line-height:1.45}
+.proxy-identity > bdi {color:var(--ui-subtle);font-size:.875rem}
+.proxy-identity code {color:var(--ui-text);font-family:var(--font-mono);font-size:inherit}
+.proxy-row-actions,.proxy-preset-editor .proxy-actions {display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:.5rem}
+.proxy-row-actions {margin-inline-start:auto}
+.android-proxy-settings .proxy-row-actions .icon-button {
+  display:grid;place-items:center;flex:none;width:2.5rem;height:2.5rem;min-height:2.5rem;box-sizing:border-box;padding:0
+}
+.proxy-preset-editor .proxy-actions .button {min-height:2.75rem}
+.proxy-preset-editor .proxy-actions {border-block-start:1px solid var(--ui-border);padding-block-start:1rem}
 .android-proxy-fields :is(input,select):focus-visible,.android-proxy-dialog button:focus-visible {
   outline:2px solid var(--accent);outline-offset:2px
 }

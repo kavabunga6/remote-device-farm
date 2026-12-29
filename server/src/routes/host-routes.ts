@@ -3,7 +3,9 @@ import { uiMessage } from '../messages.js';
 import type { Express } from 'express';
 import { transaction } from '../db.js';
 import { allocatedCpuSql, desiredNodePolicy, emulatorCpuBudget, nodeSlotLimit, parseNodeSettings } from '../node-policy.js';
-import type { ServerContext } from '../server-context.js';
+import { revalidateRequestAuth, type ServerContext } from '../server-context.js';
+import { activeImageBuilds, imageJobHosts } from '../image-job-hosts.js';
+import { hostDependencies } from '../host-dependencies.js';
 import { recordAuditEvent } from '../audit.js';
 import { ApiError, boundedString, hostJson, route } from '../http-common.js';
 
@@ -119,15 +121,25 @@ export function registerHostRoutes(app: Express, context: ServerContext): void {
   }));
   app.delete('/api/admin/hosts/:id', requireAuth, requireAdmin, route(async (req, res) => {
     const hostId = req.params.id!;
+    const unassign = req.query.unassignBuilder === 'true';
+    // Never hold a transaction open while waiting for an agent. This includes
+    // previous builders, which may still be publishing after reassignment.
+    if (hub.hasAgent(hostId) && (await imageJobHosts(pool)).some(row => row.id === hostId) &&
+        (await activeImageBuilds(hub, hostId)).length) {
+      throw new ApiError(409, 'node_in_use', uiMessage('images.error.build_busy'));
+    }
+    await revalidateRequestAuth(context, req, res, unassign ? ['nodes.manage', 'images.settings'] : ['nodes.manage']);
     await transaction(pool, async client => {
-      const host = await client.query('SELECT id FROM hosts WHERE id=$1 AND removed_at IS NULL FOR UPDATE', [hostId]);
+      await client.query('SELECT pg_advisory_xact_lock(649736217)');
+      const host = await client.query('SELECT image_builder FROM hosts WHERE id=$1 AND removed_at IS NULL FOR UPDATE', [hostId]);
       if (!host.rowCount) throw new ApiError(404, 'not_found', uiMessage('ui.aa0a65c4fcfd', {}, 'en'));
-      const active = await client.query(
-        `SELECT 1 FROM sessions WHERE host_id=$1 AND state IN ('starting','running','stopping') LIMIT 1`, [hostId]);
-      const occupied = await client.query('SELECT 1 FROM host_slots WHERE host_id=$1 AND session_id IS NOT NULL LIMIT 1', [hostId]);
-      if (active.rowCount || occupied.rowCount) throw new ApiError(409, 'node_in_use', uiMessage('ui.634ba71e7234', {}, 'en'));
+      const { busy, saved, waiting } = await hostDependencies(client, hostId);
+      if (busy) throw new ApiError(409, 'node_in_use', uiMessage('ui.634ba71e7234', {}, 'en'));
+      if (saved) throw new ApiError(409, 'node_in_use', uiMessage('node.remove.saved'));
+      if (waiting) throw new ApiError(409, 'node_in_use', uiMessage('node.remove.waiting'));
+      if (host.rows[0].image_builder && !unassign) throw new ApiError(409, 'node_in_use', uiMessage('node.remove.builder'));
       await client.query(
-        `UPDATE hosts SET removed_at=now(),disabled=true,status='offline',slots=0,
+        `UPDATE hosts SET removed_at=now(),image_builder=false,disabled=true,status='offline',slots=0,
          policy_revision=policy_revision+1,applied_policy_revision=-1 WHERE id=$1`, [hostId]);
       await client.query('DELETE FROM agent_credentials WHERE host_id=$1', [hostId]);
     });

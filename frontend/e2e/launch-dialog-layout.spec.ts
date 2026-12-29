@@ -1,6 +1,33 @@
 import { viewportCase } from './viewport';
 import { expect, test } from '@playwright/test';
 
+for (const [theme, width] of [['light', 1440], ['dark', 1366]] as const) {
+  test('empty launch dialog has just one message and a close action · ' + theme, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.route('**/api/me/preferences', route => route.fulfill({ json: {
+      preferences: { theme, fontScale: 1.25, fontFamily: 'system', defaultAdbKeyId: null },
+    } }));
+    await page.route('**/api/profiles', route => route.fulfill({ json: { profiles: [] } }));
+    await page.goto('/');
+    await page.locator('.page-heading button.primary').first().click();
+    const dialog = page.locator('.create-session-modal');
+    await expect(dialog.getByRole('status')).toHaveText('Нет доступных устройств');
+    await expect(dialog.getByText('Нет доступных устройств', { exact: true })).toHaveCount(1);
+    await expect(dialog.locator('form, input, select, textarea, .create-session-footer, .launch-readiness')).toHaveCount(0);
+    await expect(dialog.getByRole('button')).toHaveCount(1);
+    await expect(dialog).toHaveAccessibleDescription('Нет доступных устройств');
+    await expect(dialog).toHaveCSS('overflow', 'hidden');
+    const box = await dialog.boundingBox();
+    expect(box!.height).toBeLessThan(220);
+    await dialog.screenshot({path: info.outputPath('empty.png')});
+    await page.keyboard.press('Tab');
+    await expect(dialog.locator('button')).toBeFocused();
+    if (theme === 'dark') await page.keyboard.press('Escape');
+    else await dialog.locator('button').click();
+    await expect(dialog).toHaveCount(0);
+  });
+}
+
 for (const [name, theme, width, height, scale, language] of [
   ['dark', 'dark', 1440, 1000, 1, 'ru'], ['light', 'light', 1440, 1000, 1, 'ru'],
   ['laptop', 'dark', 1366, 768, 1, 'en'], ['large-german', 'light', 1280, 1000, 1.5, 'de'],

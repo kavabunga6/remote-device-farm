@@ -250,7 +250,7 @@ export function EmulatorCatalogDialog({ onClose, onChanged }: { onClose: () => v
                 <span className="emulator-catalog-visually-hidden">{t('ui.12811c165728')}</span>
                 <select value={builderId} onChange={event => setBuilderChoice(event.target.value)} disabled={busy || !can('images.settings')} aria-describedby="catalog-builder-hint">
                   <option value="">{t('ui.556a85dee7b9')}</option>
-                  {hosts.map(host => <option key={host.id} value={host.id}>{host.name}{host.status !== 'online' ? t('ui.3a15aca6d144') : ''}</option>)}
+                  {hosts.filter(host => host.androidImages !== false || host.id === catalog?.builder?.id).map(host => <option key={host.id} value={host.id} disabled={host.androidImages === false}>{host.name}{host.status !== 'online' ? t('ui.3a15aca6d144') : ''}</option>)}
                 </select>
                 <small id="catalog-builder-hint">{t('ui.1ff49797047f')}</small>
               </label>

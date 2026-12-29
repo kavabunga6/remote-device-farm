@@ -277,17 +277,101 @@ for (const variant of variants) {
   });
 }
 
+for (const variant of variants) {
+  test(`administrators can edit proxy endpoints safely at ${variant.width} ${variant.lang}`, async ({ page }, info) => {
+    await prepare(page, variant);
+    let item = { ...preset, ...endpoint, hasCredentials: true, revision: 'a'.repeat(64) };
+    const writes: unknown[] = [];
+    await page.route('**/api/admin/android-proxies**', async route => {
+      if (route.request().method() === 'GET') return route.fulfill({ json: { proxies: [item] } });
+      expect(route.request().method()).toBe('PUT');
+      expect(route.request().url()).toMatch(new RegExp(preset.id + '$'));
+      const data = route.request().postDataJSON();
+      writes.push(data);
+      if (writes.length === 3) return route.fulfill({ status: 409, json: { error: 'android_proxy_stale', message: 'Conflict' } });
+      item = { ...item, name: data.name, protocol: data.proxy.protocol, host: data.proxy.host, port: data.proxy.port,
+        revision: String(writes.length).repeat(64), hasCredentials: data.credentials !== 'clear' };
+      return route.fulfill({ json: { proxy: item } });
+    });
+    await page.goto('/#/admin/settings');
+    const sections = page.locator('details.server-settings');
+    await expect(sections).toHaveCount(2);
+    const first = sections.first(), second = sections.last();
+    const name = second.locator('form input').first();
+    await name.fill('Draft');
+    await first.locator('summary').press('Enter');
+    await expect(first.locator('form')).toBeHidden();
+    await expect(name).toBeVisible();
+    await second.locator('summary').press('Space');
+    await expect(name).toBeHidden();
+    await page.screenshot({ path: info.outputPath('collapsed.png') });
+    await second.locator('summary').click();
+    await expect(name).toHaveValue('Draft');
+    const row = second.locator('li');
+    await expect(row.locator('code')).toHaveText('8.8.8.8:3128');
+    const edit = row.locator('button').first();
+    await expect(edit).toBeEnabled();
+    await second.screenshot({ path: info.outputPath('presets.png') });
+    const dimensions = await row.locator('button').evaluateAll(elements => elements.map(el => {
+      const r = el.getBoundingClientRect(), i = el.querySelector('svg')!.getBoundingClientRect();
+      return [r.y, r.height, r.width, Math.abs(r.top + r.bottom - i.top - i.bottom) / 2, Math.abs(r.left + r.right - i.left - i.right) / 2];
+    }));
+    expect(dimensions[0].slice(0, 3)).toEqual(dimensions[1].slice(0, 3));
+    expect(Math.max(...dimensions.flatMap(d => d.slice(3)))).toBeLessThanOrEqual(1);
+    await edit.click();
+    const dialog = page.locator('dialog.proxy-preset-editor');
+    const save = dialog.locator('button[type=submit]');
+    const authFields = dialog.locator('.android-proxy-row').last().locator('input');
+    await expect(authFields.first()).toHaveValue('');
+    await expect(authFields.last()).toHaveValue('');
+    await expect(save).toBeDisabled();
+    await layout(dialog, info, 'edit');
+    await dialog.locator('input').first().fill('Lab 2');
+    await save.click();
+    await expect(row).toContainText('Lab 2');
+    expect(writes[0]).toEqual({ name: 'Lab 2', proxy: { protocol: preset.protocol, ...endpoint }, credentials: 'keep', revision: 'a'.repeat(64) });
+    await edit.click();
+    await dialog.locator('select').selectOption('http');
+    await dialog.locator('.android-proxy-endpoint input').first().fill('1.1.1.1');
+    await expect(save).toBeDisabled();
+    await authFields.first().fill(auth.username);
+    await expect(save).toBeDisabled();
+    await authFields.last().fill(auth.password);
+    await expect(save).toBeEnabled();
+    await dialog.locator('input[type=checkbox]').uncheck();
+    await save.click();
+    expect(writes[1]).toEqual({ name: 'Lab 2', proxy: { protocol: 'http', host: '1.1.1.1', port: 3128 },
+      credentials: 'clear', revision: '1'.repeat(64) });
+    await expect(row.locator('code')).toHaveText('1.1.1.1:3128');
+    await edit.click();
+    await dialog.locator('input[type=checkbox]').check();
+    await authFields.first().fill(auth.username);
+    await authFields.last().fill(auth.password);
+    await save.click();
+    await expect(dialog.getByRole('alert')).toBeVisible();
+    expect(writes[2]).toMatchObject({ credentials: 'replace', proxy: auth });
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(name).toHaveValue('Draft');
+    expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(auth.password);
+  });
+}
+
 test('admin can add and remove a preset without disclosing its password', async ({ page }, info) => {
   await prepare(page, variants[0]);
   const writes: unknown[] = [];
   let proxies: typeof preset[] = [];
   await page.route('**/api/android-proxies', route => route.fulfill({ json: { proxies } }));
   await page.route('**/api/admin/android-proxies**', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: {
+      proxies: proxies.map(item => ({ ...item, ...endpoint, hasCredentials: true, revision: 'a'.repeat(64) })),
+    } });
     if (route.request().method() === 'POST') {
       writes.push(route.request().postDataJSON());
       proxies = [preset];
       return route.fulfill({ status: 201, json: { proxy: preset } });
     }
+    expect(route.request().headers()['if-match']).toBe('"' + 'a'.repeat(64) + '"');
     writes.push(route.request().method());
     proxies = [];
     return route.fulfill({ json: { ok: true } });

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { blankProxy, proxyApi, type ProxyDraft, type ProxyPreset } from './android-proxy';
 import type { ProfileNetwork } from './profiles-api';
 import { t } from './i18n';
@@ -7,8 +7,8 @@ import './ProxyFields.css';
 
 type Props = { value: ProxyDraft; onChange: (value: ProxyDraft) => void; disabled: boolean };
 
-export function useProxyPresets() {
-  const [presets, setPresets] = useState<ProxyPreset[]>([]);
+export function useProxyPresets<T extends ProxyPreset>(list: (signal: AbortSignal) => Promise<{ proxies: T[] }>) {
+  const [presets, setPresets] = useState<T[]>([]);
   const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
@@ -16,16 +16,17 @@ export function useProxyPresets() {
     const controller = new AbortController();
     setFailed(false);
     setLoading(true);
-    void proxyApi.list(controller.signal).then(result => {
+    void list(controller.signal).then(result => {
       if (!controller.signal.aborted) setPresets(result.proxies);
     }).catch(() => { if (!controller.signal.aborted) setFailed(true); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [revision]);
+  }, [list, revision]);
   return { presets, failed, loading, reload: () => setRevision(n => n + 1) };
 }
 
-export function ProxyFields({ value, onChange, disabled }: Props) {
+export function ProxyFields({ value, onChange, disabled, authHint }: Props & { authHint?: string }) {
+  const hintId = useId();
   const change = (patch: Partial<ProxyDraft>) => onChange({ ...value, ...patch });
   return <>
     <div className="android-proxy-row android-proxy-endpoint">
@@ -50,14 +51,15 @@ export function ProxyFields({ value, onChange, disabled }: Props) {
     {value.authenticate && <>
       <div className="android-proxy-row">
         <label><span>{t('ui.5be12bfe49ea')}</span>
-          <input value={value.username} dir="auto" disabled={disabled} autoComplete="off" spellCheck={false} maxLength={255}
+          <input value={value.username} aria-describedby={authHint ? hintId : undefined} dir="auto" disabled={disabled} autoComplete="off" spellCheck={false} maxLength={255}
             onChange={event => change({ username: event.target.value })}/>
         </label>
         <label><span>{t('proxy.password')}</span>
-          <input value={value.password} type="password" dir="auto" disabled={disabled} autoComplete="new-password" maxLength={255}
+          <input value={value.password} aria-describedby={authHint ? hintId : undefined} type="password" dir="auto" disabled={disabled} autoComplete="new-password" maxLength={255}
             onChange={event => change({ password: event.target.value })}/>
         </label>
       </div>
+      {authHint && <small id={hintId}>{authHint}</small>}
       <small>{t('androidProxy.authHelp')}</small>
     </>}
   </>;
@@ -72,7 +74,7 @@ function PresetOptions({ presets, source, loading }: { presets: ProxyPreset[]; s
 }
 
 export function ProfileNetworkField({ value, onChange }: { value: ProfileNetwork; onChange: (network: ProfileNetwork) => void }) {
-  const { presets, failed, loading, reload } = useProxyPresets();
+  const { presets, failed, loading, reload } = useProxyPresets(proxyApi.list);
   const source = typeof value === 'string' ? value : value.presetId;
   return <>
     <label className="profile-launch-field">
@@ -93,7 +95,7 @@ export function ProfileNetworkField({ value, onChange }: { value: ProfileNetwork
 
 export function ProxySelector({ offline = false, ...props }: Props & { offline?: boolean }) {
   const { value, disabled, onChange } = props;
-  const { presets, failed, loading, reload } = useProxyPresets();
+  const { presets, failed, loading, reload } = useProxyPresets(proxyApi.list);
   return <div className="android-proxy-fields">
     <label><span>{t('networkInspector.proxyShort')}</span>
       <select value={value.source} disabled={disabled} onChange={event => onChange(blankProxy(event.target.value))}>

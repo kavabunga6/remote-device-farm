@@ -1,3 +1,4 @@
+import { imageJobHosts } from './image-job-hosts.js';
 import { diagnostic } from './diagnostics.js';
 import { completeImageCheck } from './image-readiness.js';
 import { RegistryMaintenanceClient, type RegistryMaintenance } from './image-maintenance-client.js';
@@ -214,8 +215,7 @@ export class ImageBuildWorker {
   }
 
   private async pollOnce(): Promise<void> {
-    // Include former builders: changing the selected builder must not orphan their pending results.
-    const { rows } = await this.pool.query('SELECT id FROM hosts WHERE removed_at IS NULL');
+    const rows = await imageJobHosts(this.pool);
     const hosts = rows.filter(row => this.hub.hasAgent(String(row.id)));
     for (let offset = 0; offset < hosts.length; offset += 4) {
       await Promise.all(hosts.slice(offset, offset + 4).map(async row => {

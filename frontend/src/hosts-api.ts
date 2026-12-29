@@ -30,6 +30,7 @@ export interface Host extends LiveHostTelemetry {
   androidHardwareModels?: boolean;
   androidCustomDisplay?: boolean;
   androidSnapshots?: boolean;
+  androidImages?: boolean;
   androidProxyOnly?: boolean;
   devices: HostDevice[];
   id: string;
@@ -108,6 +109,7 @@ interface HostPayload {
     androidHardwareModels?: boolean;
     androidCustomDisplay?: boolean;
     androidSnapshots?: boolean;
+    androidImages?: boolean;
     androidProxyOnly?: boolean;
     cpuCores?: number;
     maxNodeSlots?: number;
@@ -160,6 +162,7 @@ function hostFromPayload(host: HostPayload): Host {
     hostIp: host.metrics?.hostIp,
     androidHardwareModels: host.metrics?.androidHardwareModels === true,
     androidCustomDisplay: host.metrics?.androidCustomDisplay === true,
+    androidImages: host.metrics?.androidImages,
     androidProxyOnly: host.metrics?.androidProxyOnly === true,
     androidSnapshots: host.metrics?.androidSnapshots === true,
     privilegedEmulatorsAllowed: host.metrics?.privilegedEmulatorsAllowed === true,
@@ -217,6 +220,8 @@ export interface AgentCredential {
 }
 
 export const hostsApi = {
+  removeHost: (id: string, unassignBuilder = false) => apiRequest<{ ok: true }>(
+    '/admin/hosts/' + encodeURIComponent(id) + (unassignBuilder ? '?unassignBuilder=true' : ''), { method: 'DELETE' }),
   async hosts(signal?: AbortSignal): Promise<Host[]> {
     const result = await apiRequest<{ hosts: HostPayload[] }>('/hosts', { signal });
     return result.hosts.map(hostFromPayload);

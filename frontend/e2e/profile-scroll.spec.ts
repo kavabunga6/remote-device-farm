@@ -46,5 +46,34 @@ for (const [width, height, theme, fontScale, edit] of [
     await page.mouse.wheel(0, -8000);
     await expect.poll(async () => (await first.boundingBox())!.y).toBeCloseTo(top, 0);
     expect(await fixed()).toEqual(initial);
+
+    const groups = area.locator('details.settings-disclosure');
+    await expect(groups).toHaveCount(5);
+    const name = groups.first().locator('.profile-editor-fields input').nth(1);
+    await name.fill('Draft');
+    for (let i = 0; i < 5; i++) {
+      await groups.nth(i).locator('summary').press('Enter');
+      await expect(area.locator('details.settings-disclosure[open]')).toHaveCount(4 - i);
+    }
+    await page.screenshot({ path: info.outputPath('profile-folded.png') });
+    await groups.first().locator('summary').click();
+    await expect(name).toHaveValue('Draft');
+    const save = footer.locator('button[type="submit"]');
+    await name.fill('');
+    await groups.first().locator('summary').click();
+    await save.click();
+    await expect(groups.first()).toHaveJSProperty('open', true);
+    if (edit) {
+      await expect(name).toBeFocused();
+      await name.fill('New draft');
+      const options = groups.last().locator('textarea').last();
+      await groups.last().locator('summary').click();
+      await options.fill('{');
+      await groups.last().locator('summary').click();
+      await save.click();
+      await expect(options).toBeFocused();
+      await expect(options).toBeInViewport();
+      await expect(name).toHaveValue('New draft');
+    }
   });
 }

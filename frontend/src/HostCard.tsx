@@ -31,7 +31,9 @@ function hostEnvironment(host: Host): string {
   }
 }
 
-export function HostCard({ host, canManage = false, className = '', layout = 'card' }: { host: Host; canManage?: boolean; className?: string; layout?: 'card' | 'row' }) {
+export function HostCard({ host, canManage = false, className = '', layout = 'card', action }: {
+  host: Host; canManage?: boolean; className?: string; layout?: 'card' | 'row'; action?: React.ReactNode;
+}) {
   const state = hostState(host);
   const stateLabel = HOST_STATE_LABEL[state];
   const { free, total } = nodeSlots(host);
@@ -58,7 +60,14 @@ export function HostCard({ host, canManage = false, className = '', layout = 'ca
   const busy = total - free;
   const slotChips = Array.from({ length: Math.min(total, 8) }, (_, index) => <span key={index} className="host-slot" data-busy={index < busy || undefined}><TranslatedText message="copy.HostCard.5818f53c" values={{ p0: index + 1, p1: index < busy ? t('ui.3d37f280c2e3') : t('ui.4abcbdc9262b') }} /></span>);
   return <article className={['host-card host-status-card interactive-card', layout === 'card' ? 'host-card-compact' : '', className].filter(Boolean).join(' ')} data-state={state} data-unresponsive={hostUnresponsive(host) || undefined} aria-label={host.name + ' · ' + stateLabel} title={stateLabel}>
-    <div className="host-card-heading host-status-indicator"><div className="host-card-identity"><div><h3>{title}</h3><span className="host-address">{host.hostIp || t('ui.158e01cb16d7')}</span><NodeFreshness lastSeenAt={host.lastSeenAt} /></div></div></div>
+    <div className="host-card-heading host-status-indicator">
+      <div className="host-card-identity"><div>
+        <h3>{title}</h3>
+        <span className="host-address">{host.hostIp || t('ui.158e01cb16d7')}</span>
+        <NodeFreshness lastSeenAt={host.lastSeenAt} />
+      </div></div>
+      {action && <div className="host-card-action">{action}</div>}
+    </div>
     <div className="host-environment"><span>{hostEnvironment(host)}</span>{host.agentRuntime === 'container' && host.environmentType !== 'kubernetes-pod' && <span>{t('ui.a003e711dbb2')}</span>}</div>
     <div className="host-specs">
       <div className="host-spec" data-resource="cpu"><span>{t('ui.db9a4c7d4c19')}{cpuUsed != null && <b aria-label={t('copy.HostCard.440a991a', { p0: cpuUsed })}>{cpuUsed}%</b>}</span><div><strong title={host.cpuModel}>{host.cpuModel || host.architecture || t('ui.76848548e29c')}</strong><small>{cpuTopology}</small></div><div className="host-meters">{cpuUsed != null && <Meter value={cpuUsed} label={t('ui.d2ea22920256')}/>}</div></div>

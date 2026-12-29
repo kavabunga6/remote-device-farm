@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseAndroidProxy, splitProxyLaunch } from '../src/android-proxy.js';
+import { parseAndroidProxy, resolveProxy, splitProxyLaunch } from '../src/android-proxy.js';
+import { removePreset } from '../src/android-proxy-presets.js';
 import { assertHostLaunchOptions, parseLaunchOptions } from '../src/launch-options.js';
 import { fixture, OWNER, OTHER, phone } from './fixtures/android-session.js';
 
@@ -165,6 +166,100 @@ test('queued credentials are sealed, bound to retries and erased on cancellation
   assert.equal(launches[1]?.virtualDevice.requireExisting, true);
   assert.equal(launches[1]?.proxyOnly, true);
   assert.equal(launches[1]?.proxy, undefined);
+});
+
+test('generated preset edits never move stored credentials, leak them or break profile references', async t => {
+  const f = await ready();
+  t.after(() => f.close());
+  const { request, db } = f;
+  const path = '!admin/android-proxies';
+  f.as(OWNER, 'admin');
+  const { proxy: { id } } = await request(path, 'POST', { name: 'Lab', proxy: endpoint }, 201);
+  await request(path, 'POST', { name: 'Reserved', proxy: manual }, 201);
+  const target = path + '/' + id;
+  const read = async () => (await request(path)).proxies.find((item: { id: string }) => item.id === id);
+  const address = ({ host, port, protocol }: typeof manual) => ({ host, port, protocol });
+  await db.query("UPDATE profiles SET default_proxy_only=true,default_proxy_id=$1 WHERE id='android'", [id]);
+  let current = await read();
+  assert.match(current.revision, /^[a-f0-9]{64}$/);
+  assert.deepEqual(current, { id, name: 'Lab', ...address(endpoint), revision: current.revision, hasCredentials: true });
+  const first = { name: 'First', revision: current.revision, credentials: 'keep', proxy: address(endpoint) };
+  f.as(OTHER);
+  await request(path, 'GET', undefined, 403);
+  await request(target, 'PUT', first, 403);
+  f.as(OWNER, 'admin');
+  for (const change of [{ host: manual.host }, { port: manual.port }, { protocol: manual.protocol }]) {
+    await request(target, 'PUT', { ...first, proxy: { ...first.proxy, ...change } }, 400);
+  }
+  for (const invalid of [{ credentials: 'replace' }, { proxy: endpoint }, { credentials: 'clear', proxy: endpoint },
+    { revision: '' }, { credentials: 'ignore' }, { host: manual.host }, { proxy: { ...manual, host: '127.0.0.1' } }]) {
+    await request(target, 'PUT', { ...first, ...invalid }, 400);
+  }
+  await request(target, 'PUT', { ...first, name: 'reserved' }, 409);
+  assert.deepEqual(await read(), current);
+
+  let expected: typeof manual & { username?: string; password?: string } = endpoint;
+  let seed = 0x51af;
+  const next = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0);
+  for (let i = 0; i < 36; i++) {
+    const credentials = ['keep', 'clear', 'replace'][next() % 3];
+    const port = [0, 1, 65535, 65536, 1080][next() % 5];
+    const candidate = credentials === 'keep' ? address(expected) : { ...(next() % 2 ? manual : address(endpoint)), port };
+    const proxy = credentials === 'replace' ? { ...candidate, username: endpoint.username, password: endpoint.password } : candidate;
+    const valid = credentials === 'keep' ? !!expected.username : port > 0 && port <= 65535;
+    const edit = { name: 'Node ' + i, revision: current.revision, credentials, proxy };
+    const response = await request(target, 'PUT', edit, valid ? 200 : 400);
+    assert.doesNotMatch(JSON.stringify(response), /test-login|never-echo-this|enc:v1:/);
+    if (valid) {
+      if (credentials !== 'keep') expected = proxy;
+      assert.notEqual(response.proxy.revision, current.revision);
+      current = { ...address(expected), id, name: edit.name, hasCredentials: !!expected.username, revision: response.proxy.revision };
+      await request(target, 'PUT', edit, 409);
+    }
+    assert.deepEqual(await read(), current);
+    assert.deepEqual(await resolveProxy(f.context, { presetId: id }), expected);
+    const list = (await request('!android-proxies')).proxies;
+    assert.deepEqual(list.find((item: { id: string }) => item.id === id), { id, name: current.name, protocol: current.protocol });
+    assert.equal((await db.query("SELECT default_proxy_id FROM profiles WHERE id='android'")).rows[0].default_proxy_id, id);
+    const sealed = String((await db.query('SELECT endpoint FROM android_proxy_presets WHERE id=$1', [id])).rows[0].endpoint);
+    assert.match(sealed, /^enc:v1:/);
+    assert.ok(!sealed.includes(expected.host) && !sealed.includes(endpoint.password));
+  }
+  const race = await Promise.all(['One', 'Two'].map(name => request(target, 'PUT',
+    { name, credentials: 'clear', proxy: manual, revision: current.revision }, [200, 409])));
+  assert.deepEqual([...race].sort(), [200, 409]);
+  assert.equal((await read()).name, race[0] === 200 ? 'One' : 'Two');
+  const latest = await read();
+  await assert.rejects(removePreset(f.context.pool, id, '"' + current.revision + '"'), { status: 409 });
+  assert.deepEqual(await read(), latest);
+  await db.query("UPDATE android_proxy_presets SET endpoint='enc:v1:broken' WHERE id=$1", [id]);
+  const damaged = await read();
+  assert.equal(damaged.host, null);
+  assert.equal(damaged.hasCredentials, null);
+  assert.equal((await request(path)).proxies.length, 2);
+  await request(target, 'PUT', { ...first, revision: damaged.revision }, 409);
+  const repaired = await request(target, 'PUT', { ...first, credentials: 'clear', revision: damaged.revision });
+  await removePreset(f.context.pool, id, '"' + repaired.proxy.revision + '"');
+  await request(target, 'PUT', { ...first, revision: latest.revision }, 409);
+});
+
+test('queued launches use the edited endpoint, without redirecting already running sessions', async t => {
+  const f = await ready();
+  t.after(() => f.close());
+  f.as(OWNER, 'admin');
+  const path = '!admin/android-proxies';
+  const { proxy } = await f.request(path, 'POST', { name: 'Queue', proxy: endpoint }, 201);
+  const target = path + '/' + proxy.id;
+  const { revision } = (await f.request(path)).proxies[0];
+  const params = { ...base, launchOptions: { proxy: { presetId: proxy.id } } };
+  await f.request('!queue', 'POST', params, 201);
+  const result = await f.request(target, 'PUT', { name: 'Edited', revision, credentials: 'clear', proxy: manual });
+  await f.dispatch();
+  assert.deepEqual(f.launches[0]?.proxy, manual);
+  await f.request(target, 'PUT', { name: 'Other', revision: result.proxy.revision, credentials: 'replace', proxy: endpoint });
+  assert.equal(f.launches.length, 1);
+  assert.deepEqual(f.launches[0]?.proxy, manual);
+  assert.deepEqual(await resolveProxy(f.context, { presetId: proxy.id }), endpoint);
 });
 
 test('admin presets expose only public fields and removal never turns a queued launch into a direct launch', async t => {

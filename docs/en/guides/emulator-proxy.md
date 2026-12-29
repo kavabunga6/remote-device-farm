@@ -40,7 +40,11 @@ When you restart a saved device in the UI, isolation stays on. Select a proxy ag
 
 In **Server settings**, open **Emulator proxies**. Enter a name, protocol, address and port. Add credentials if needed. Click **Add proxy**. This requires `server.settings` permission.
 
-Any farm user allowed to start this type of session can use the saved route. The list exposes only the name, protocol and ID. Keep secrets out of preset names. Deleting a preset prevents pending requests from using it and never grants direct access. Existing connections remain configured until the proxy changes, the owner clears it or the session ends. To revoke a shared password immediately, revoke it on the proxy itself.
+This page shows the IP address and port next to each name. Click the pencil to edit a preset. When renaming it, leave both credential fields blank to keep the current username and password. If you change the IP address, port or protocol, enter both credentials again or disable authentication. Even administrators cannot read the stored username or password.
+
+Profiles and queued requests refer to the preset by ID. The server uses its current settings when assigning a device. To change the route of a running session, select the proxy in that session.
+
+Any farm user allowed to start this type of session can use the saved route. The launch form exposes only the name, protocol and ID. Keep secrets out of preset names. Deleting a preset prevents pending requests from using it and never grants direct access. Existing connections remain configured until the proxy changes, the owner clears it or the session ends. To revoke a shared password immediately, revoke it on the proxy itself.
 
 ## API
 
@@ -82,7 +86,11 @@ For HTTP, use `"protocol": "http"`. Both protocols support anonymous access. In 
 | Clear | `DELETE /api/sessions/{id}/proxy` | `{"configured":false}` once confirmed |
 | List presets | `GET /api/android-proxies` | A `proxies` array with `id`, `name` and `protocol` |
 | Save a preset | `POST /api/admin/android-proxies` | Send `name` and a manual `proxy` object. The response exposes only the public fields |
+| List addresses for editing | `GET /api/admin/android-proxies` | Each entry also includes `host`, `port`, `hasCredentials` and `revision` |
+| Edit a preset | `PUT /api/admin/android-proxies/{id}` | Send `name`, `proxy`, `revision` and `credentials`. The response contains the updated record without credentials |
 | Delete a preset | `DELETE /api/admin/android-proxies/{id}` | `{"ok":true}` |
+
+Set `credentials` to `keep` to reuse credentials for the same endpoint and protocol, or `clear` to turn off authentication. Omit `username` and `password` from `proxy` in both cases. To replace credentials, choose `replace` and include both fields in `proxy`. If another administrator has changed the preset, the server returns `409 android_proxy_stale`. Reload the list and review the changes before resubmitting.
 
 For a saved device with isolation enabled, `POST /api/virtual-devices/{id}/start` accepts a top-level `proxy` field. Omitting it starts the device offline. Set `"proxyOnly": true` at the top level when creating a persistent record with `POST /api/virtual-devices`.
 

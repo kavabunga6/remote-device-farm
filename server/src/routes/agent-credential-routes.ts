@@ -3,6 +3,7 @@ import { agentIdForToken } from '../../../shared/agent-identity.mjs';
 import type { Express } from 'express';
 import { newToken, tokenHash } from '../auth.js';
 import { transaction } from '../db.js';
+import { hostDependencies } from '../host-dependencies.js';
 import { listAgentInventory } from '../agent-inventory.js';
 import type { ServerContext } from '../server-context.js';
 import { ApiError, boundedString, route } from '../http-common.js';
@@ -14,11 +15,8 @@ export function registerAgentCredentialRoutes(app: Express, context: ServerConte
     const host = await client.query('SELECT removed_at FROM hosts WHERE id=$1 FOR UPDATE', [hostId]);
     if (host.rows[0]?.removed_at) throw new ApiError(409, 'node_removed', uiMessage('ui.bc5370279524', {}, 'en'));
     if (host.rowCount) {
-      const active = await client.query(
-        `SELECT 1 FROM sessions WHERE host_id=$1 AND state IN ('starting','running','stopping') LIMIT 1`, [hostId]);
-      const occupied = await client.query('SELECT 1 FROM host_slots WHERE host_id=$1 AND session_id IS NOT NULL LIMIT 1', [hostId]);
-      const linked = await client.query('SELECT 1 FROM virtual_devices WHERE host_id=$1 LIMIT 1', [hostId]);
-      if (linked.rowCount || active.rowCount || occupied.rowCount) throw new ApiError(409, 'node_in_use', uiMessage('ui.338d03095bfd', {}, 'en'));
+      const { saved, busy } = await hostDependencies(client, hostId);
+      if (saved || busy) throw new ApiError(409, 'node_in_use', uiMessage('ui.338d03095bfd', {}, 'en'));
     }
   }
   app.get('/api/admin/agents', requireAuth, requireAdmin, route(async (_req, res) => {

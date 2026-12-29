@@ -140,7 +140,7 @@ export default function mockApi() {
           const lastSeenAt = host.status === 'online' && host.lastSeenAt === iso(0) ? new Date().toISOString() : host.lastSeenAt;
           return send(res, 200, { hosts: [{ ...host, lastSeenAt }] });
         }
-        if (path === '/android-proxies' && m === 'GET') return send(res, 200, { proxies: [] });
+        if ((path === '/android-proxies' || path === '/admin/android-proxies') && m === 'GET') return send(res, 200, { proxies: [] });
         if (path === '/profiles' || path === '/admin/profiles') return send(res, 200, { profiles: profilePermissions(profiles) });
         if (path === '/sessions' && m === 'GET') return send(res, 200, { sessions });
         const sm = path.match(/^\/sessions\/([^/]+)$/);

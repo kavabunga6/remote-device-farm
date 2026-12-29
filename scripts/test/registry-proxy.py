@@ -10,6 +10,7 @@ import base64
 import hashlib
 import http.client
 import http.server
+import os
 from pathlib import Path
 import shutil
 import socket
@@ -81,6 +82,44 @@ class RegistryProxyTest(unittest.TestCase):
         finally:
             connection.close()
 
+    def static_get(self, path, headers=None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            connection.request("GET", path, headers=headers or {})
+            response = connection.getresponse()
+            return response.status, response.headers, response.read()
+        finally:
+            connection.close()
+
+    def test_new_index_wins_over_stale_validators_even_with_same_size_and_time(self):
+        index = self.public / "index.html"
+        asset = self.public / "assets" / "app-test.js"
+        asset.parent.mkdir()
+        # The asset supplies the size + mtime validators older nginx images
+        # also generated for index.html. Its own caching must keep working.
+        for timestamp in (0, 1700000000):
+            old = b'<script src="/assets/app-prev.js"></script>'
+            new = old.replace(b"prev", b"test")
+            for path, data in ((asset, old), (index, new)):
+                path.write_bytes(data)
+                os.utime(path, (timestamp, timestamp))
+            status, headers, body = self.static_get("/assets/app-test.js")
+            self.assertEqual((status, body), (200, old))
+            etag = {"If-None-Match": headers["ETag"]}
+            since = {"If-Modified-Since": headers["Last-Modified"]}
+            self.assertTrue(all([*etag.values(), *since.values()]))
+            self.assertEqual(self.static_get("/assets/app-test.js", etag)[0], 304)
+            self.assertEqual(self.static_get("/assets/app-prev.js")[0], 404)
+            for url in ("/", "/index.html", "/deep/link?release=next"):
+                for validators in ({}, etag, since, {**etag, **since}):
+                    with self.subTest(timestamp=timestamp, url=url, validators=validators):
+                        status, headers, body = self.static_get(url, validators)
+                        self.assertEqual((status, body), (200, new))
+                        self.assertIn("no-cache", headers["Cache-Control"])
+                        self.assertIsNone(headers.get("ETag"))
+                        self.assertIn("script-src 'self'", headers["Content-Security-Policy"])
+                        self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+
     def test_large_push_reaches_registry_without_sending_auth_body(self):
         self.assertGreater(len(PAYLOAD), 1024 * 1024)
         auth_start = len(self.auth.hits)
@@ -145,7 +184,10 @@ def main():
             while tls_port == port:
                 tls_port = free_port()
             config = args.config.read_text(encoding="utf-8")
+            RegistryProxyTest.public = root / "public"
+            RegistryProxyTest.public.mkdir()
             replacements = {
+                "root /usr/share/nginx/html;": f"root {RegistryProxyTest.public};",
                 "listen 80;": f"listen 127.0.0.1:{port};",
                 "listen 443 ssl;": f"listen 127.0.0.1:{tls_port} ssl;",
                 "http://server:8080": f"http://127.0.0.1:{auth.server_port}",

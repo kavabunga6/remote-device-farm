@@ -4,7 +4,8 @@ import { recordAuditEvent } from '../audit.js';
 import { ApiError, isUuid, route } from '../http-common.js';
 import { uiMessage } from '../messages.js';
 import { getSecretBox } from '../secrets.js';
-import { invalidProxy, parseAndroidProxy, parseProxyChoice, resolveProxy } from '../android-proxy.js';
+import { invalidProxy, parseProxyChoice, resolveProxy } from '../android-proxy.js';
+import { adminProxy, duplicateProxy, editPreset, parsePreset, parsePresetEdit, removePreset } from '../android-proxy-presets.js';
 import { revalidateRequestAuth, type ServerContext } from '../server-context.js';
 
 function unconfirmed() {
@@ -20,24 +21,37 @@ export function registerAndroidProxyRoutes(app: Express, context: ServerContext)
     const { rows } = await pool.query('SELECT id,name,protocol FROM android_proxy_presets ORDER BY lower(name),id');
     res.set('Cache-Control', 'private, no-store').json({ proxies: rows });
   }));
+  app.get('/api/admin/android-proxies', requireAuth, requireAdmin, route(async (req, res) => {
+    const { rows } = await pool.query('SELECT id,name,protocol,endpoint FROM android_proxy_presets ORDER BY lower(name),id');
+    const box = await getSecretBox(pool, config.secretsKey);
+    await revalidateRequestAuth(context, req, res, ['server.settings']);
+    res.set('Cache-Control', 'private, no-store').json({ proxies: rows.map(row => adminProxy(row, box)) });
+  }));
   app.post('/api/admin/android-proxies', requireAuth, requireAdmin, route(async (req, res) => {
-    const { name, proxy } = req.body ?? {};
-    if (typeof name !== 'string' || !name.trim() || name.length > 64 || /[\x00-\x1f\x7f]/.test(name) ||
-        Object.keys(req.body).some(k => k !== 'name' && k !== 'proxy')) throw invalidProxy();
-    const endpoint = parseAndroidProxy(proxy);
+    const { name, endpoint } = parsePreset(req.body);
     const box = await getSecretBox(pool, config.secretsKey);
     const id = randomUUID();
     const result = await pool.query(
       'INSERT INTO android_proxy_presets(id,name,protocol,endpoint) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING id,name,protocol',
-      [id, name.trim(), endpoint.protocol, box.seal(JSON.stringify(endpoint))]);
-    if (!result.rowCount) throw new ApiError(409, 'proxy_name_conflict', uiMessage('androidProxy.duplicate'));
+      [id, name, endpoint.protocol, box.seal(JSON.stringify(endpoint))]);
+    if (!result.rowCount) throw duplicateProxy();
     await recordAuditEvent(pool, { action: 'android_proxy.created', actor: current(res).user, targetType: 'android_proxy', targetId: id });
     res.status(201).json({ proxy: result.rows[0] });
+  }));
+  app.put('/api/admin/android-proxies/:id', requireAuth, requireAdmin, route(async (req, res) => {
+    const id = req.params.id!;
+    if (!isUuid(id)) throw invalidProxy();
+    const update = parsePresetEdit(req.body);
+    const box = await getSecretBox(pool, config.secretsKey);
+    const auth = await revalidateRequestAuth(context, req, res, ['server.settings']);
+    const proxy = await editPreset(pool, box, id, update);
+    await recordAuditEvent(pool, { action: 'android_proxy.updated', actor: auth.user, targetType: 'android_proxy', targetId: id });
+    res.set('Cache-Control', 'private, no-store').json({ proxy });
   }));
   app.delete('/api/admin/android-proxies/:id', requireAuth, requireAdmin, route(async (req, res) => {
     const id = req.params.id!;
     if (!isUuid(id)) throw invalidProxy();
-    const removed = await pool.query('DELETE FROM android_proxy_presets WHERE id=$1', [id]);
+    const removed = await removePreset(pool, id, req.get('if-match'));
     if (removed.rowCount) await recordAuditEvent(pool, { action: 'android_proxy.deleted', actor: current(res).user, targetType: 'android_proxy', targetId: id });
     res.json({ ok: true });
   }));

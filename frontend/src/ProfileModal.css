@@ -8,7 +8,7 @@
 /* A fieldset has an anonymous content box. Let a normal flex child own the scrollport. */
 .profile-editor-body{flex:1 1 auto;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:20px 24px}
 .profile-editor-sections{min-width:0;margin:0;padding:0;border:0;display:grid;grid-template-columns:minmax(0,1fr);gap:20px;align-items:start}
-.profile-editor-section{min-width:0;display:grid;align-content:start;gap:12px}
+.profile-editor-section .settings-disclosure-body{display:grid;align-content:start;gap:12px;padding-block-start:12px}
 .profile-editor-section+.profile-editor-section{border-top:1px solid var(--ui-border);padding-top:20px}
 .profile-editor-section h3{margin:0;font-size:1rem;line-height:1.4;color:var(--ui-text)}
 .profile-editor-wide{grid-column:1/-1}

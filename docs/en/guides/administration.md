@@ -72,6 +72,14 @@ Expand **Node diagnostics** for CPU usage, memory, disk, GPU, agent version and 
 
 Under **Occupied slots**, review the profile, owner and state. Click the entry to open that session.
 
+### Remove an agent from the farm
+
+1. In **Nodes**, click the red trash icon on the node card. This requires `nodes.manage`.
+2. Check the name and ID. The server blocks removal if the node has active or saved sessions, occupied slots or requests waiting for it. If the node builds images, wait for builds to finish. To unassign the builder when removing the node, select the checkbox in the confirmation dialog. This requires `images.settings`. If the node is offline, verify that its jobs have finished on the node itself.
+3. Confirm removal. The node disappears from the list and the connection closes. The old ID can no longer connect, even with a token from the server configuration.
+
+The agent software stays on the machine. To reconnect it, use a new ID and token. To pause a node temporarily, disable it in its settings.
+
 ## Choose an image
 
 A profile specifies an Android image and the resources its device will use. For a first installation, [build an image from the catalog](build-android.md). If you already have a custom image, [verify compatibility and ADB authentication](images.md#third-party-images) first. Database migrations supply starter profiles.

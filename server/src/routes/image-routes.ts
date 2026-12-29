@@ -66,8 +66,11 @@ export function registerImageRoutes(app: Express, context: ServerContext, worker
     const enabled = req.body?.enabled === true;
     await transaction(pool, async client => {
       await client.query('SELECT pg_advisory_xact_lock(649736217)');
-      const host = await client.query('SELECT id FROM hosts WHERE id=$1 AND removed_at IS NULL FOR UPDATE', [req.params.id]);
+      const host = await client.query('SELECT id,metrics FROM hosts WHERE id=$1 AND removed_at IS NULL FOR UPDATE', [req.params.id]);
       if (!host.rowCount) throw new ApiError(404, 'not_found', uiMessage('ui.aa0a65c4fcfd', {}, 'en'));
+      if (enabled && host.rows[0].metrics?.androidImages === false) {
+        throw new ApiError(409, 'image_builder_unsupported', uiMessage('node.builder.unsupported'));
+      }
       if (enabled) await client.query('UPDATE hosts SET image_builder=false WHERE image_builder AND id<>$1', [req.params.id]);
       await client.query('UPDATE hosts SET image_builder=$2 WHERE id=$1', [req.params.id, enabled]);
     });

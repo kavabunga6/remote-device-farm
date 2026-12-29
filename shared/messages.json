@@ -1,4 +1,48 @@
 {
+  "node.remove.unassign": {
+    "ru": "Снять с узла назначение сборщика образов",
+    "en": "Unassign this node as the image builder"
+  },
+  "node.builder.unsupported": {
+    "ru": "Этот узел не поддерживает сборку образов Android.",
+    "en": "This node cannot build Android images."
+  },
+  "androidProxy.edit": {
+    "ru": "Изменить прокси «{name}»",
+    "en": "Edit proxy “{name}”"
+  },
+  "androidProxy.keepLogin": {
+    "ru": "Оставьте оба поля пустыми, чтобы сохранить логин и пароль.",
+    "en": "Leave both fields blank to keep the current username and password."
+  },
+  "androidProxy.newLogin": {
+    "ru": "Адрес или протокол изменился. Введите логин и пароль заново или отключите авторизацию.",
+    "en": "The address or protocol changed. Enter the username and password again or turn off authentication."
+  },
+  "androidProxy.stale": {
+    "ru": "Этот прокси уже изменили или удалили. Закройте окно и снова откройте нужную запись.",
+    "en": "Someone has changed or removed this proxy. Close this window and reopen the entry."
+  },
+  "node.remove.title": {
+    "ru": "Удалить агента «{name}»",
+    "en": "Remove agent “{name}”"
+  },
+  "node.remove.description": {
+    "ru": "Узел исчезнет из списка, а агент потеряет доступ к ферме. Для повторного подключения потребуется новый ID. Программа останется на машине.",
+    "en": "The node will disappear from the list and the agent will lose access to the farm. Reconnecting requires a new ID. The software stays on the machine."
+  },
+  "node.remove.saved": {
+    "ru": "На узле есть данные сохранённых сессий. Пока они привязаны к узлу, удалить агента нельзя.",
+    "en": "Saved sessions have data on this node. You cannot remove the agent while those sessions are linked to it."
+  },
+  "node.remove.waiting": {
+    "ru": "В очереди есть заявки на этот узел. Дождитесь их выполнения или отмените их.",
+    "en": "Requests are waiting for this node. Wait for them to finish or cancel them."
+  },
+  "node.remove.builder": {
+    "ru": "Этот узел собирает образы. Сначала назначьте другой узел или отключите сборку на этом узле в разделе «Образы».",
+    "en": "This node builds images. In Images, select another builder or disable builds on this node first."
+  },
   "androidProxy.profileSwitch": {
     "ru": "Эта сеть недоступна для выбранного профиля. Подтвердите его настройку сети.",
     "en": "The selected network is unavailable for this profile. Confirm the profile’s network setting."
@@ -68,8 +112,8 @@
     "en": "Clear proxy"
   },
   "androidProxy.adminHelp": {
-    "ru": "Пользователи фермы могут выбирать эти прокси по имени. Реквизиты скрыты. Удаление из списка не отключит уже работающие сессии.",
-    "en": "Farm users can select these proxies by name. Credentials stay hidden. Removing a proxy from the list does not disconnect running sessions."
+    "ru": "Пользователи выбирают прокси по имени. Логин и пароль скрыты. Изменения и удаление прокси не влияют на уже запущенные сессии.",
+    "en": "Users select a proxy by name. Usernames and passwords stay hidden. Editing or removing a proxy does not affect running sessions."
   },
   "androidProxy.presets": {
     "ru": "Прокси для эмуляторов",

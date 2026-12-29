@@ -1,6 +1,7 @@
 .server-settings{max-width:52rem;box-sizing:border-box;padding:1.5rem;border:1px solid var(--ui-border);border-radius:12px;background:var(--ui-surface);color:var(--ui-text)}
-.server-settings header{margin-bottom:1.5rem}
-.server-settings h2{margin:0 0 .5rem;font-size:1.25rem;line-height:1.35}
+.server-settings .settings-disclosure-body{padding-block-start:.5rem}
+.server-settings p.server-settings-description{margin-bottom:1.5rem}
+.server-settings h2{font-size:1.25rem;line-height:1.35}
 .server-settings p{margin:0;line-height:1.5;color:var(--ui-subtle)}
 .server-settings form{display:grid;gap:1.25rem}
 .server-settings .proxy-field{display:grid;gap:.5rem;min-width:0;font-weight:600}

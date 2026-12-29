@@ -1,3 +1,4 @@
+import { activeImageBuilds, imageJobHosts } from './image-job-hosts.js';
 import { rollbackImage, readRollbacks } from './image-rollback.js';
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
@@ -14,7 +15,6 @@ type DB = Pick<PoolClient, 'query'>;
 export type CacheImage = { id: string; tags: string[]; digests: string[]; sizeBytes: number; package: string | null; firstSeenAt: string; lastUsedAt: string | null; containers: string[]; blockers: string[]; uses?: ImageUse[] };
 type Job = { id: string; scope: 'registry' | 'cache'; host_id: string | null; actor_id: string | null; automatic: boolean; state: string; stage: string; payload: Plan; result: unknown; error_code: string | null };
 export type Plan = { scope: 'registry' | 'cache'; action: 'delete' | 'retention' | 'gc'; hostId?: string; digests?: string[]; ids?: string[]; removeProfiles?: boolean; token: string; items: Array<ManagedImage | CacheImage>; blocked: boolean };
-const activeBuild = ['queued', 'building', 'validating', 'pushing', 'cancelling'];
 const fail = (code: string, status = 409) => new ApiError(status, code, uiMessage('images.error.' + code));
 export class ImageManagement {
   private flight: Promise<void> | null = null; private timer?: ReturnType<typeof setTimeout>; private stopped = true;
@@ -95,12 +95,11 @@ export class ImageManagement {
   }
   private async registryWork(db: DB = this.pool): Promise<string[]> {
     const settings = await readRegistrySettings(db), prefix = settings.builtinAddress + '/' + IMAGE_REPOSITORY + ':';
-    const hosts = (await db.query('SELECT id FROM hosts WHERE removed_at IS NULL')).rows;
+    const hosts = await imageJobHosts(db);
     const blockers: string[] = [];
     await Promise.all(hosts.filter(row => this.hub.hasAgent(String(row.id))).map(async row => {
-      const reply = await this.hub.command(String(row.id), String(row.id), 'emulator-jobs', {}, 15000);
-      if (!Array.isArray(reply.jobs)) throw fail('unavailable', 503);
-      if (reply.jobs.some((job: any) => activeBuild.includes(job.state) && job.image?.startsWith(prefix))) blockers.push('build');
+      const images = await activeImageBuilds(this.hub, row.id);
+      if (images.some(image => image.startsWith(prefix))) blockers.push('build');
     }));
     const pulling = (await db.query("SELECT 1 FROM image_prewarm_jobs WHERE state='pulling' LIMIT 1")).rowCount;
     const starting = (await db.query("SELECT 1 FROM sessions WHERE state='starting' LIMIT 1")).rowCount;
@@ -111,8 +110,8 @@ export class ImageManagement {
     const host = (await db.query('SELECT id,coalesce(display_name,name) AS name FROM hosts WHERE id=$1 AND removed_at IS NULL', [hostId])).rows[0];
     if (!host) throw fail('not_found', 404); if (!this.hub.hasAgent(hostId)) throw fail('offline');
     const refs = await this.uses(db);
-    const reply = await this.hub.command(hostId, hostId, 'image-cache', { protectedRefs: [...new Set(refs.map(ref => ref.image))] }, 60000);
-    if (!Array.isArray(reply.items) || reply.items.length > 10000) throw fail('unavailable', 503);
+    const reply = await this.hub.command(hostId, hostId, 'image-cache', { protectedRefs: [...new Set(refs.map(ref => ref.image))] }, 60000).catch(() => null);
+    if (!Array.isArray(reply?.items) || reply.items.length > 10000) throw fail('unavailable', 503);
     const items = reply.items as CacheImage[];
     if (items.some(item => !validDigest(item.id) || !Number.isSafeInteger(item.sizeBytes) || item.sizeBytes < 0
       || !Number.isFinite(Date.parse(item.firstSeenAt)) || (item.lastUsedAt !== null && !Number.isFinite(Date.parse(item.lastUsedAt)))
@@ -283,7 +282,7 @@ export class ImageManagement {
       try { const plan = await this.preview({ scope: 'registry', action: 'retention' }); if (!plan.blocked && plan.digests?.length) await this.enqueue({ scope: 'registry', action: 'retention' }, null, true); }
       catch { await this.scheduleFailure('registry', null); }
     }
-    if (policy.cacheEnabled) for (const host of (await this.pool.query('SELECT id FROM hosts WHERE removed_at IS NULL AND NOT disabled')).rows) {
+    if (policy.cacheEnabled) for (const host of (await this.pool.query("SELECT id FROM hosts WHERE removed_at IS NULL AND NOT disabled AND metrics->'androidImages' IS DISTINCT FROM 'false'::jsonb")).rows) {
       if (!this.hub.hasAgent(String(host.id))) continue;
       try { const plan = await this.preview({ scope: 'cache', action: 'retention', hostId: host.id }); if (!plan.blocked && plan.ids?.length) await this.enqueue({ scope: 'cache', action: 'retention', hostId: host.id }, null, true); }
       catch { await this.scheduleFailure('cache', String(host.id)); }

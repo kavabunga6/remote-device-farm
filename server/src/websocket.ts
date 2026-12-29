@@ -86,8 +86,12 @@ export function attachWebSocket(server: Server, context: ServerContext): () => P
       if (pathname === '/agent/connect') {
         const bearer = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : '';
         let expectedHostId: string | undefined;
-        if (bearer && secureEqual(bearer, config.agentToken)) expectedHostId = config.bootstrapAgentId;
-        else if (bearer) {
+        if (bearer && secureEqual(bearer, config.agentToken)) {
+          // A configured token cannot be deleted from the environment. The
+          // tombstone is authoritative even after the broker restarts.
+          const removed = await pool.query('SELECT 1 FROM hosts WHERE id=$1 AND removed_at IS NOT NULL', [config.bootstrapAgentId]);
+          if (!removed.rowCount) expectedHostId = config.bootstrapAgentId;
+        } else if (bearer) {
           const credential = await pool.query('SELECT host_id FROM agent_credentials WHERE token_hash=$1', [tokenHash(bearer)]);
           expectedHostId = credential.rows[0]?.host_id;
         }

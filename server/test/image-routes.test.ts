@@ -186,6 +186,10 @@ test('only one node is the image builder, and only administrators manage builds'
     await f.request('/admin/hosts/builder/image-builder', 'PUT', { enabled: true });
     await f.request('/admin/hosts/other/image-builder', 'PUT', { enabled: true });
     assert.deepEqual((await f.db.query<{ id: string }>('SELECT id FROM hosts WHERE image_builder')).rows.map(row => row.id), ['other']);
+    await f.db.query(`UPDATE hosts SET metrics='{"androidImages":false}' WHERE id='builder'`);
+    assert.equal((await f.request('/admin/hosts/builder/image-builder', 'PUT', { enabled: true })).status, 409);
+    assert.deepEqual((await f.db.query('SELECT id FROM hosts WHERE image_builder')).rows, [{ id: 'other' }]);
+    assert.equal((await f.request('/admin/hosts/builder/image-builder', 'PUT', { enabled: false })).status, 200);
     assert.equal((await f.request('/admin/emulator-images/builds', 'POST', { packages: [] })).status, 400);
     f.as(USER);
     assert.equal((await f.request('/admin/emulator-images/builds', 'POST', { packages: [PLAY] })).status, 403);

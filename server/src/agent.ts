@@ -216,6 +216,7 @@ export class AgentHub {
   }
 
   disconnectHost(hostId: string): void {
+    this.registration.disconnect(hostId);
     this.agents.get(hostId)?.ws.close(4003, diagnostic('agent.link.credential_changed'));
   }
 

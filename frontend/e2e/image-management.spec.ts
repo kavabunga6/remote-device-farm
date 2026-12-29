@@ -112,6 +112,11 @@ test('the node cache explains each real dependency and registry copies a runnabl
 
 test('node cache cleanup submits only local image IDs for the selected node', async ({ page }) => {
   let submitted: any = null;
+  await page.route('**/api/hosts', async route => {
+    const { hosts } = await (await route.fetch()).json();
+    const remote = { ...hosts[0], id: 'foreign', metrics: { androidImages: false } };
+    return route.fulfill({ json: { hosts: [remote, hosts[0]] } });
+  });
   const item = { id: B, tags: ['registry/rdf-emulator:old'], digests: ['registry/rdf-emulator@' + A], package: 'system-images;android-35;default;x86_64', sizeBytes: 1024 ** 3, firstSeenAt: '2026-01-01T00:00:00Z', lastUsedAt: null, uses: [], blockers: [] };
   await page.route('**/api/admin/image-management/**', async route => {
     const url = new URL(route.request().url()), body = route.request().postDataJSON();
@@ -124,7 +129,9 @@ test('node cache cleanup submits only local image IDs for the selected node', as
   await page.goto('/#/admin/images'); await page.getByRole('button', { name: 'Кэш узлов', exact: true }).click();
   const nodeSelect = page.locator('.image-node-field select');
   await expect(nodeSelect).not.toHaveValue('');
+  await expect(nodeSelect.locator('option')).toHaveCount(1);
   const host = await nodeSelect.inputValue();
+  expect(host).not.toBe('foreign');
   await page.getByRole('button', { name: 'Удалить образ ' + item.package, exact: true }).click();
   const dialog = page.getByRole('alertdialog'); await expect(dialog.getByRole('checkbox')).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Выполнить очистку', exact: true }).click();

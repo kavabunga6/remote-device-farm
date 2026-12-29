@@ -4,6 +4,7 @@ import { useRef, useState } from 'react';
 import { containerEnvToText, parseContainerEnvText } from './profile-env';
 import { api, type Profile, type ProfileInput } from './api';
 import { Icon } from './icons';
+import { SettingsSection, revealSettingsField } from './SettingsSection';
 import { ProfileNetworkField } from './ProxyFields';
 import { ProfileImageField } from './ProfileImageField';
 import { useAdminDialog } from './useAdminDialog';
@@ -24,6 +25,8 @@ export function ProfileModal({ current, onClose, onSaved }: { current: Profile |
   const dialogRef = useAdminDialog(true, busy, onClose);
   const set = <K extends keyof ProfileInput>(key: K, value: ProfileInput[K]) => setForm(previous => ({ ...previous, [key]: value }));
 
+  const envField = useRef<HTMLTextAreaElement>(null);
+  const optionsField = useRef<HTMLTextAreaElement>(null);
   const [envText, setEnvText] = useState(() => containerEnvToText(current?.containerEnv));
   const [optionsText, setOptionsText] = useState(() => {
     const options = Object.fromEntries(Object.entries(current?.dockerOptions ?? {}).filter(([key]) => key !== 'gpu'));
@@ -34,16 +37,16 @@ export function ProfileModal({ current, onClose, onSaved }: { current: Profile |
     if (pending.current) return;
     setError('');
     const parsed = parseContainerEnvText(envText);
-    if (parsed.error) { setError(parsed.error); return; }
+    if (parsed.error) { setError(parsed.error); revealSettingsField(envField.current); return; }
     let dockerOptions: Record<string, unknown> = {};
     if (optionsText.trim()) {
       try {
         const value = JSON.parse(optionsText);
         if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error();
         dockerOptions = value;
-      } catch { setError(t('ui.8057bc0272b7')); return; }
+      } catch { setError(t('ui.8057bc0272b7')); revealSettingsField(optionsField.current); return; }
     }
-    if ('gpu' in dockerOptions) { setError(t('ui.d463d8c447c2')); return; }
+    if ('gpu' in dockerOptions) { setError(t('ui.d463d8c447c2')); revealSettingsField(optionsField.current); return; }
     pending.current = true; setBusy(true);
     try {
       const payload = { ...form, containerEnv: parsed.env, dockerOptions };
@@ -66,17 +69,15 @@ export function ProfileModal({ current, onClose, onSaved }: { current: Profile |
       <form className="profile-form" onSubmit={submit} aria-busy={busy}>
         <div className="profile-editor-body" data-popup-boundary>
           <fieldset className="profile-editor-sections" disabled={busy}>
-            <section className="profile-editor-section profile-editor-wide" aria-labelledby="profile-general-heading">
-              <h3 id="profile-general-heading">{t('ui.799ccfdf4b03')}</h3>
+            <SettingsSection className="profile-editor-section profile-editor-wide" level="h3" headingId="profile-general-heading" title={t('ui.799ccfdf4b03')}>
               <div className="profile-editor-fields">
                 <label><span>{t('ui.c9907645803f')}</span><input value={form.id} onChange={event => set('id', event.target.value)} disabled={Boolean(current)} pattern="[a-z][a-z0-9-]{1,79}" title={t('ui.7d66e31f17f6')} placeholder={t('ui.ff8e9e47329b')} required maxLength={80} /></label>
                 <label><span>{t('ui.0918b4ba9268')}</span><input value={form.name} onChange={event => set('name', event.target.value)} placeholder={t('ui.b8f7df2d7dc6')} maxLength={120} required /></label>
                 <label><span>{t('ui.7b1487ed07ac')}</span><input value={form.androidVersion} onChange={event => set('androidVersion', event.target.value)} placeholder={t('ui.e629fa6598d7')} maxLength={80} required /></label>
                 <ProfileImageField value={form.image} onChange={image => set('image', image)} disabled={busy} />
               </div>
-            </section>
-            <section className="profile-editor-section profile-editor-wide" aria-labelledby="profile-metadata-heading">
-              <h3 id="profile-metadata-heading">{t('ui.3917a8f58dc9')}</h3>
+            </SettingsSection>
+            <SettingsSection className="profile-editor-section profile-editor-wide" level="h3" headingId="profile-metadata-heading" title={t('ui.3917a8f58dc9')}>
               <p className="profile-field-note">{t('ui.9e8de64b0a17')}</p>
               <div className="profile-editor-fields">
                 <label><span>{t('ui.47ea712ddb7d')}</span><select value={form.deviceType ?? ''} onChange={event => set('deviceType', (event.target.value || null) as ProfileInput['deviceType'])}><option value="">{t('ui.0d836c1579f1')}</option><option value="mobile">{t('ui.497d356b21d3')}</option><option value="tv">{t('ui.ca62d5e073f5')}</option><option value="wear">{t('ui.59b4ce924fd2')}</option><option value="automotive">{t('ui.08b53c0255f3')}</option><option value="desktop">{t('ui.9bd88f2485ac')}</option></select></label>
@@ -86,9 +87,8 @@ export function ProfileModal({ current, onClose, onSaved }: { current: Profile |
                 <label><span>{t('ui.805268e3ed0d')}</span><input value={form.deviceModel ?? ''} onChange={event => set('deviceModel', event.target.value || null)} placeholder={t('ui.e895fb5ecd06')} maxLength={120} /></label>
                 <label><span>{t('ui.acaeee85a7ad')}</span><input value={form.resolution ?? ''} onChange={event => set('resolution', event.target.value || null)} placeholder={t('ui.149bfb4575f3')} maxLength={20} pattern={/[1-9][0-9]{1,4}\s*[xх×]\s*[1-9][0-9]{1,4}/.source} /></label>
               </div>
-            </section>
-            <section className="profile-editor-section" aria-labelledby="profile-resources-heading">
-              <h3 id="profile-resources-heading">{t('ui.8c11295d2221')}</h3>
+            </SettingsSection>
+            <SettingsSection className="profile-editor-section" level="h3" headingId="profile-resources-heading" title={t('ui.8c11295d2221')}>
               <div className="profile-editor-fields">
                 <label><span>{t('ui.8ae6d0b53b58')}</span><input type="number" min={1} max={16} value={form.cpu} onChange={event => set('cpu', Number(event.target.value))} required /></label>
                 <label><span>{t('ui.01e4c4609286')}</span><input type="number" min={1024} max={65536} step={256} value={form.memoryMb} onChange={event => set('memoryMb', Number(event.target.value))} required /></label>
@@ -97,9 +97,8 @@ export function ProfileModal({ current, onClose, onSaved }: { current: Profile |
               </div>
               <p className="profile-field-note" id="profile-memory-help">{t('ui.518763865297')}</p>
               <p className="profile-field-note" id="profile-guest-help">{t('ui.d86e072a540c')}</p>
-            </section>
-            <section className="profile-editor-section" aria-labelledby="profile-storage-heading">
-              <h3 id="profile-storage-heading">{t('ui.f7a4aaf1ce76')}</h3>
+            </SettingsSection>
+            <SettingsSection className="profile-editor-section" level="h3" headingId="profile-storage-heading" title={t('ui.f7a4aaf1ce76')}>
               <div className="profile-editor-fields">
                 <label><span>{t('ui.5e8ae340a38a')}</span><input type="number" min={2} max={128} value={form.diskGb} onChange={event => set('diskGb', Number(event.target.value))} required /></label>
                 <label><span>{t('ui.ab7ef3761363')}</span><input type="number" min={form.diskGb} max={128} value={form.diskMaxGb ?? ''} onChange={event => set('diskMaxGb', event.target.value === '' ? null : Number(event.target.value))} placeholder={t('ui.f83b6f5721e6')}/></label>
@@ -107,19 +106,18 @@ export function ProfileModal({ current, onClose, onSaved }: { current: Profile |
                 <label><span>{t('ui.ac2150efbdb9')}</span><input type="number" min={1} max={32} value={form.sdcardMaxGb ?? ''} onChange={event => set('sdcardMaxGb', event.target.value === '' ? null : Number(event.target.value))} placeholder={t('ui.f83b6f5721e6')}/></label>
               </div>
               <p className="profile-field-note">{t('ui.e86b529dd160')}</p>
-            </section>
-            <section className="profile-editor-section profile-editor-wide" aria-labelledby="profile-launch-heading">
-              <h3 id="profile-launch-heading">{t('ui.f7ffa59af6d1')}</h3>
+            </SettingsSection>
+            <SettingsSection className="profile-editor-section profile-editor-wide" level="h3" headingId="profile-launch-heading" title={t('ui.f7ffa59af6d1')}>
               <label className="profile-launch-field"><span>{t('ui.713dd518ab73')}</span><select aria-label={t('ui.713dd518ab73')} value={form.allowLaunchOverrides == null ? 'inherit' : form.allowLaunchOverrides ? 'allow' : 'deny'} disabled={busy} onChange={event => set('allowLaunchOverrides', event.target.value === 'inherit' ? null : event.target.value === 'allow')}><option value="inherit">{t('ui.1e85e5403a99')}</option><option value="allow">{t('ui.95cac9297773')}</option><option value="deny">{t('ui.966bbe76afb6')}</option></select></label>
               <p className="profile-field-note">{t('ui.7248a2222405')}</p>
               <ProfileNetworkField value={form.defaultNetwork ?? current?.defaultNetwork ?? 'direct'} onChange={value => set('defaultNetwork', value)} />
               <label className="profile-launch-field"><span>{t('ui.6945fd170daa')}</span><textarea value={form.emulatorParams} onChange={event => set('emulatorParams', event.target.value)} placeholder={t('ui.9ff835086160')} maxLength={500} rows={2} aria-describedby="profile-params-help" /></label>
               <p className="profile-field-note" id="profile-params-help">{t('ui.4171c94201ad')}</p>
-              <label className="profile-launch-field"><span>{t('ui.a60003e96650')}</span><textarea value={envText} onChange={event => setEnvText(event.target.value)} placeholder={t('ui.040ff82edb88')} rows={3} spellCheck={false} aria-describedby="profile-env-help" /></label>
+              <label className="profile-launch-field"><span>{t('ui.a60003e96650')}</span><textarea ref={envField} value={envText} onChange={event => setEnvText(event.target.value)} placeholder={t('ui.040ff82edb88')} rows={3} spellCheck={false} aria-describedby="profile-env-help" /></label>
               <p className="profile-field-note" id="profile-env-help">{t('ui.32e9a9b3573f')}</p>
-              <label className="profile-launch-field"><span>{t('ui.99c5cabe9e0b')}</span><textarea value={optionsText} onChange={event => setOptionsText(event.target.value)} placeholder={examples.dockerOptions} rows={5} spellCheck={false} aria-describedby="profile-docker-help" /></label>
+              <label className="profile-launch-field"><span>{t('ui.99c5cabe9e0b')}</span><textarea ref={optionsField} value={optionsText} onChange={event => setOptionsText(event.target.value)} placeholder={examples.dockerOptions} rows={5} spellCheck={false} aria-describedby="profile-docker-help" /></label>
               <p className="profile-field-note" id="profile-docker-help">{t('ui.2ec092b8c14b')}</p>
-            </section>
+            </SettingsSection>
           </fieldset>
         </div>
         <footer className="profile-editor-footer">
