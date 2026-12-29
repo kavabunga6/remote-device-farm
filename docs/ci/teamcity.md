@@ -1,28 +1,28 @@
-# TeamCity build runner
+# Шаг сборки TeamCity
 
-[CI integrations](README.md) · [Worker requirements](native-packages.md)
+[Интеграции](README.md) · [Требования к машине CI](native-packages.md) · [Версии](compatibility.md)
 
-The installable plugin adds a **Remote Device Farm** build step. Its server part provides configuration and validation; the agent part bundles the CLI, runs tests and retries cleanup after process termination. JUnit and run artifacts are published through TeamCity service messages.
+Плагин добавляет шаг **Remote Device Farm**. Серверная часть показывает настройки и проверяет параметры. Агент получает встроенный CLI, запускает тесты и повторяет очистку после завершения процесса. Отчёты JUnit и файлы запуска публикуются через служебные сообщения TeamCity.
 
-## Build and install
+## 1. Собрать и установить
 
-Requires JDK 17 and TeamCity 2024.12 or newer:
+Для сборки нужен JDK 17. Целевая версия TeamCity — 2024.12 или новее.
 
 ```bash
 integrations/gradle/gradlew -p integrations/teamcity check assemble
 ```
 
-Install `integrations/teamcity/build/distributions/remote-device-farm-teamcity-0.1.0.zip` in **Administration → Plugins**. Apply the plugin/restart procedure required by the TeamCity installation and allow agents to receive the agent plugin. The ZIP is also produced by the repository's CI package job.
+Загрузите `integrations/teamcity/build/distributions/remote-device-farm-teamcity-0.1.0.zip` в **Administration → Plugins**. Примените плагин по правилам вашей установки и перезапустите TeamCity, если это требуется. Дождитесь передачи агентской части на узлы сборки. ZIP также доступен в артефактах CI репозитория.
 
-## Configure a build
+## 2. Настроить сборку
 
-1. Select a Linux agent with the [required tools](native-packages.md).
-2. Add `env.RDF_TOKEN` as a **Password** parameter. The runner stores the variable's name, not its token value.
-3. Provision the matching private ADB key and optional TLS certificate as protected agent files.
-4. Add **Remote Device Farm** and set the HTTPS URL, profile, public key UUID and private key file path.
-5. Set `prepareScript=ci/build.sh` and `testScript=ci/android-tests.sh`. Customize the JUnit glob for the project.
+1. Выберите Linux-агент с [необходимыми инструментами](native-packages.md).
+2. Добавьте `env.RDF_TOKEN` как параметр типа **Password**. В настройках шага хранится только имя переменной.
+3. Подготовьте соответствующий закрытый ключ ADB и, если нужно, сертификат TLS в защищённых файлах агента.
+4. Добавьте шаг **Remote Device Farm**. Укажите адрес HTTPS, профиль, UUID открытого ключа и путь к закрытому ключу.
+5. Задайте `prepareScript=ci/build.sh` и `testScript=ci/android-tests.sh`. Настройте шаблон пути к отчётам JUnit.
 
-Kotlin DSL can use the registered runner type:
+Для конфигурации через Kotlin DSL используйте зарегистрированный тип шага.
 
 ```kotlin
 steps {
@@ -40,8 +40,10 @@ steps {
 }
 ```
 
-The form uses standard TeamCity controls with English/Russian labels. Cancellation requests termination of the owned process tree, followed by bounded recovery. An interrupted build remains interrupted; cleanup failure cannot produce a successful step.
+## 3. Проверить результат
 
-**Verification:** compiled against the official TeamCity 2024.12 SDK; configuration, environment, command and interruption contracts tested. Plugin installation, form rendering in TeamCity themes, live JUnit publication, cancellation and agent loss are **Not tested**.
+В форме используются стандартные элементы TeamCity с русскими и английскими подписями. При отмене плагин запрашивает остановку запущенных им процессов и ограниченное по времени восстановление. Отменённая сборка сохраняет этот статус. При ошибке очистки шаг сообщает об ошибке.
 
-The older [Command Line example](../../examples/teamcity/) remains a compatibility example. New configurations should use the build runner.
+Плагин собран с официальным SDK TeamCity 2024.12. Проверены настройки, переменные окружения, команды и обработка прерывания. В своей установке проверьте форму в обеих темах, загрузку JUnit, отмену и потерю агента.
+
+Для совместимости доступен [пример Command Line](../../examples/teamcity/). При настройке новой сборки используйте плагин.

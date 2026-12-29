@@ -1,0 +1,2 @@
+FROM vendor-android:local AS rdf-sdk
+FROM rdf-image-kit:v1

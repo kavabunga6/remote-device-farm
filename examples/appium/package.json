@@ -14,13 +14,13 @@
     "build:driver": "node build-driver.mjs"
   },
   "devDependencies": {
-    "appium": "3.8.0",
+    "appium": "3.9.1",
     "appium-uiautomator2-driver": "https://codeload.github.com/appium/appium-uiautomator2-driver/tar.gz/7a54db007aa8a44f5df21cd0b52afc13c0d277ae",
     "typescript": "5.9.3",
-    "@appium/tsconfig": "1.2.0",
-    "@types/node": "24.19.0",
-    "@types/portscanner": "2.1.1",
-    "@types/semver": "7.7.1",
+    "@appium/tsconfig": "1.2.1",
+    "@types/node": "24.19.5",
+    "@types/portscanner": "2.1.4",
+    "@types/semver": "7.8.0",
     "@types/ws": "8.18.2",
     "@types/unzipper": "0.10.11"
   },

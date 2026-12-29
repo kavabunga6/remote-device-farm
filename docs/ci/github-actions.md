@@ -1,12 +1,12 @@
 # GitHub Actions
 
-[CI integrations](README.md) · [Worker requirements](native-packages.md)
+[Интеграции](README.md) · [Требования к машине CI](native-packages.md) · [Версии](compatibility.md)
 
-The repository root is a JavaScript Action. It bundles the shared lifecycle scripts and records the run directory before allocating a device. Its `post` hook runs with `always()` and retries pending release.
+Корень репозитория содержит JavaScript Action с общими скриптами. До запроса устройства действие запоминает каталог запуска. Завершающий обработчик `post` выполняется с условием `always()` и повторяет незавершённое освобождение устройства.
 
-## Workflow
+## 1. Настроить workflow
 
-Use a prepared Linux runner with an isolated ADB environment. Store the API token as `RDF_TOKEN` and provide the matching private key as a protected file. The example assumes `/run/ci-secrets/adbkey` was provisioned outside the repository.
+Используйте Linux runner с изолированной средой ADB. Сохраните API-токен в `RDF_TOKEN` и подготовьте соответствующий закрытый ключ в защищённом файле. В примере файл `/run/ci-secrets/adbkey` создан за пределами репозитория.
 
 ```yaml
 name: Android tests
@@ -39,8 +39,12 @@ jobs:
           retention-days: 7
 ```
 
-Pin the Action to a reviewed full commit SHA. Hosted runners also need Android tools, private-key provisioning and a job-owned ADB home. Configure cancellation grace and artifact access for application data.
+Закрепите Action по полному SHA проверенного коммита. На облачном runner также потребуются инструменты Android, доставка закрытого ключа и домашний каталог ADB для конкретного задания. Предусмотрите время для завершения после отмены и ограничьте доступ к результатам тестов.
 
-The `artifacts-directory` output identifies the UUID run directory. Upload the parent directory with `always()`; this preserves pending recovery evidence even when tests fail. JUnit XML is included as an artifact; a separate test-report renderer can be configured by the application.
+## 2. Получить результаты
 
-**Verification:** native entry points, input/state/output mapping, CLI execution, failures and post recovery tested locally with modeled API/ADB. A live workflow using the Action and cancellation on a GitHub runner are **Not tested**.
+Выходной параметр `artifacts-directory` указывает на каталог запуска с UUID. Загружайте родительский каталог с условием `always()`. Это сохранит сведения для восстановления при ошибке тестов. JUnit XML входит в артефакты. Для отображения отчёта установите подходящий обработчик в проекте приложения.
+
+## 3. Проверить отмену
+
+Локально на имитации API и ADB проверены обработчики, передача параметров, сохранение состояния, команды CLI, ошибки и повторное освобождение в `post`. Запуск и отмену на настоящем GitHub runner проверьте в отдельном workflow.

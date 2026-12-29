@@ -29,7 +29,7 @@ int main(void) {
     assert(!modem_lookup(NULL, "5555", &hints));
     assert(!modem_lookup("::1", NULL, &hints));
     assert(!modem_lookup("::1", "5555", NULL));
-    const char *names[] = {"localhost", "::", "::2", "127.0.0.1", "::ffff:127.0.0.1", "10.0.0.1", "not-a-host"};
+    const char *names[] = {"localhost", "::", "::2", "127.0.0.1", "::ffff:127.0.0.1", "192.0.2.1", "not-a-host"};
     for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i)
         assert(!modem_lookup(names[i], "23000", &hints));
     const char *bad[] = {"", "-1", " 80", "1a", "+12", "000001", "0", "99999", "http"};

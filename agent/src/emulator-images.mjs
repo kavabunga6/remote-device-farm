@@ -5,8 +5,9 @@ import { redactDiagnostic } from './session-diagnostics.mjs';
 import { tarArchive } from './tar-archive.mjs';
 import { BoundedImageBuilder } from './bounded-image-builder.mjs';
 export { tarArchive } from './tar-archive.mjs';
-import { createHash, randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { readImageContext } from './emulator-image-context.mjs';
+export { CONTEXT_FILES, readImageContext } from './emulator-image-context.mjs';
 import { buildManifest, imageTag, parseSdkList, selectEntries, parsePackage } from './emulator-catalog.mjs';
 import { registryAuthHeader } from './docker.mjs';
 import { ImageJobStore } from './emulator-image-job-store.mjs';
@@ -19,22 +20,6 @@ import { emulatorPushDigest } from './emulator-push-digest.mjs';
 export const CONTRACT_LABEL = 'remote-device-farm.contract';
 export const SYSTEM_IMAGE_LABEL = 'remote-device-farm.system-image';
 
-export const CONTEXT_FILES = [
-  ['Dockerfile', 0o644], ['rdf-emulator.sh', 0o755], ['rdf-persistent-avd.sh', 0o644],
-  ['rdf-snapshots.sh', 0o644], ['adb-auth-gate.sh', 0o755], ['secure-ramdisk.py', 0o644],
-  ['ramdisk.py', 0o644], ['xorg.conf', 0o644], ['proxy-env.sh', 0o644],
-  ['sdk-proxy.py', 0o644], ['apt-proxy.sh', 0o755],
-  ['rdf-video.sh', 0o644], ['modem-loopback.c', 0o644], ['test-modem-loopback.c', 0o644],
-  ['qemu-process.h', 0o644], ['x11-threads.c', 0o644],
-  ['vp9-parser.c', 0o644], ['test-vp9-parser.c', 0o644], ['build-vp9.sh', 0o644],
-];
-
-export async function readImageContext(contextDir = new URL('../emulator-image/', import.meta.url)) {
-  const files = await Promise.all(CONTEXT_FILES.map(async ([name, mode]) => ({ name, mode, data: Buffer.from((await readFile(new URL(name, contextDir), 'utf8')).replace(/\r\n/g, '\n')) })));
-  const hash = createHash('sha256');
-  for (const file of files) hash.update(file.name).update('\0').update(file.data);
-  return { tar: tarArchive(files), hash: hash.digest('hex').slice(0, 12) };
-}
 const CATALOG_TTL_MS = 60 * 60_000;
 const BUILD_TIMEOUT_MS = 2 * 60 * 60_000;
 const MAX_JOBS = 50;

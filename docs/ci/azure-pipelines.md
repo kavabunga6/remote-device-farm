@@ -1,21 +1,21 @@
-# Azure Pipelines task
+# Задача Azure Pipelines
 
-[CI integrations](README.md) · [Worker requirements](native-packages.md)
+[Интеграции](README.md) · [Требования к машине CI](native-packages.md) · [Версии](compatibility.md)
 
-The extension supplies `RemoteDeviceFarm@0` with a Node.js 24 handler and post-job recovery. The VSIX contains the runtime; the task does not download scripts during a build.
+Расширение добавляет задачу `RemoteDeviceFarm@0` с обработчиком на Node.js 24 и восстановлением после задания. Скрипты уже упакованы в VSIX. Во время сборки задачи скачивать их отдельно не требуется.
 
-## Package and install
+## 1. Собрать и установить расширение
 
 ```bash
 npm ci --prefix integrations/azure-pipelines --ignore-scripts
 RDF_AZURE_PUBLISHER=your-publisher node scripts/package-native-ci.mjs azure
 ```
 
-The VSIX is written to `integrations/azure-pipelines/build/distributions/`. Use an organization-owned publisher and upload/install the extension through the organization's extension management process. The default publisher name is a packaging placeholder. No Marketplace listing is published.
+Найдите VSIX в `integrations/azure-pipelines/build/distributions/`. Перед установкой укажите издателя вашей организации вместо значения из примера. Загрузите пакет через управление расширениями организации. Публичной публикации в Marketplace нет.
 
-## Pipeline
+## 2. Подключить к конвейеру
 
-Use Azure agent 4.265.1+ on a Linux worker with Android tools and a pre-initialized, job-owned ADB home. Store the token as a secret pipeline variable; use **Secure Files** for the private key and optional trusted TLS bundle.
+Используйте Linux-агент Azure от 4.265.1. Установите инструменты Android и заранее подготовьте домашний каталог ADB для конкретного задания. Сохраните токен в секретной переменной конвейера. Для закрытого ключа и при необходимости файла доверенных сертификатов используйте **Secure Files**.
 
 ```yaml
 pool:
@@ -54,6 +54,8 @@ jobs:
           artifact: device-results
 ```
 
-The task stores recovery state under a variable keyed by its task instance, so repeated task instances have separate directories. The post-job handler receives the task's secret environment and retries the saved request.
+Если задача повторяется в одном конвейере, каждый экземпляр хранит состояние в своём каталоге. В имени переменной состояния используется ID экземпляра. Завершающий обработчик получает защищённое окружение задачи и повторяет сохранённый запрос освобождения.
 
-**Verification:** VSIX packaging with the official `tfx` tool, self-contained entry points and input/state contracts tested locally. Organization installation, live secret-file lifecycle, JUnit and cancellation are **Not tested**.
+## 3. Проверить результат
+
+Локально проверены упаковка VSIX через официальный `tfx`, автономный запуск обработчиков, параметры и сохранение состояния. В своей организации проверьте установку, выдачу и удаление защищённых файлов, загрузку JUnit и отмену задания.

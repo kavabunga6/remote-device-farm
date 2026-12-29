@@ -72,8 +72,7 @@ RUN --mount=type=bind,from=apt-proxy-files,source=/usr/local/lib/rdf-sdk,target=
     && sh build-vp9.sh --unpack
 
 # ---- Stage 3: runtime. Official emulator/platform-tools, system image and launcher ----
-FROM ${BASE_IMAGE}
-ARG SYSTEM_IMAGE
+FROM ${BASE_IMAGE} AS runtime
 # Libraries the headless emulator links against, socat for the two forwarded ports, Xorg for optional NVIDIA rendering.
 RUN --mount=type=bind,from=apt-proxy-files,source=/usr/local/lib/rdf-sdk,target=/usr/local/lib/rdf-sdk \
     --mount=type=secret,id=rdf_proxy --mount=type=secret,id=rdf_proxy_ca,mode=0444 --mount=type=secret,id=rdf_no_proxy \
@@ -98,19 +97,46 @@ ENV ANDROID_SDK_ROOT=/opt/android \
     HOME=/android-home \
     ANDROID_USER_HOME=/android-home/.android \
     ANDROID_EMULATOR_HOME=/android-home/.android \
-    ANDROID_AVD_HOME=/android-home/avd \
-    RDF_SYSTEM_IMAGE=${SYSTEM_IMAGE}
+    ANDROID_AVD_HOME=/android-home/avd
 
-LABEL remote-device-farm.contract="emulator-v1" \
-      remote-device-farm.persistence="avd-v1" \
-      remote-device-farm.snapshots="avd-snapshots-v1" \
-      remote-device-farm.system-image="${SYSTEM_IMAGE}" \
-      org.opencontainers.image.title="Remote Device Farm Android emulator"
 WORKDIR /android-home
 # Container-network endpoints only: ADB (5555) and emulator gRPC (8554). The farm never publishes host ports.
 EXPOSE 5555 8554
 HEALTHCHECK NONE
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/rdf-emulator"]
+
+# Distribute this target separately. It contains no Android SDK, AVD or
+# driver. A downstream Dockerfile (frontend >= 1.11) supplies the rdf-sdk
+# stage. Do not mark the kit as a runnable device before import succeeds.
+FROM runtime AS image-kit
+RUN --mount=type=bind,from=apt-proxy-files,source=/usr/local/lib/rdf-sdk,target=/usr/local/lib/rdf-sdk \
+    --mount=type=secret,id=rdf_proxy --mount=type=secret,id=rdf_proxy_ca,mode=0444 --mount=type=secret,id=rdf_no_proxy \
+    . /usr/local/lib/rdf-sdk/proxy-env.sh && rdf_apt_get update \
+    && rdf_apt_get install -y --no-install-recommends python3 lz4 \
+    && apt-get clean && rm -rf /var/lib/apt/lists/*
+COPY import-sdk.py ramdisk.py /usr/local/lib/rdf-kit/
+LABEL org.opencontainers.image.title="Remote Device Farm Android image kit"
+ONBUILD ARG SYSTEM_IMAGE
+ONBUILD ARG RDF_SDK_ROOT=/opt/android
+ONBUILD RUN --network=none --mount=type=bind,from=rdf-sdk,target=/mnt/rdf-source \
+    python3 -IB /usr/local/lib/rdf-kit/import-sdk.py \
+    && /usr/local/bin/rdf-emulator --check-image
+ONBUILD ENV RDF_SYSTEM_IMAGE=${SYSTEM_IMAGE}
+ONBUILD LABEL remote-device-farm.contract="emulator-v1" \
+      remote-device-farm.persistence="avd-v1" \
+      remote-device-farm.snapshots="avd-snapshots-v1" \
+      remote-device-farm.system-image="${SYSTEM_IMAGE}" \
+      org.opencontainers.image.title="Remote Device Farm Android emulator"
+
+# Default catalog build never inherits importer tools or ONBUILD triggers.
+FROM runtime AS emulator
+ARG SYSTEM_IMAGE
+ENV RDF_SYSTEM_IMAGE=${SYSTEM_IMAGE}
+LABEL remote-device-farm.contract="emulator-v1" \
+      remote-device-farm.persistence="avd-v1" \
+      remote-device-farm.snapshots="avd-snapshots-v1" \
+      remote-device-farm.system-image="${SYSTEM_IMAGE}" \
+      org.opencontainers.image.title="Remote Device Farm Android emulator"
 
 # Keep the largest layers last. Classic Engine builds otherwise create/commit
 # intermediate containers with the entire SDK rootfs for every remaining step.

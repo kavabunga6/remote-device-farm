@@ -1,21 +1,21 @@
-# Installing APK sets
+# Как установить приложение из нескольких APK
 
-The application library accepts:
+Сначала выберите формат загрузки. Если для разных устройств нужны разные части приложения, удобнее подготовить набор с помощью bundletool.
 
-| Format | Installation |
+| Формат | Что попадёт на устройство |
 | --- | --- |
-| .apk | One signed APK |
-| .apks | A bundletool APK set; matching parts are selected for the device |
-| .zip | A flat archive containing a base APK and its configuration or feature splits for one device configuration |
+| `.apk` | Один подписанный APK |
+| `.apks` | Из набора bundletool агент выберет части, подходящие текущему устройству |
+| `.zip` | Все части из архива без вложенных папок. В нём должны быть базовый APK и нужные модули для одной конфигурации устройства |
 
-Upload the file in **Apps**, then install it into a running session. The existing application storage quotas and ownership rules apply. URL installation also supports .apks and .zip when the URL path has the corresponding extension. URLs without an extension retain single-APK behavior.
+Откройте **Приложения**, загрузите файл в библиотеку и выберите установку в запущенной сессии. Действуют обычные квоты и права владельца. При установке по ссылке ферма распознаёт `.apks` и `.zip` по расширению в пути URL. Если расширения нет, она ожидает один APK.
 
-For a bundletool set, the agent reads the device's SDK level, ABI list, display density and locales. The pinned bundletool selects compatible parts before Android installs them. The standard agent image includes Java 17 and bundletool 1.18.3, downloaded at image build time with a fixed SHA256.
+Для набора `.apks` агент запрашивает у Android уровень SDK, поддерживаемые ABI, плотность экрана и языки. Затем bundletool подбирает части и передаёт их Android для совместной установки. В стандартном образе агента уже есть Java 17 и bundletool 1.18.3. При сборке агент проверяет SHA256 загруженного файла.
 
-A flat ZIP does not contain bundletool targeting metadata: prepare its parts for one device configuration. All APKs must belong to the same application and compatible version and signing identity. Android validates the installation together. The service does not re-sign packages or remove application data to bypass a signature mismatch.
+В обычном ZIP нет сведений, по которым bundletool мог бы подобрать файлы. Подготовьте APK для одной конфигурации и проверьте, что у них одно имя пакета, совместимые версии и одна подпись. Android проверит весь набор при установке. Если подпись не совпадёт, ферма сохранит данные приложения и сообщит об ошибке. Она не переподписывает пакеты.
 
-Archives are checked before extraction: paths, duplicate names, compression, sizes and CRC. ZIP64, encrypted archives and symbolic links are rejected. Limits are 2048 archive entries, 1000 APKs in an .apks set, 100 APKs in a flat ZIP, 256 MiB per expanded entry and 1 GiB total expanded data. At most 100 selected APKs are installed together. Storage upload limits may be lower.
+Перед распаковкой ферма проверяет пути, повторяющиеся имена, сжатие, размеры и CRC. ZIP64, зашифрованные архивы и символические ссылки не поддерживаются. В архиве допустимо до 2048 записей, до 1000 APK в `.apks` и до 100 в обычном ZIP. После распаковки каждый файл должен занимать не более 256 МиБ, а все файлы вместе до 1 ГиБ. За одну установку Android получает максимум 100 APK. Квота загрузки в библиотеку может быть меньше.
 
-AAB, XAPK, APKM, OBB expansion files and Play Asset Delivery installation are not supported by this workflow. Rebuild an appropriate .apks set from the original signed build when a device has no matching configuration.
+Установку AAB, XAPK, APKM, дополнений OBB и Play Asset Delivery этот способ не поддерживает. Если для устройства не нашлось подходящих частей, пересоберите `.apks` из исходной подписанной сборки с нужной конфигурацией.
 
-The existing APIs remain unchanged: POST /api/apps uploads a package and POST /api/sessions/{id}/apps/install installs the caller's stored app. Binary storage paths are internal identifiers and do not determine the uploaded format.
+В API загрузите файл через `POST /api/apps`, а затем вызовите `POST /api/sessions/{id}/apps/install` для приложения из своей библиотеки. Внутренний путь к файлу в хранилище не влияет на определение формата.

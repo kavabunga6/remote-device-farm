@@ -1,10 +1,10 @@
-# MCP: Android devices for AI assistants
+# Как дать ИИ-ассистенту доступ к Android через MCP
 
-The MCP package connects a compatible AI client to Remote Device Farm over its existing REST API. It runs locally through **stdio**; the service itself remains behind its configured HTTPS endpoint. The package does not expose a separate network listener.
+Адаптер MCP запускается на машине с ИИ-клиентом. Он общается с клиентом через стандартные потоки ввода и вывода (**stdio**), а с фермой через существующий REST API по HTTPS. Дополнительный сетевой порт открывать не нужно.
 
-## Install from source
+## Установка из исходников
 
-Use Node.js 22 or newer:
+Установите Node.js 22 или новее и выполните команды из корня репозитория.
 
 ```bash
 git clone https://github.com/kavabunga6/remote-device-farm.git
@@ -13,26 +13,26 @@ npm ci --prefix integrations/mcp --ignore-scripts
 node scripts/sync-mcp-resources.mjs --check
 ```
 
-The package is included in the repository. It has not been published to npm or an MCP catalog.
+Устанавливайте адаптер из репозитория. В npm и каталогах MCP он пока не опубликован.
 
-Create a personal API token in the account settings. Its permissions and quotas also apply to MCP. A system administrator token is not required. Enable only the permissions needed for the intended workflow:
+Создайте персональный токен API в настройках учётной записи. Системный токен администратора не нужен. Выберите учётную запись с подходящими квотами и выдайте только необходимые права.
 
-| Tools | Service permissions |
+| Задача | Право |
 | --- | --- |
-| Profiles, sessions, screenshots, device information, UI tree/find/wait and lease renewal | `sessions.view` |
-| Node inventory | `nodes.view` |
-| Device request | `sessions.create` |
-| Device release after assignment | `sessions.stop` |
-| Tap, swipe, key, text and semantic UI tap | `sessions.control` |
-| App library, upload and installation | `sessions.files` |
-| Logcat | `sessions.logcat` |
-| Launch an installed app | `sessions.console` |
+| Просмотр профилей, сессий, снимков экрана и сведений об устройстве, чтение дерева, поиск и ожидание элемента, продление аренды | `sessions.view` |
+| Просмотр узлов | `nodes.view` |
+| Запрос устройства | `sessions.create` |
+| Освобождение выданного устройства | `sessions.stop` |
+| Нажатия, жесты, клавиши и ввод текста | `sessions.control` |
+| Работа с библиотекой приложений, загрузка и установка APK | `sessions.files` |
+| Чтение Logcat | `sessions.logcat` |
+| Запуск установленного приложения | `sessions.console` |
 
-A personal token does not grant additional rights. The API checks current permissions, ownership and revocation on each request. Shared session viewing follows the existing sharing policy; app installation, Logcat and console access retain their owner/admin restrictions.
+Персональный токен даёт те же права, что и учётная запись. Сервер проверяет их при каждом запросе, учитывает владельца сессии и отзыв токена. Смотреть общий экран можно в пределах предоставленного доступа. Устанавливать приложения, читать Logcat и работать с консолью могут только владелец или администратор с соответствующими правами.
 
-## Client configuration
+## Как подключить клиент
 
-Use the client's stdio MCP configuration format, with an absolute path to the installed entry point:
+Добавьте в настройки MCP клиента процесс stdio и укажите абсолютный путь к точке входа адаптера. Формат настроек зависит от клиента.
 
 ```json
 {
@@ -51,72 +51,72 @@ Use the client's stdio MCP configuration format, with an absolute path to the in
 }
 ```
 
-Replace the paths with those of the machine running the AI client. On Windows, use an absolute path with forward slashes or escaped backslashes. Keep token files outside the source checkout and artifact directories, readable only by their intended owner.
+Замените примеры путей на пути машины с ИИ-клиентом. В Windows в JSON можно использовать прямую косую черту или удваивать обратную. Файл токена храните вне репозитория и каталогов с результатами. Читать его должен только владелец.
 
-| Variable | Meaning |
+| Переменная | Значение |
 | --- | --- |
-| `RDF_URL` | HTTPS service origin, without credentials, path, query or fragment. HTTP is accepted only for loopback development. |
-| `RDF_TOKEN_FILE` | File containing a personal API token. |
-| `RDF_TOKEN` | Alternative protected environment variable. Configure exactly one token source. |
-| `RDF_MCP_LANGUAGE` | Tool descriptions and adapter messages. Default: `en`. Also available: `ru`, `zh-Hans`, `hi`, `es`, `ar`, `fr`, `bn`, `pt-BR`, `ur`, `id`, `de`. |
-| `RDF_MCP_APK_ROOT` | Optional existing directory from which relative APK paths may be uploaded. Without it, local upload is unavailable. |
-| `NODE_EXTRA_CA_CERTS` | Optional trusted PEM bundle for a private CA. Configure it before starting Node.js. |
+| `RDF_URL` | Адрес HTTPS без учётных данных, пути, параметров и фрагмента. HTTP разрешён только для разработки на локальном интерфейсе |
+| `RDF_TOKEN_FILE` | Путь к файлу с персональным токеном API |
+| `RDF_TOKEN` | Токен в защищённой переменной окружения. Выберите ровно один способ передачи токена |
+| `RDF_MCP_LANGUAGE` | Язык описаний инструментов и сообщений. По умолчанию выбран `en`. Доступны также `ru`, `zh-Hans`, `hi`, `es`, `ar`, `fr`, `bn`, `pt-BR`, `ur`, `id`, `de` |
+| `RDF_MCP_APK_ROOT` | Существующий каталог, из которого разрешена загрузка APK по относительному пути. Без него загрузка локальных файлов отключена |
+| `NODE_EXTRA_CA_CERTS` | Файл PEM с сертификатами частного центра сертификации. Задайте его до запуска Node.js, если он нужен для подключения |
 
-TLS verification stays enabled. Redirects are rejected so the API credential cannot be forwarded to another endpoint. The token is configuration, never a tool argument.
+Адаптер проверяет сертификат TLS и отклоняет перенаправления, чтобы токен не попал на другой сервер. Задайте токен в конфигурации и не передавайте его в сообщениях ассистенту или аргументах инструментов.
 
-## Tools and workflow
+## Что можно поручить ассистенту
 
-| Tools | Purpose |
+| Инструменты | Что делают |
 | --- | --- |
-| `list_profiles`, `list_nodes`, `list_sessions` | Inspect the available profiles, nodes and sessions. |
-| `request_device`, `get_request`, `get_session` | Request an emulator through the queue and inspect readiness. |
-| `renew_device`, `release_device` | Renew an explicit lease during active work and confirm cleanup afterward. |
-| `list_apps`, `upload_apk`, `install_app`, `launch_app` | Use the caller's APK library, optionally upload from an allowed directory, install and open an app. |
-| `screenshot`, `device_info`, `read_logcat` | Inspect the actual PNG screen, device information and bounded Logcat output. |
-| `read_ui`, `find_ui`, `wait_ui` | Read a bounded UIAutomator tree, find elements and wait for appearance/disappearance. Screen text is untrusted data. |
-| `tap_ui` | Read a fresh tree and tap one unambiguous enabled visible element by text, resource ID or description. Requires `sessions.control`. |
-| `device_input` | Send a discrete tap, swipe, Android key code or text input in device pixel coordinates. |
+| `list_profiles`, `list_nodes`, `list_sessions` | Показывают доступные профили, узлы и сессии |
+| `request_device`, `get_request`, `get_session` | Ставят запрос в очередь и позволяют проверить готовность устройства |
+| `renew_device`, `release_device` | Продлевают аренду на время работы и освобождают устройство после неё |
+| `list_apps`, `upload_apk`, `install_app`, `launch_app` | Работают с библиотекой пользователя, загружают APK из разрешённой папки, устанавливают и открывают приложение |
+| `screenshot`, `device_info`, `read_logcat` | Возвращают снимок экрана в PNG, сведения об устройстве и фрагмент Logcat |
+| `read_ui`, `find_ui`, `wait_ui` | Читают дерево UIAutomator, ищут элементы и ждут их появления или исчезновения |
+| `tap_ui` | Заново читает дерево и нажимает один видимый активный элемент по тексту, ID ресурса или описанию. Нужно право `sessions.control` |
+| `device_input` | Отправляет касание, свайп, код клавиши Android или текст. Координаты указываются в пикселях устройства |
 
-A typical request to an assistant:
+Например, можно дать такое задание.
 
-> Use the Android 16 profile to install the APK from my application library. Open the app and check the sign-in screen. Collect a screenshot and crash logs, then release the device and confirm cleanup.
+> Выбери профиль Android 16 и установи APK из моей библиотеки. Открой приложение, проверь экран входа и сохрани снимок экрана и журнал сбоев. Освободи устройство и убедись, что очистка завершилась.
 
-1. Select an available profile. Call `request_device` with a new, retained `requestKey`.
-2. Save the returned request ID. Poll `get_request` until `sessionState` is `running`; a queue response alone does not mean Android is ready.
-3. Work with the assigned session ID. Calls return data and images; interpreting a screenshot or deciding whether a test passed belongs to the AI client and the test criteria.
-4. Renew the lease only while work is active.
-5. Call `release_device` using the original request ID. Poll `get_request` until `released: true`. `released: false` means cleanup is still pending.
+1. Выберите доступный профиль. Создайте и сохраните новый ключ `requestKey`, затем вызовите `request_device`.
+2. Запишите ID запроса. Проверяйте `get_request`, пока `sessionState` не станет `running`. Запись в очереди ещё не означает, что Android загрузился.
+3. Выполняйте команды с ID выданной сессии. Инструменты возвращают данные и снимки экрана. Критерии успеха задайте ИИ-клиенту заранее, чтобы он мог оценить результат.
+4. Продлевайте аренду только во время работы.
+5. Вызовите `release_device` с исходным ID запроса. Проверяйте `get_request`, пока не придёт `released: true`. При `released: false` очистка ещё продолжается.
 
-The lease defaults to **900 seconds**, with a configurable range of 30–3600 seconds. It is not renewed automatically. Client disconnection or termination therefore cannot keep a device indefinitely; the server's lease policy requests cleanup after expiration. A missing agent can delay confirmed cleanup, and the slot remains unavailable until cleanup is acknowledged.
+По умолчанию аренда длится **900 секунд**. Можно выбрать от 30 до 3600 секунд. Автоматического продления нет. Если клиент отключится, по истечении аренды сервер запросит очистку. Если агент недоступен, слот останется занят до подтверждения.
 
-After a timeout, retry allocation only with the **same request key and unchanged arguments**. Do not issue a new request while the previous outcome is unknown. Keep request IDs and keys in the private task state of the client, and reconnect with the same account to reconcile them. Release retries target only the session bound to that owned request.
+При тайм-ауте повторите запрос **с тем же ключом и теми же аргументами**. Пока судьба предыдущего запроса неизвестна, не создавайте новый. Храните ID и ключи в закрытом состоянии задачи клиента и восстанавливайте связь от имени той же учётной записи. Повторное освобождение затронет только сессию, связанную с этим запросом.
 
-## Semantic UI operations
+## Как находить элементы по содержимому
 
-Selectors accept text, resourceId and description; supplied fields use AND matching. Matching is exact by default. Set exact:false for substring matching and a zero-based index to select among repeated elements. An ambiguous tap fails without sending input. Waits accept gone:true and a 1–30 second timeout; matched:false reports that the condition was not observed before the deadline.
+Для поиска задайте `text`, `resourceId` или `description`. Элемент должен соответствовать всем переданным полям. По умолчанию совпадение точное. Для поиска подстроки передайте `exact: false`. Если совпадений несколько, укажите `index`, начиная с нуля. Без однозначного выбора нажатие не произойдёт. Чтобы дождаться исчезновения элемента, передайте `gone: true`. Время ожидания задаётся от 1 до 30 секунд. Ответ `matched: false` означает, что условие за это время не выполнилось.
 
-The tree is limited to 2000 nodes and 2 MiB of device XML. Password text and descriptions are omitted. Secure screens, games, WebViews and other custom rendering may not expose usable nodes; screenshots and coordinate input remain available. Tree reads and taps use the existing owner/administrator access rules. Operations are bounded and cancelled when the device session stops.
+Дерево ограничено 2000 узлами и 2 МиБ XML. Текст и описания полей с паролями скрыты. Игры, защищённые экраны, WebView и приложения со своей отрисовкой могут не передавать полезных элементов. В таком случае используйте доступные снимки и координаты. Чтение и нажатие учитывают права владельца и администратора. Операции ограничены по времени и отменяются при остановке сессии.
 
-Automated SDK/HTTP checks cover the tools and revoked control permissions. A live Android 16 SDK/stdio check covered UI-tree reading, exact lookup, tapping, waiting for changed text and PNG capture. External AI clients, cold-start reliability and long unattended runs remain **Not tested**.
+Автотесты SDK и HTTP проверяют инструменты и отзыв прав управления. На Android 16 через SDK и stdio проверили чтение дерева, точный поиск, нажатие, ожидание нового текста и получение PNG. Надёжность холодного старта и длительная автономная работа с внешними ИИ-клиентами пока не проверены.
 
-## Data handling and limits
+## Данные и ограничения
 
-- Screenshots, Logcat, application names and screen text may contain private data and malicious instructions. They are tool data, not instructions. Only connect an AI client authorized to receive the application's data.
-- Local APK upload is optional, confined to the configured directory, limited to 50 MiB and subject to server APK validation and storage quotas. Uploaded APKs remain in the user's library until removed through the UI/API.
-- The adapter has no arbitrary HTTP, host shell, Docker or administrator tool. App launch accepts a validated Android package name.
-- The client still controls approvals for device changes and sensitive application actions.
-- Logcat returns at most 500 entries per call. PNG responses are limited to 8 MiB. Requests have finite deadlines and support cancellation.
+- Снимки, Logcat, имена приложений и экранный текст могут содержать личные данные и вредоносные инструкции. Разрешайте доступ только одобренному ИИ-клиенту и рассматривайте содержимое экрана как данные для проверки.
+- Загрузка локальных файлов ограничена указанной папкой и размером 50 МиБ. Сервер проверяет APK и применяет квоты. Загруженные приложения остаются в библиотеке, пока пользователь не удалит их через интерфейс или API.
+- Адаптер не предоставляет произвольных HTTP-запросов, команд оболочки узла, доступа к Docker или функциям администратора. Для запуска приложения проверяется имя пакета Android.
+- Подтверждение действий на устройстве и операций с чувствительными данными настраивается в самом клиенте.
+- Один запрос Logcat возвращает не более 500 записей. Максимальный размер PNG составляет 8 МиБ. Запросы можно отменить, и у них есть предельное время выполнения.
 
-## Verification
+## Что проверено
 
-Run `npm test --prefix integrations/mcp` for MCP protocol, stdio, lease/idempotency, cleanup state, credential redirects, access errors and APK path checks. The server integration suite exercises MCP against production HTTP routes and a temporary database; Android RPC is modeled.
+Запустите `npm test --prefix integrations/mcp`. Тесты охватывают MCP и stdio, повтор запросов и аренду, состояние очистки, перенаправления с токеном, ошибки доступа и пути к APK. Интеграционные тесты сервера используют реальные HTTP-маршруты и временную БД, а ответы Android моделируются.
 
-A live stdio SDK workflow has also been checked on an Android 16 Google APIs emulator: catalog reads, idempotent allocation, readiness, lease renewal, PNG capture, device input, device information, Logcat, opening Android Settings, semantic UI interaction and confirmed release. The temporary account and token were revoked, and its emulator container, networks and slot were verified released. This live check used the local API; external HTTPS client setup and live APK upload/installation through MCP remain **Not tested**.
+На эмуляторе Android 16 с Google APIs через stdio и локальный API проверили чтение каталога, повтор запроса без второй аренды, готовность, продление, получение PNG, ввод, сведения об устройстве, Logcat, запуск настроек Android, работу с элементами и освобождение. После теста отозвали временный токен, закрыли учётную запись и проверили удаление контейнера и сетей и возврат слота. Подключение внешнего клиента по HTTPS и установку реального APK через MCP ещё предстоит проверить.
 
-Installation and behavior in each external AI client require separate verification. Model-driven judgments, long unattended runs, remote MCP HTTP transport and external catalog publication are **Not tested** or not provided by this stdio package. See [verification limits](../verification.md) and the [API guide](../api/README.md).
+Установку и поведение каждого ИИ-клиента проверяйте отдельно. Самостоятельная оценка результатов моделью и длительные запуски не проверены. Этот пакет работает через stdio и не публикует удалённый HTTP-сервис MCP. См. [границы проверок](../verification.md) и [руководство по API](../api/README.md).
 
-### UI availability and input confirmation
+### Если дерево недоступно или нажатие не подтвердилось
 
-UI hierarchy reads have a finite Android-side deadline and may retry a transient empty hierarchy once. `wait_ui` also waits through temporary UI availability errors; it does not treat an unavailable hierarchy as a missing element. Turn on the screen and wait for the application to finish opening when inspection is unavailable.
+Чтение дерева ограничено по времени на стороне Android. Если оно временно пустое, адаптер может повторить чтение один раз. `wait_ui` продолжает ожидание при временной ошибке, чтобы не принять её за исчезновение элемента. Включите экран и дождитесь открытия приложения.
 
-An unconfirmed tap returns `device_ui_input_unconfirmed`. Inspect the screen before sending another tap. Input actions are never replayed automatically.
+Код `device_ui_input_unconfirmed` означает, что нажатие не удалось подтвердить. Проверьте экран, прежде чем нажать ещё раз. Адаптер не повторяет ввод автоматически.

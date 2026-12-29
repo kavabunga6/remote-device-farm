@@ -1,66 +1,86 @@
-# Device debugging
+# Отладка приложения на устройстве
 
-## Traffic inspector
+<a id="traffic-inspector"></a>
 
-Open a running emulator session and select **Traffic**. Start capture, reproduce the request in the Android app, then stop capture. The inspector retains the last 200 HTTP requests and HTTPS CONNECT connections.
+## Инспектор трафика
 
-- **Tree** is the default view, grouping hosts and URL paths. Hosts start expanded; path directories start collapsed. Folders retain their open or closed state during capture updates. Search reveals matching branches; clearing search restores the previous folder state. Arrow keys navigate requests and folders.
-- **Sequence** lists requests by time, with method, path, host, status, duration and transferred bytes. Click a column heading to sort.
-- Select an entry to view **Overview**, **Request** or **Response**. Request and response headers are displayed separately. HTTPS entries describe encrypted tunnels with an explicit open/closed state and live directional byte counts. HTTP status, transport outcome and failure phase are separate fields. An interrupted response keeps its HTTP status and shows an interruption label. Stopping capture marks unfinished HTTP entries as snapshots.
-- Search by URL, method or status. Combine space-separated terms, or filter HTTP requests, TLS tunnels and errors.
-- **Freeze list updates** holds the visible records while capture continues. Resuming displays the latest records. Updates preserve selection and scroll position. The eviction counter reports records removed from the buffer; the selected record remains as its last available snapshot.
-- Wide panels place details beside the list. Drag the divider or use its arrow keys to resize the panes; double-click resets it. In a compact panel, selecting a request opens its details at full height. **Back to requests** restores the list and selection. Changing the search, filter or view returns to the results. **Previous request** / **Next request** (Alt+ArrowUp / Alt+ArrowDown) follow the current view's filtered order.
-- **Settings** contains **Record packets (PCAP)**, the optional HTTP body preview and limits. Both recording options are off by default and can be changed after capture stops. **Export** offers HAR for the displayed, filtered or frozen records and the raw PCAP download. The selected request has a separate HAR download; stop capture before downloading PCAP.
+Откройте запущенный эмулятор и перейдите на вкладку **Трафик**. Запустите захват, выполните в Android действие, которое отправляет запрос, и остановите захват. В журнале останутся последние 200 записей о запросах HTTP и соединениях HTTPS CONNECT.
 
-The inspector temporarily sets Android's HTTP proxy. Disable an existing custom proxy first. Stopping restores the disabled-proxy setting only when the inspector still owns it; a subsequent manual proxy change is preserved. Existing app connections may require restarting the app.
+### Как найти нужный запрос
 
-- A fixed allowlist retains content, cache and standard negotiation headers. Cookies and authorization headers are excluded. Query parameter values are redacted; URL paths can still contain sensitive data.
-- HTTP text body previews are off by default. Enabling them retains up to 4 KiB per direction and can expose credentials and application data in the UI and HAR. Previews are truncated explicitly; binary or compressed content is not decoded. HTTPS content is never decrypted.
-- HTTPS remains encrypted. CONNECT records describe connections, not individual encrypted HTTP requests.
-- Apps that ignore Android's proxy are absent from the request table.
-- Optional raw PCAP captures packets inside the emulator container’s network namespace, including traffic that ignores the proxy. Addresses can reflect emulator NAT. ADB, emulator-console and internal control ports are excluded. It is not redacted and can contain application data and credentials. Stop capture before downloading it.
-- Capture stops after ten minutes or approximately 30 MiB of PCAP. The UI reports the reason, PCAP finalization and failed stop confirmation. Existing traffic continues after recording stops; captured entries are frozen with an incomplete-capture outcome. A separate packet worker has a 40 MiB tmpfs ceiling, a 128 MiB memory limit and a 0.25 CPU limit. It stops recording independently of the I/O agent and keeps the file available until device release.
-- The proxy supports up to 64 simultaneous connections. Further connections receive HTTP 503 and increment a visible refusal counter. Established CONNECT tunnels have no idle cutoff; individual network operations retain bounded timeouts. An idle proxy can remain until the session is destroyed and is not exposed on the host.
-- HTTP timings measure connection establishment (including DNS), request sending, response wait and response receipt. HTTP byte counters exclude headers; CONNECT counters describe encrypted bytes in both directions. HAR preserves partial outcomes, unknown timing availability and tunnel metadata through extension fields; encrypted tunnel lifetime is not represented as HTTP response time.
-- Device release removes the emulator, packet worker and capture state. Agent recovery stops capture and restores the inspector's proxy setting.
+В режиме **Дерево** запросы сгруппированы по хосту и пути URL. Сначала хосты раскрыты, а папки путей свёрнуты. Во время записи инспектор запоминает открытые папки. Введите URL, метод или статус, чтобы раскрыть совпадающие ветви. Можно указать несколько слов через пробел и отфильтровать HTTP, туннели TLS или ошибки. Если очистить поиск, дерево вернётся в исходное состояние. Для перехода по нему подойдут клавиши со стрелками.
 
-Traffic inspection requires an emulator session and an updated agent. The agent can supply the Python proxy for running emulator containers that lack a usable local inspector runtime. Eligible sessions use the dedicated farm management network and, when enabled, the corresponding egress network. USB devices do not offer this inspector.
+Переключитесь в режим **По времени**, если важен порядок событий. В таблице видны метод, путь, хост, статус, длительность и объём передачи. Нажмите на заголовок столбца для сортировки.
 
-The proxy runs inside the emulator's network namespace and uses its existing egress policy. The agent can start it in a separate non-root container from its own image on the first recording request. The helper uses a read-only root filesystem, a private in-memory control directory and no extra Linux capabilities. It shares the emulator's network namespace only. Device release removes the helper and its capture data. On a native control installation, set `RDF_NETWORK_PROXY_IMAGE` to a local agent image built from the same release to enable this fallback.
+Выберите запись и откройте **Обзор**, **Запрос** или **Ответ**. Заголовки запроса и ответа показаны раздельно. Для HTTPS вы увидите, открыт ли туннель и сколько зашифрованных данных прошло в каждую сторону. Статус HTTP, исход передачи и этап сбоя отображаются отдельно. Если ответ прервался, статус HTTP сохранится с отметкой об обрыве. При остановке захвата незавершённые запросы сохраняются в том виде, в котором их застала остановка.
 
-The Docker control image includes the packet worker. It runs only in the selected emulator namespace, with NET_RAW for capture and SETGID for tcpdump startup; it has no host network, Docker socket, host directories or published ports. Internal control commands require a separate per-process credential. Raw packet bytes are not written to Docker logs. Device release removes the worker and its capture. Native control installations can set RDF_PACKET_CAPTURE_IMAGE to a locally built agent image from the same release. The UI disables PCAP when no compatible image is available.
+Если список меняется слишком быстро, приостановите его обновление. Захват продолжится в фоне. При возобновлении вы увидите свежие записи с прежним выделением и положением прокрутки. Счётчик покажет, сколько старых записей вытеснено. Для выбранной записи останется последний доступный снимок.
 
-An agent update preserves captured data and export; recovery stops recording. A new start replaces a stopped capture and upgrades an idle compatible inspector process. Open proxy connections prevent replacing the inspector process; close their applications before starting a new capture or create a new device session. Legacy inspector processes require a new device session. The API reports these conflicts without discarding the previous export.
+На широком экране подробности открываются рядом со списком. Перетащите разделитель или используйте стрелки, когда он в фокусе. Двойной щелчок вернёт исходную ширину. На узком экране подробности займут всю панель. Нажмите **К списку запросов**, чтобы вернуться к выбранной строке. Смена поиска, фильтра или режима также возвращает список. Сочетания **Alt+↑** и **Alt+↓** перемещают выделение в порядке отфильтрованных строк.
 
-## API
+### Настройка записи и экспорт
 
-All endpoints require session ownership or authorized administration. Shared screen access does not grant debug access.
+Остановите захват и откройте **Параметры**. Там доступны лимиты, **Записывать пакеты (PCAP)** и предпросмотр тела HTTP. По умолчанию обе возможности выключены. В меню **Экспорт** можно выгрузить в HAR видимые записи, включая отфильтрованные или приостановленные. У выбранной записи есть собственная выгрузка HAR. Для получения PCAP сначала остановите захват.
 
-| Endpoint | Purpose |
+Инспектор временно меняет HTTP-прокси Android. Перед началом отключите собственный прокси. Если приложение держит уже открытые соединения, перезапустите его. При остановке инспектор отключит свой прокси, сохранив изменения, которые вы успели внести вручную.
+
+### Какие данные попадают в запись
+
+Инспектор сохраняет только разрешённые заголовки содержимого, кэширования и согласования параметров. Cookie и заголовки авторизации исключены. Значения параметров строки запроса скрываются, но сам путь URL может содержать чувствительные сведения.
+
+Предпросмотр текстовых тел HTTP сохраняет до 4 КиБ в каждом направлении. При включении этой настройки учётные данные или содержимое приложения могут попасть на экран и в HAR. Обрезанные данные отмечены в интерфейсе. Двоичное и сжатое содержимое не декодируется. HTTPS остаётся зашифрованным. По CONNECT можно судить о соединении, но отдельные запросы внутри него не видны.
+
+Если приложение игнорирует системный прокси, в таблице его запросов не будет. Дополнительный захват PCAP видит такие пакеты внутри сетевого пространства контейнера эмулятора. Адреса могут меняться из-за NAT эмулятора. Порты ADB, консоли эмулятора и внутреннего управления исключены. **PCAP сохраняет переданные данные без маскирования.** Ограничьте доступ к файлу, поскольку в нём могут быть учётные данные.
+
+### Ограничения и завершение
+
+Захват останавливается через десять минут или примерно при 30 МиБ PCAP. В интерфейсе видны причина, состояние подготовки PCAP и возможная ошибка подтверждения остановки. Текущие соединения продолжают работать, а незавершённые записи получают отметку о неполном захвате. Для записи пакетов выделено 40 МиБ tmpfs, 128 МиБ памяти и 0,25 CPU. Процесс останавливает запись независимо от агента и хранит файл до освобождения устройства.
+
+Прокси допускает 64 одновременных соединения. Следующие получают HTTP 503, а счётчик отказов увеличивается. У открытых туннелей CONNECT нет ограничения по времени простоя, но у отдельных сетевых операций есть тайм-ауты. При отсутствии нагрузки прокси может работать до удаления сессии. Порт на узле он не открывает.
+
+Для HTTP измеряется время установки соединения с учётом DNS, отправки запроса, ожидания и получения ответа. В объём HTTP не входят заголовки. Для CONNECT учитываются зашифрованные байты в обе стороны. В дополнительных полях HAR сохраняются сведения о неполных результатах, недоступных замерах и туннелях. Время жизни туннеля не считается временем ответа HTTP.
+
+При освобождении устройства удаляются эмулятор, процесс записи пакетов и данные захвата. При восстановлении агента запись останавливается, а настройки прокси возвращаются в прежнее состояние.
+
+### Требования к узлу
+
+Для инспектора нужны эмулятор и обновлённый агент. Для устройства по USB эта функция недоступна. Сессия использует отдельную сеть управления фермы и, если настроена, сеть для исходящих соединений. Если в работающем контейнере эмулятора нет нужной среды для запуска инспектора, агент может запустить прокси Python отдельно.
+
+Прокси использует сетевое пространство эмулятора и его правила исходящего трафика. При первом захвате агент может поднять из своего образа отдельный контейнер без прав root. Корневая файловая система открыта только для чтения, команды передаются через закрытую папку в памяти. Дополнительные привилегии Linux не нужны. С эмулятором контейнер делит только сетевое пространство. При освобождении устройства контейнер и захваченные данные удаляются. Если управляющий процесс установлен без Docker, укажите в `RDF_NETWORK_PROXY_IMAGE` локальный образ агента той же версии.
+
+В образ управления Docker входит компонент записи пакетов. Ему доступны сеть выбранного эмулятора, `NET_RAW` для захвата и `SETGID` для запуска tcpdump. У него нет доступа к сети хоста, сокету Docker и папкам узла. Порты не публикуются. Каждый процесс принимает внутренние команды со своим ключом, содержимое пакетов не попадает в журналы Docker. При освобождении устройства процесс и запись удаляются. Для установки без контейнера управления задайте `RDF_PACKET_CAPTURE_IMAGE` с локальным образом агента той же версии. Если подходящего образа нет, панель отключит PCAP.
+
+После обновления агента предыдущую запись можно выгрузить, хотя при восстановлении захват останавливается. Сохраните нужные данные до начала новой записи, поскольку она заменит предыдущую. Совместимый инспектор обновится при запуске захвата, если через прокси нет открытых соединений. Если обновлению мешают соединения, закройте использующие их приложения или создайте новую сессию. Для устаревшего инспектора потребуется новая сессия. При конфликте API сообщит об ошибке и сохранит предыдущую выгрузку.
+
+## Управление через API
+
+Методы доступны владельцу сессии или уполномоченному администратору. Доступа к общему экрану для отладки недостаточно.
+
+| Запрос | Результат |
 | --- | --- |
-| GET /api/sessions/{id}/network-inspector | Capture state and bounded request log |
-| POST /api/sessions/{id}/network-inspector | start, stop, clear or pcap |
-| GET /api/sessions/{id}/network-inspector/har | Download the current server buffer as HAR |
+| `GET /api/sessions/{id}/network-inspector` | Состояние захвата и последние записи |
+| `POST /api/sessions/{id}/network-inspector` | Выполнение операции `start`, `stop`, `clear` или `pcap` |
+| `GET /api/sessions/{id}/network-inspector/har` | Выгрузка текущего буфера сервера в HAR |
 
-Start with `{ "op": "start", "pcap": false, "captureBodies": false }`. Both recording options are explicit; `captureBodies` defaults to false. PCAP download accepts an optional `captureId` from the current state to reject downloads after a capture restart. See the [OpenAPI specification](../api/openapi.yaml) for outcome, progress, buffer and PCAP fields.
+Начните с `{ "op": "start", "pcap": false, "captureBodies": false }`. Указывайте обе настройки записи явно. По умолчанию `captureBodies` выключена. При загрузке PCAP передайте `captureId` из текущего состояния, чтобы сервер отклонил запрос, если запись успели перезапустить. Поля результата, хода операции, буфера и PCAP описаны в [OpenAPI](../api/openapi.yaml).
 
-PCAP export uses `{"op":"pcap","offset":0,"captureId":"<capture-id>"}`; each result contains `contentBase64`, `offset` and `size`. Append decoded chunks and advance the offset until `size` bytes have been received.
+Для получения PCAP передайте `{"op":"pcap","offset":0,"captureId":"<capture-id>"}`. В ответе придут `contentBase64`, `offset` и `size`. Декодируйте каждый фрагмент, добавляйте его в конец файла и увеличивайте смещение на число полученных байт, пока не наберётся `size` байт.
 
-Inspection requires sessions.console and sessions.env. HAR and PCAP export additionally require sessions.files. Audit records contain action names, without request URLs or capture contents.
+Нужны права `sessions.console` и `sessions.env`. Для выгрузки HAR и PCAP добавьте `sessions.files`. В журнале аудита сохраняются имена действий без URL запросов и содержимого записи.
 
-## WebView and Chrome
+## WebView и Chrome
 
-Open **WebView** to list debuggable pages on the session's Android device. Select a page to read its HTML or evaluate a JavaScript expression. Output is displayed as text. JavaScript executes in that page and can change its application data.
+На вкладке **WebView** выберите доступную для отладки страницу Android. Здесь можно прочитать HTML или выполнить выражение JavaScript. Результат отображается как текст. Учитывайте, что скрипт выполняется прямо в выбранной странице и может изменить данные приложения.
 
-The Android app must enable WebView debugging, normally in a debug build. Pages rendered without a debugging endpoint cannot be inspected by this tool. Chrome must have an open page.
+В приложении должна быть включена отладка WebView. Обычно её включают в отладочной сборке. Если страница не предоставляет интерфейса отладки, она не появится в списке. Для проверки Chrome сначала откройте в нём страницу.
 
-The agent discovers sockets on the leased device, opens a temporary loopback ADB forward and removes it after each request. Clients cannot supply a DevTools host, port or WebSocket URL. Responses, concurrency and execution time are bounded.
+Агент находит сокеты на выданном устройстве, создаёт временное локальное перенаправление ADB и снимает его после каждого запроса. Адрес DevTools, порт и URL WebSocket определяет агент. Размер ответа, число одновременных операций и время выполнения ограничены.
 
-| Endpoint | Purpose |
+| Запрос | Результат |
 | --- | --- |
-| GET /api/sessions/{id}/webviews | List page targets, titles and URLs |
-| POST /api/sessions/{id}/webviews | document or evaluate for a returned target |
+| `GET /api/sessions/{id}/webviews` | Список страниц с идентификаторами, заголовками и URL |
+| `POST /api/sessions/{id}/webviews` | Получение документа через `document` или выполнение выражения через `evaluate` на одной из найденных страниц |
 
-Both endpoints require sessions.console and session ownership or authorized administration. Page contents and JavaScript results may contain private application data.
+Оба метода требуют `sessions.console` и прав владельца или администратора на сессию. Содержимое страницы и результат JavaScript могут содержать личные данные.
 
-Hybrid WebDriver automation is available through the optional [managed Appium endpoint](../ci/managed-appium.md).
+Для автоматизации гибридных приложений через WebDriver можно подключить [Appium на стороне фермы](../ci/managed-appium.md).

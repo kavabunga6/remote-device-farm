@@ -47,7 +47,7 @@
 
 Для Maestro замените команду внутри `ci/android-tests.sh` на установку APK и запуск flow, как в [руководстве Maestro](maestro.md#сохранить-junit-и-logcat). Сохраните JUnit внутри `RDF_ARTIFACT_DIR` и измените путь `junit testResults` на этот файл.
 
-Для Appium скопируйте каталог [примера](../../examples/appium/) в `ci/appium`, выполните `npm ci --prefix ci/appium` до получения устройства, а внутри `ci/android-tests.sh` запустите `RDF_ARTIFACTS_DIR="$RDF_ARTIFACT_DIR" node ci/appium/run.mjs`. Укажите для публикации JUnit файл `appium.xml` из каталога артефактов сборки. [Настройка Appium](appium.md).
+Для Appium скопируйте каталог [примера](../../examples/appium/) в `ci/appium`, выполните сначала `npm ci --prefix ci/appium --include=dev --ignore-scripts`, затем `npm run build:driver --prefix ci/appium` до получения устройства, а внутри `ci/android-tests.sh` запустите `RDF_ARTIFACTS_DIR="$RDF_ARTIFACT_DIR" node ci/appium/run.mjs`. Укажите для публикации JUnit файл `appium.xml` из каталога артефактов сборки. [Настройка Appium](appium.md).
 
 ## Таймауты, отмена и восстановление
 

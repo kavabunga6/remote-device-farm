@@ -8,7 +8,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Retrying an older main run must not cancel the checks on a newer commit.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'latest' }}
   cancel-in-progress: true
 
 jobs:
@@ -32,6 +33,79 @@ jobs:
       - name: Check secret scanner boundaries
         run: node scripts/check-secret-scanner.mjs "$RUNNER_TEMP/gitleaks"
 
+  wiki:
+    needs: secrets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      artifact: github-pages-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Check repository privacy and public documentation
+        run: |
+          node scripts/check-repository-privacy.mjs --self-test
+          node scripts/check-repository-privacy.mjs
+          node scripts/check-public-content.mjs --self-test
+          node scripts/check-public-content.mjs
+      - name: Build and verify the portable wiki
+        run: |
+          npm ci --prefix docs --ignore-scripts
+          npm audit --prefix docs --audit-level=moderate
+          npm run build --prefix docs
+          node scripts/check-wiki.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: device-farm-wiki
+          path: docs/.vitepress/dist/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Build and verify the exact site for GitHub Pages
+        env:
+          RDF_WIKI_BASE: /${{ github.event.repository.name }}/
+        run: |
+          npm run build --prefix docs
+          node scripts/check-wiki.mjs
+      - name: Package the checked site for deployment
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'kavabunga6/remote-device-farm'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          name: github-pages-${{ github.run_attempt }}
+          path: docs/.vitepress/dist/
+
+  publish-wiki:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'kavabunga6/remote-device-farm'
+    needs: [wiki, docs-and-scripts, ci-packages, appium-dependencies, verify, media-transports]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      # An older successful run can be retried after main has advanced.
+      - name: Verify this revision is still the tip of main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          test "$head" = "$GITHUB_SHA" || { echo "main has advanced. Publish the newer run instead."; exit 1; }
+      - name: Publish the verified wiki
+        id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: ${{ needs.wiki.outputs.artifact }}
+
   docs-and-scripts:
     runs-on: ubuntu-24.04
     steps:
@@ -41,11 +115,6 @@ jobs:
           node-version: '24'
       - run: npm ci --prefix integrations --ignore-scripts
       - run: npm ci --prefix integrations/mcp --ignore-scripts
-      - name: Verify documentation dependencies and static build
-        run: |
-          npm ci --prefix docs --ignore-scripts
-          npm audit --prefix docs --audit-level=moderate
-          npm run build --prefix docs
       - name: Check integration examples and contracts
         run: |
           for tool in bash curl jq timeout; do command -v "$tool"; done
@@ -54,13 +123,9 @@ jobs:
           node scripts/sync-apk-set-guard.mjs --check
           node scripts/sync-ramdisk.mjs --check
           node scripts/license-inventory.mjs --check
-          node scripts/check-public-content.mjs --self-test
-          node scripts/check-public-content.mjs
           node scripts/check-locales.mjs --self-test
           node scripts/check-locales.mjs
           node scripts/sync-diagnostics.mjs --check
-          node scripts/check-repository-privacy.mjs --self-test
-          node scripts/check-repository-privacy.mjs
       - name: Verify MCP package and resources
         run: |
           node scripts/sync-mcp-resources.mjs --check
@@ -85,8 +150,10 @@ jobs:
           for script in adb-auth-gate rdf-emulator rdf-video; do bash -n "agent/emulator-image/$script.sh"; done
           sh -n agent/emulator-image/build-vp9.sh
           python -B -m unittest discover -s agent/emulator-image -p 'test_*.py'
-      - name: Test Android VP9 parser and launcher libraries without a GPU
-        run: docker build --target nvdec agent/emulator-image
+      - name: Build Image Kit, run CPU library tests and import an inert SDK
+        run: |
+          node scripts/package-image-kit.mjs
+          bash deploy/emulator/test-image-kit.sh
       - name: Verify registry uploads through real nginx
         run: |
           docker build --build-context web_config=frontend -f scripts/test/registry-proxy.Dockerfile --tag rdf-registry-proxy-ci scripts/test
@@ -97,6 +164,14 @@ jobs:
           docker compose -f compose.yaml -f compose.agent.yaml -f compose.override.yaml config --quiet
       - name: Validate OpenAPI specification
         run: npx --yes @apidevtools/swagger-cli@4.0.4 validate docs/api/openapi.yaml
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-image-kit
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            build/image-kit/rdf-image-kit-v1.tar.gz
+            build/image-kit/rdf-image-kit-v1.tar.gz.sha256
 
   ci-packages:
     runs-on: ubuntu-24.04
