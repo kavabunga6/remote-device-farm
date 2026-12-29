@@ -1,5 +1,6 @@
 import { TranslatedText } from './TranslatedText';
 import { getLanguage, getLocale, localizeText, t } from './i18n';
+import { dateLabel } from './localized-format';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, type DeviceInfo } from './api';
 import { Icon } from './icons';
@@ -23,17 +24,12 @@ function dimensions(value: { width: number; height: number } | null | undefined)
   return value ? `${value.width} × ${value.height}` : null;
 }
 
-function date(value: string | null | undefined): string {
-  if (!value) return '—';
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? '—' : parsed.toLocaleString(getLocale(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-}
-
 function sections(info: DeviceInfo): Array<{ title: string; rows: Row[] }> {
   const { device, android, display, system, graphics, session, profile } = info;
   const phone = [device.manufacturer, device.model].filter(Boolean).join(' ');
   return [
     { title: t('ui.dba20ab53801'), rows: [
+      ...(device.displayName ? [[t('deviceInfo.androidName'), device.displayName] as Row] : []),
       [t('ui.f3bdf7cce355'), phone || null],
       [t('ui.c39948923340'), android.release ? `Android ${android.release}${android.sdk ? ` (API ${android.sdk})` : ''}` : null],
       [t('ui.9fe78c578dee'), device.abi],
@@ -50,25 +46,30 @@ function sections(info: DeviceInfo): Array<{ title: string; rows: Row[] }> {
     ] },
     { title: t('ui.c062341615dc'), rows: [
       [t('ui.adc3b01f3c15'), dimensions(display.physical)], [t('ui.020705c8d579'), dimensions(display.override)],
-      [t('ui.1fdda81c6144'), display.density ? `${display.density} dpi` : null],
+      [t('ui.1fdda81c6144'), display.density ? t('display.densityValue', { dpi: display.density }) : null],
       [t('ui.ed20074dee6d'), session.orientation === 'landscape' ? t('ui.d34652d24c11') : t('ui.38aa441113ac')],
       [t('technical.openGl'), graphics.openGl], [t('technical.egl'), graphics.egl, true], [t('technical.vulkan'), graphics.vulkan, true],
     ] },
     { title: t('ui.6da215b1bdac'), rows: [
       [t('ui.0232a305412b'), uptime(system.uptimeSeconds)], [t('ui.ce2e24e73ac4'), system.timezone], [t('ui.5bd57038dbad'), system.locale],
-      [t('ui.bcbea0c585e5'), session.networkEnabled ? t('ui.0b8162990567') : t('ui.5a577d905660')],
+      [t('ui.bcbea0c585e5'), session.proxyOnly
+        ? t('androidProxy.only')
+        : t(session.networkEnabled ? 'ui.0b8162990567' : 'ui.5a577d905660')],
       [t('ui.4ce39839e417'), info.battery?.level != null ? `${info.battery.level}%${info.battery.status ? `, ${info.battery.status}` : ''}` : null],
       [t('ui.1312536ace6e'), info.network.addresses.map(item => `${item.interface} ${item.address}`).join(', ') || null, true],
     ] },
     ...(profile ? [{ title: t('ui.599412c70ba3'), rows: [
       [t('ui.359497aff53e'), profile.name], [t('ui.157705d4fc52'), profile.image, true, true],
-      [t('ui.b0cedecc718e'), `${profile.cpu} CPU, ${profile.memoryMb >= 1024 ? t('ui.38299421d537', { p0: (profile.memoryMb / 1024).toLocaleString(getLocale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }) }) : t('ui.fb360df45f73', { p0: profile.memoryMb })}`],
+      [t('ui.b0cedecc718e'), t('copy.CreateSessionModal.c640bd31', {
+        p0: profile.cpu,
+        p1: profile.memoryMb >= 1024 ? t('ui.38299421d537', { p0: (profile.memoryMb / 1024).toLocaleString(getLocale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }) }) : t('ui.fb360df45f73', { p0: profile.memoryMb }),
+      })],
       [t('ui.38866d6cad6b'), profile.guestCores || profile.guestMemoryMb ? `${profile.guestCores ?? '—'} CPU, ${profile.guestMemoryMb ? t('ui.fb360df45f73', { p0: profile.guestMemoryMb }) : '—'} RAM` : null],
       [t('ui.375e6c39df8d'), t('ui.38299421d537', { p0: profile.diskGb })], [t('ui.f8233ded1023'), profile.sdCardMb == null ? t('ui.53776f3f36a4') : profile.sdCardMb === 0 ? t('ui.5bd2e464d062') : t('ui.fb360df45f73', { p0: profile.sdCardMb })], [t('ui.f573c252a73d'), profile.gpuMode === 'nvidia' ? 'GPU' : t('ui.fc7ae8efe6e8')],
       [t('ui.8161094c8931'), profile.emulatorParams || null, true, true],
     ] as Row[] }] : []),
     { title: t('ui.f7aa03484689'), rows: [
-      [t('ui.cf97a1c54988'), session.id, true], [t('ui.e77a383ee52d'), session.hostName], [t('ui.0a39fbc65169'), date(session.createdAt)], [t('ui.9e62692be036'), date(session.startedAt)],
+      [t('ui.cf97a1c54988'), session.id, true], [t('ui.e77a383ee52d'), session.hostName], [t('ui.0a39fbc65169'), dateLabel(session.createdAt, 'device')], [t('ui.9e62692be036'), dateLabel(session.startedAt, 'device')],
     ] },
   ];
 }
@@ -97,7 +98,7 @@ export function DeviceInfoPanel({ sessionId, active, running, panelId, snapshots
   const refresh = t('ui.603e460bf59c');
   return <DeviceInformation panelId={panelId} active={active} groups={groups} applications={info?.apps}
     refresh={{ onClick: load, disabled: loading || !running,
-      title: info ? refresh + ' · ' + t('copy.DeviceInfoPanel.8e57cccf', { p0: date(info.collectedAt) }) : refresh }}
+      title: info ? refresh + ' · ' + t('copy.DeviceInfoPanel.8e57cccf', { p0: dateLabel(info.collectedAt, 'device') }) : refresh }}
     meters={info && <div className="info-meters">
         <Meter label={t('ui.c30781d428d6')} used={info.memory.totalKb != null && info.memory.availableKb != null ? info.memory.totalKb - info.memory.availableKb : null} total={info.memory.totalKb} />
         <Meter label={t('ui.62eb23dd3126')} used={info.storage?.usedKb ?? null} total={info.storage?.totalKb ?? null} />

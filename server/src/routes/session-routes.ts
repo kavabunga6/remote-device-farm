@@ -15,6 +15,8 @@ import { ApiError, boundedString, inputParams, isUuid, route, sessionJson } from
 import { withDeadlines } from '../session-lifecycle.js';
 import { parseRequestedGpuMode } from '../profile-launch.js';
 import { renameSession, saveOnStop, stopWithData } from '../session-disk.js';
+import { registerAndroidProxyRoutes } from './android-proxy-routes.js';
+import { splitProxyLaunch } from '../android-proxy.js';
 import { createSession } from '../session-create.js';
 import { createDeviceSession, parseDeviceKind } from '../device-session.js';
 import { accessibleSession } from '../session-access.js';
@@ -24,6 +26,7 @@ import { sessionAddresses } from '../session-address.js';
 
 export function registerSessionRoutes(app: Express, context: ServerContext): void {
   registerSnapshotRoutes(app, context);
+  registerAndroidProxyRoutes(app, context);
   const { pool, hub, requireAuth, current, ownedSession, sessionQuery, activity, policy } = context;
   app.get('/api/sessions', requireAuth, route(async (_req, res) => {
     const { user } = current(res);
@@ -67,7 +70,8 @@ export function registerSessionRoutes(app: Express, context: ServerContext): voi
   }));
   app.post('/api/sessions', requireAuth, route(async (req, res) => {
     const deviceKind = parseDeviceKind(req.body?.deviceKind);
-    const launchOptions = mergeLaunchStorage(req.body?.launchOptions, parseStorageRequest(req.body));
+    const { options, choice } = splitProxyLaunch(req.body ?? {});
+    const launchOptions = mergeLaunchStorage(options, parseStorageRequest(req.body));
     const leaseTtlSeconds = parseLeaseTtlSeconds(req.body?.leaseTtlSeconds);
     if (deviceKind) {
       if (Object.keys(launchOptions).length) throw new ApiError(400, 'invalid_launch_options', uiMessage('ui.cf17c28908df', {}, 'en'));
@@ -90,7 +94,7 @@ export function registerSessionRoutes(app: Express, context: ServerContext): voi
     const requestedAdbKeyId = req.body?.adbKeyId === undefined ? undefined : parseSessionAdbKeyId(req.body.adbKeyId);
     const rawLabel = req.body?.label;
     const label = typeof rawLabel === 'string' ? rawLabel.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 60) || null : null;
-    const id = await createSession(context, current(res).user, { hostId, profileId, gpuMode, launchOptions, adbKeyId: requestedAdbKeyId, label, leaseTtlSeconds, saveOnStop: saveOnStop(req.body?.saveOnStop) });
+    const id = await createSession(context, current(res).user, { hostId, profileId, gpuMode, launchOptions, proxyChoice: choice, adbKeyId: requestedAdbKeyId, label, leaseTtlSeconds, saveOnStop: saveOnStop(req.body?.saveOnStop) });
     res.status(202).json({ session: await ownedSession(id, current(res)) });
   }));
 
@@ -153,6 +157,7 @@ export function registerSessionRoutes(app: Express, context: ServerContext): voi
   app.post('/api/sessions/:id/network', requireAuth, route(async (req, res) => {
     const session = await ownedSession(req.params.id!, current(res), true);
     activity.touch(session.id);
+    if (session.launchOptions?.proxyOnly) throw new ApiError(409, 'android_proxy_locked', uiMessage('androidProxy.locked'));
     if (typeof req.body?.enabled !== 'boolean') throw new ApiError(400, 'invalid_network', uiMessage('ui.1fa0375b158e', {}, 'en'));
     await hub.command(session.hostId, session.id, 'network', { enabled: req.body.enabled }, 30_000);
     await pool.query('UPDATE sessions SET network_enabled=$2 WHERE id=$1', [session.id, req.body.enabled]);
@@ -294,6 +299,7 @@ export function registerSessionRoutes(app: Express, context: ServerContext): voi
       session: {
         id: session.id, hostName: session.hostName ?? null, createdAt: session.createdAt, startedAt: session.startedAt,
         orientation: session.orientation, networkEnabled: session.networkEnabled, audioEnabled: session.audioEnabled,
+        ...(session.launchOptions?.proxyOnly && { proxyOnly: true }),
       },
       profile: row ? {
         id: row.id, name: row.name, image: session.launchImage ?? row.image, androidVersion: row.android_version, cpu: session.launchOptions?.cpu ?? row.cpu,

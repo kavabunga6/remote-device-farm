@@ -4,6 +4,7 @@ import type { ActiveSessionReport } from './agent-report.js';
 
 export type LeaseRecord = {
   id: string; host_id: string; state: 'starting' | 'running' | 'stopping'; owner_user_id: string;
+  launch_options?: { proxyOnly?: boolean };
   device_kind?: string; container_id?: string | null; disk_mode?: string; launch_image?: string;
 };
 type Binding = { request_id: string; disk_id: string; owner_user_id: string; pinned_image: string };
@@ -34,6 +35,7 @@ export function confirmedDiskStart(expected: unknown, result: Record<string, unk
 }
 
 export function canResume(row: LeaseRecord, report: ActiveSessionReport, disk?: Binding): boolean {
+  if ((row.launch_options?.proxyOnly === true) !== (report.proxyOnly === true)) return false;
   if (report.preparing || report.recoveryPending) return false;
   if (row.device_kind && row.device_kind !== 'emulator') return !row.disk_mode && report.virtualDevice === undefined;
   if (!report.bootReady || !report.containerId || (row.container_id && row.container_id !== report.containerId)) return false;

@@ -23,7 +23,8 @@ const ERROR_TITLES: Record<EnvOp, string> = {
 };
 
 // Device environment: network conditions, location, appearance, device state, links, app helpers.
-export function EnvPanel({ sessionId, active, running, readForViewer = false, onShowTouchesChange, nativeTouches = false, panelId }: {
+export function EnvPanel({ sessionId, proxyOnly, onOpenProxy, active, running, readForViewer = false, onShowTouchesChange, nativeTouches = false, panelId }: {
+  proxyOnly?: boolean; onOpenProxy?: () => void;
   sessionId: string; active: boolean; running: boolean; readForViewer?: boolean; onShowTouchesChange?: (enabled: boolean) => void; nativeTouches?: boolean; panelId?: string;
 }) {
   const { notify, notifyError } = useNotifications();
@@ -274,7 +275,14 @@ export function EnvPanel({ sessionId, active, running, readForViewer = false, on
           </form>
           <p className="env-hint">{t('ui.ebcf7730487a')}</p>
         </div>
-        <section className="env-group env-proxy" aria-labelledby="env-proxy-title">
+        {proxyOnly ? <section className="env-group env-proxy" aria-labelledby="env-proxy-title">
+          <h3 id="env-proxy-title">{t('androidProxy.only')}</h3>
+          <p className="env-hint">{t('androidProxy.changeHelp')}</p>
+          <div className="env-proxy-actions">
+            <button type="button" className="button outline small" aria-haspopup="dialog"
+              disabled={!onOpenProxy} onClick={onOpenProxy}>{t('androidProxy.title')}</button>
+          </div>
+        </section> : <section className="env-group env-proxy" aria-labelledby="env-proxy-title">
           <div className="env-proxy-heading"><h3 id="env-proxy-title">{t('ui.101dbc6ce5fb')}</h3>
             <p className="env-hint">{t('ui.3363378664d9')}</p>
           </div>
@@ -306,7 +314,7 @@ export function EnvPanel({ sessionId, active, running, readForViewer = false, on
             </div>
           </form>
           {proxyHost !== '' && !proxyValid && <p className="env-validation" role="status">{t('ui.8674af6d3627')}</p>}
-        </section>
+        </section>}
       </EnvironmentSection>
 
       <EnvironmentSection title={t('ui.53293ec53673')} description={t('ui.bfd9956229e6')} icon="mapPin" tone="connection" pending={status.geo?.text}>

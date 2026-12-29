@@ -2,6 +2,9 @@ import type { AndroidDisplay } from '../../shared/android-hardware';
 import { apiRequest, jsonBody } from './api-request';
 
 export interface SessionLaunchOptions {
+  proxyOnly?: true;
+  /** Request only. The session returns the lock flag, never this choice. */
+  proxy?: import('./android-proxy').ProxyChoice;
   quickBoot?: true;
   snapshots?: true;
   /** Applied only to an explicit start from a saved disk. */

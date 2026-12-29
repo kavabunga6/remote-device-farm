@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, type DeviceSession, type Host, type SavedSession } from './api';
 import { t } from './i18n';
+import { displayLabel } from './localized-format';
 import { useAccess } from './permissions';
 import { createPollingTask } from './polling-task';
 import { SnapshotName, validSnapshotName } from './SnapshotName';
@@ -94,7 +95,7 @@ export function SavedSessionCard({ item, host, onChange, limitReached }: {
 
   return <SessionCardFrame saved recovering={item.recovering} status={pending ? 'starting' : item.state === 'deleting' ? 'stopping' : 'stopped'}
     statusLabel={item.state === 'queued' ? t('ui.b22a2454bd69') : item.state === 'deleting' ? t('vd.deleting') : undefined}
-    title={item.name} meta={[item.name !== item.profileName && item.profileName, item.display ? `${item.display.width} × ${item.display.height} · ${item.display.dpi} DPI` : item.model, host?.name].filter(Boolean).join(' · ')}
+    title={item.name} meta={[item.name !== item.profileName && item.profileName, item.display ? displayLabel(`${item.display.width} × ${item.display.height}`, item.display.dpi) : item.model, host?.name, item.proxyOnly && t('androidProxy.only')].filter(Boolean).join(' · ')}
     identity={<><bdi dir="ltr" title={identity}>#{identity.slice(0, 8)}</bdi>
       {item.state === 'off' && (item.persistent
         ? <SavedSessionUsage item={item} showNames={!!manual}/>

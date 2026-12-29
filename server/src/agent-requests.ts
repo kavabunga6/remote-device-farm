@@ -27,13 +27,15 @@ export type PendingAgentRequest = {
 /** Owns RPC deadlines and settlement; AgentHub validates transport identity and protocol messages. */
 export class AgentRequests {
   private readonly entries = new Map<string, PendingAgentRequest>();
+  private readonly bySession = new Map<string, Set<PendingAgentRequest>>();
+
   get(id: string) { return this.entries.get(id); }
   values() { return this.entries.values(); }
   [Symbol.iterator]() { return this.entries[Symbol.iterator](); }
   hasAction(sessionId: string, ...actions: string[]): boolean {
-    for (const entry of this.entries.values()) {
-      if (entry.sessionId === sessionId && actions.includes(entry.action)) return true;
-    }
+    const session = this.bySession.get(sessionId);
+    if (!session) return false;
+    for (const entry of session) if (actions.includes(entry.action)) return true;
     return false;
   }
   take(id: string) {
@@ -42,6 +44,9 @@ export class AgentRequests {
       clearTimeout(entry.timer);
       if (entry.onAbort) entry.signal?.removeEventListener('abort', entry.onAbort);
       this.entries.delete(id);
+      const session = this.bySession.get(entry.sessionId)!;
+      session.delete(entry);
+      if (!session.size) this.bySession.delete(entry.sessionId);
     }
     return entry;
   }
@@ -72,7 +77,12 @@ export class AgentRequests {
       const fail = (error: Error) => this.take(id)?.reject(error);
       const timer = setTimeout(() => fail(new Error(uiMessage('agent.e73e28a04029', {}, 'en'))), timeoutMs);
       const onAbort = signal && (() => fail(signal.reason));
-      this.entries.set(id, { ...meta, resolve, reject, timer, signal, onAbort });
+      const entry = { ...meta, resolve, reject, timer, signal, onAbort };
+      this.entries.set(id, entry);
+      // A synchronous send failure or pre-aborted signal must unwind both indexes.
+      let session = this.bySession.get(meta.sessionId);
+      if (!session) this.bySession.set(meta.sessionId, session = new Set());
+      session.add(entry);
       if (signal?.aborted) { onAbort!(); return; }
       if (onAbort) signal?.addEventListener('abort', onAbort, { once: true });
       try { send(id, fail); } catch (error) { fail(error instanceof Error ? error : new Error(String(error))); }

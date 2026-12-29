@@ -29,13 +29,13 @@ export async function pinDeviceImage(client: PoolClient, profile: Record<string,
 // The dispatcher claims the queue row before entering the slot transaction.
 // Recheck the claim under the same lock order as stop, including after recovery.
 export async function lockDeviceLaunch(client: PoolClient, deviceId: string, sessionId: string,
-  ownerId: string, profileId: string, hostId: string) {
+  ownerId: string, profileId: string, hostId: string, proxyOnly?: boolean) {
   const row = (await client.query(
-    `SELECT pinned_image,disk_id, EXISTS(SELECT 1 FROM virtual_device_boots WHERE device_id=$1 AND booted) AS booted
+    `SELECT pinned_image,disk_id,launch_options, EXISTS(SELECT 1 FROM virtual_device_boots WHERE device_id=$1 AND booted) AS booted
      FROM virtual_devices WHERE id=$1 AND request_id=$2 AND owner_user_id=$3 AND profile_id=$4
        AND (host_id IS NULL OR host_id=$5) AND NOT deleting FOR NO KEY UPDATE`,
     [deviceId, sessionId, ownerId, profileId, hostId])).rows[0];
-  if (!row || !(await client.query(
+  if (!row || (row.launch_options?.proxyOnly === true) !== (proxyOnly === true) || !(await client.query(
     `SELECT 1 FROM queue_entries WHERE id=$1 AND session_id=id AND virtual_device_id=$2 AND user_id=$3
        AND state='assigned' AND resolved_at IS NULL FOR UPDATE`, [sessionId, deviceId, ownerId])).rowCount) {
     throw deviceConflict();

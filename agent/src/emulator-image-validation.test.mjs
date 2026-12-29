@@ -2,17 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EmulatorImageValidator,imageCheckResult} from './emulator-image-validation.mjs';
 import {AgentControl} from './agent-control.mjs';
+import { emulatorRadios, RADIO_LABEL, RADIO_VERSION } from './emulator-radios.mjs';
 
 const evidence={version:1,...Object.fromEntries(['bootCompleted','adbSecure','unauthorizedAdb','rendererVerified','deviceVerified','resourcesVerified'].map(k=>[k,true]))};
 const entry={package:'system-images;android-34;google_apis;x86_64',device:'phone'};
-function fakeDocker({output='RDF_VALIDATION '+JSON.stringify(evidence),exitCode=0,cleanupFails=false}={}) {
+function fakeDocker({output='RDF_VALIDATION '+JSON.stringify(evidence),exitCode=0,cleanupFails=false,labels={}}={}) {
   let body,network,exists=false,networkExists=false;const calls=[];
   return {calls,get body(){return body;},get network(){return network;},
     async inspect(id) {if(!exists)throw new Error('No such container');return {Id:'checker-id',Config:{Labels:body.Labels}};},
     async listManaged(){return [];},
     async request(method,path,value,options={}) {
       calls.push({method,path,body:value,options});
-      if(path.startsWith('/images/'))return {Id:'sha256:immutable',Config:{Labels:{'remote-device-farm.contract':'emulator-v1','remote-device-farm.system-image':entry.package}}};
+      if(path.startsWith('/images/'))return {Id:'sha256:immutable',Config:{Labels:{'remote-device-farm.contract':'emulator-v1','remote-device-farm.system-image':entry.package,...labels}}};
       if(path==='/networks/create'){network=value;networkExists=true;return {Id:'network-id'};}
       if(path.startsWith('/networks?'))return [];
       if(path==='/networks/network-id'&&method==='GET'){if(!networkExists)throw new Error('404');return {Id:'network-id',Labels:network.Labels,Containers:{}};}
@@ -43,6 +44,35 @@ test('checker uses immutable image and isolated bounded resources, and removes o
   assert.ok(!docker.body.HostConfig.PortBindings);
   assert.equal(docker.body.Labels['remote-device-farm.session'],undefined);
   assert.deepEqual(docker.calls.filter(c=>c.method==='DELETE').map(c=>c.path),['/containers/checker-id?force=1&v=1','/networks/network-id']);
+});
+
+test('validation runs the new radio path and retains the independent authentication challenge', async () => {
+  const report = 'RDF_RADIOS Wi-Fi=confirmed Bluetooth=unconfirmed SIM=confirmed';
+  const output = report + '\r\nRDF_VALIDATION ' + JSON.stringify(evidence);
+  const docker = fakeDocker({ output, labels: { [RADIO_LABEL]: RADIO_VERSION } });
+  const lines = [];
+  await new EmulatorImageValidator({ docker, agentId: 'builder' }).run('registry/image:34', { entry, onLine: line => lines.push(line) });
+  assert.equal(lines.at(-1), report);
+  const { Env, Cmd } = docker.body;
+  const serial = Env.find(value => value.startsWith('RDF_EXTRA_ARGS='))
+    .match(/^RDF_EXTRA_ARGS=-android-serialno (RDF[A-F0-9]{16}) -adb-path \/bin\/false$/)[1];
+  const radios = emulatorRadios(serial);
+  assert.ok(Env.includes('RDF_RADIO_ADB_PORT=' + radios.adbPort));
+  assert.ok(Env.includes('RDF_RADIO_BT=' + radios.bluetooth));
+  assert.ok(Env.includes('RDF_RADIO_PHONE=' + radios.phone));
+  assert.ok(Cmd[1].includes('rdf-adb-auth-gate --probe "${RDF_RADIO_ADB_PORT:-5557}"'));
+  assert.ok(Cmd[1].includes('adb_call stranger connect'));
+  assert.ok(Cmd[1].includes('internal ADB listener is not confined to loopback'));
+});
+
+test('validation only forwards recognized radio outcomes, never raw identifiers', async () => {
+  for (const extra of ['raw', 'SIM=123', 'Wi-Fi=confirmed Bluetooth=confirmed SIM=omitted secret']) {
+    const output = 'RDF_RADIOS ' + extra + '\nRDF_VALIDATION ' + JSON.stringify(evidence);
+    const docker = fakeDocker({ output, labels: { [RADIO_LABEL]: RADIO_VERSION } });
+    const lines = [];
+    await new EmulatorImageValidator({ docker, agentId: 'builder' }).run('registry/image:34', { entry, onLine: line => lines.push(line) });
+    assert.equal(lines.at(-1), 'RDF_RADIOS unconfirmed');
+  }
 });
 
 test('image checks use the same explicit form as launches, including a 1440x3200 phone', async () => {

@@ -93,16 +93,25 @@ class ArchiveTests(unittest.TestCase):
     def test_sparse_round_trip_both_disks_links_and_metadata(self):
         for seed in range(11):
             source = fixture(self.root / ('original' + str(seed)), seed)
+            mode = (None, 'identity-v1', 'radios-v1')[seed % 3]
+            identity = dict(IDENTITY, avd=mode) if mode else IDENTITY
+            if mode == 'radios-v1':
+                layout = source / 'device/layout'
+                layout.write_text(layout.read_text().strip() + ' radios-v1:' + 'd'*64 + '\n')
+                (source / 'device/avd/rdf.avd/netsim.ini').write_text('bluetooth.address = 06:12:34:56:78:90\n')
             target = self.root / ('target' + str(seed))
             target.mkdir()
             blob = io.BytesIO()
-            archive.save(source, blob, IDENTITY)
+            archive.save(source, blob, disk.volume_identity(IDENTITY, disk.labels(identity)))
             self.assertLess(blob.tell(), 1024**2)
             blob.seek(0)
-            archive.restore(target, blob, IDENTITY)
+            recovered = disk.archive_identity(blob, IDENTITY)
+            self.assertEqual(disk.labels(recovered), disk.labels(identity))
+            blob.seek(0)
+            archive.restore(target, blob, recovered)
             self.assertFalse((target / 'device').exists())
             with mock.patch.object(archive, 'ROOT', target):
-                archive.run('publish', IDENTITY)
+                archive.run('publish', recovered)
             for path in archive.entries(source / 'device'):
                 restored = target / path.relative_to(source)
                 left, right = path.lstat(), restored.lstat()
@@ -196,6 +205,59 @@ class ArchiveTests(unittest.TestCase):
 
 
 class DockerGuardTests(unittest.TestCase):
+    def test_only_known_volume_modes_survive_a_round_trip(self):
+        rng = random.Random(631)
+        name = 'rdf-avd-' + IDENTITY['disk']
+        supported = {(None, None): None, ('v1', None): 'identity-v1', ('v1', 'v1'): 'radios-v1'}
+        for serial in [None, '', 'v1', 'v2']:
+            for radio in [None, '', 'v1', 'v2']:
+                meta = {k: v for k, v in [(disk.SERIAL, serial), (disk.RADIOS, radio)] if v is not None}
+                meta[disk.PREFIX + 'restore-id'] = 'old'
+                if (serial, radio) not in supported:
+                    with self.assertRaises(disk.Refused):
+                        disk.volume_identity(IDENTITY, meta)
+                    continue
+                identity = disk.volume_identity(IDENTITY, meta)
+                self.assertEqual(identity.get('avd'), supported[(serial, radio)])
+                expected = disk.labels(identity)
+                self.assertNotIn(disk.PREFIX + 'restore-id', expected)
+                for _ in range(40):
+                    mutated = dict(identity)
+                    field = rng.choice([*IDENTITY, 'extra', 'avd'])
+                    mutated[field] = rng.choice([None, {}, 'v2', {'owner': 'other'}, ''])
+                    blob = io.BytesIO()
+                    archive.record(blob, [archive.FORMAT, mutated, 1])
+                    blob.seek(0)
+                    with self.assertRaises(disk.Refused):
+                        disk.archive_identity(blob, IDENTITY)
+                changed = dict(expected)
+                if disk.RADIOS in changed:
+                    del changed[disk.RADIOS]
+                else:
+                    changed[disk.RADIOS] = 'v1'
+                volume = dict(Name=name, Driver='local', Scope='local', Options={}, Labels=changed)
+                with mock.patch.object(disk, 'docker', side_effect=[json.dumps([volume]), '']):
+                    with self.assertRaises(disk.Refused):
+                        disk.check_volume(name, expected)
+
+    def test_required_radio_binding_cannot_be_added_or_dropped(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root)
+            (path / 'avd/rdf.avd').mkdir(parents=True)
+            for field in archive.REQUIRED:
+                (path / field).write_bytes(b'x')
+            base = 'system-images/android-37/google_apis/x86_64 phone 1080x2400@420 8192 0 2048 2'
+            for suffix in ['', ' radios-v1:' + '0'*64, ' radios-v2:' + '0'*64,
+                           ' radios-v1:' + 'a'*63, ' radios-v1:' + 'g'*64, ' extra field']:
+                (path / 'layout').write_text(base + suffix + '\n')
+                for mode in disk.AVD_MODES:
+                    identity = dict(IDENTITY, avd=mode) if mode else IDENTITY
+                    if suffix == (' radios-v1:' + '0'*64 if mode == 'radios-v1' else ''):
+                        archive.check_layout(path, identity)
+                    else:
+                        with self.assertRaises(ValueError):
+                            archive.check_layout(path, identity)
+
     def test_sequence_never_uses_attached_or_falsely_labelled_volumes(self):
         expected = disk.labels(IDENTITY)
         name = 'rdf-avd-' + IDENTITY['disk']

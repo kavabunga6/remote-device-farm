@@ -117,7 +117,7 @@ for (const [name, theme, width, height, scale, language] of [
     for (const gap of controls.arrows) expect(Math.abs(gap)).toBeLessThanOrEqual(1);
     expect(controls.buttons).toHaveLength(3);
     for (const height of controls.buttons) expect(Math.abs(height - controls.buttons[0])).toBeLessThanOrEqual(1);
-    expect(controls.rows).toHaveLength(6);
+    expect(controls.rows).toHaveLength(7);
     for (const row of controls.rows) {
       expect(Math.abs(row.height - controls.rows[0].height)).toBeLessThanOrEqual(1);
       expect(Math.abs(row.rowHeight - controls.rows[0].rowHeight)).toBeLessThanOrEqual(1);

@@ -1,5 +1,7 @@
+import { recoveredIdentity } from './emulator-identity.mjs';
 import { diagnostic } from './diagnostics.mjs';
 import { agentMessage } from './messages.mjs';
+import { gatewayOperation, PROXY_ONLY, proxyNetwork } from './proxy-only/container.mjs';
 import { sessionNetworks } from './docker-networks.mjs';
 import { persistentContainer, verifyDisk } from './virtual-disk.mjs';
 import { containerResources } from './control-host.mjs';
@@ -9,13 +11,26 @@ export const validSessionId = (value) => typeof value === 'string' && /^[a-zA-Z0
 export function sessionAttachments(detail, sessionId) {
   const { management, egress } = sessionNetworks(sessionId);
   const networks = detail.NetworkSettings?.Networks;
+  if (Object.hasOwn(detail.Config?.Labels ?? {}, PROXY_ONLY)) {
+    const gateway = detail.Config.Labels[PROXY_ONLY];
+    if (!/^[a-f0-9]{64}$/.test(gateway) || !networks?.[management] ||
+        !networks[proxyNetwork(sessionId)] || Object.keys(networks).length !== 2) return null;
+    return { management, egress, gateway, networkEnabled: false };
+  }
   if (!networks?.[management] || Object.keys(networks).some(name => name !== management && name !== egress)) return null;
   return { management, egress, networkEnabled: Boolean(networks[egress]) };
 }
 
 export async function ensureSessionAttachments(docker, sessionId, agentId, attachments) {
   const network = await docker.ensureNetwork(attachments.management, sessionId, agentId, 'management');
-  if (attachments.networkEnabled) await docker.ensureNetwork(attachments.egress, sessionId, agentId, 'egress');
+  if (attachments.gateway) {
+    const name = proxyNetwork(sessionId);
+    const bridge = await docker.inspectNetwork(name);
+    docker.validateNetwork(bridge, name, sessionId, agentId, 'proxy');
+    // A dead gateway means offline. Never repair it by adding direct egress.
+    const result = await gatewayOperation(docker, sessionId, agentId, attachments.gateway, { op: 'status' }).catch(() => null);
+    attachments.networkEnabled = result?.configured ?? null;
+  } else if (attachments.networkEnabled) await docker.ensureNetwork(attachments.egress, sessionId, agentId, 'egress');
   return network;
 }
 
@@ -44,7 +59,7 @@ export async function verifyRecovery(control, sessionId, containerId) {
   await docker.connectAgentToManagement(attachments.management, await control.ioContainerId(), {
     network, emulator: detail, sessionId, agentId: config.agentId,
   });
-  return { containerId, networkEnabled: attachments.networkEnabled, virtualDevice: disk };
+  return { containerId, ...recoveredIdentity(detail.Config.Labels, sessionId, disk), ...(attachments.gateway && { proxyOnly: true }), networkEnabled: attachments.networkEnabled, virtualDevice: disk };
 }
 
 function pendingCleanup(sessionId, containerId, error) {
@@ -62,6 +77,7 @@ export function recoveredEntry(sessionId, container, detail, cleanupPending = fa
     ...containerResources(detail),
     // Retain the software hint only. Container environment never grants GPU access.
     ...(Array.isArray(detail?.Config?.Env) && detail.Config.Env.includes('RDF_GPU=off') ? { gpuBackend: null } : {}),
+    ...(detail?.Config?.Labels?.[PROXY_ONLY] && { proxyOnly: true }),
     networkEnabled: Boolean(detail?.NetworkSettings?.Networks?.[sessionNetworks(sessionId).egress]),
     cleanupPending,
   };
@@ -169,6 +185,9 @@ export class SessionRecovery {
     if (this.counts.get(sessionId) === 1) {
       this.control.knownContainers.set(sessionId, { id: container.Id, disk: Boolean(virtualDevice) });
     }
-    this.recovered.push({ ...this.control.entry(sessionId, container, detail), ...(virtualDevice && { virtualDevice }) });
+    this.recovered.push({
+      ...this.control.entry(sessionId, container, detail), ...recoveredIdentity(detail.Config.Labels, sessionId, virtualDevice),
+      networkEnabled: attachments.networkEnabled, ...(virtualDevice && { virtualDevice }),
+    });
   }
 }

@@ -1,0 +1,108 @@
+.android-proxy-fields,.android-proxy-launch>.create-settings-section {
+  display:grid;
+  min-width:0;
+  gap:12px;
+  container-type:inline-size;
+}
+.android-proxy-row {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:8px 12px;
+  min-width:0;
+}
+.android-proxy-endpoint {grid-template-columns:minmax(8rem,1fr) minmax(10rem,1.5fr) minmax(5rem,.7fr)}
+.android-proxy-fields label:not(.android-proxy-check) {
+  display:grid;
+  gap:8px;
+  min-width:0;
+  margin:0;
+  font-weight:600;
+  color:var(--ui-text);
+  line-height:1.4;
+  overflow-wrap:anywhere;
+}
+.android-proxy-row label {grid-row:span 2;grid-template-rows:subgrid}
+.android-proxy-fields label>input:not([type="checkbox"]),.android-proxy-fields label>select {
+  box-sizing:border-box;
+  width:100%;
+  min-width:0;
+  height:2.75rem;
+  min-height:2.75rem;
+  margin:0;
+  padding-block:.5rem;
+  padding-inline:.75rem;
+  border:1px solid var(--ui-border);
+  border-radius:8px;
+  background-color:var(--ui-inset);
+  color:var(--ui-text);
+  font:inherit;
+  font-weight:400;
+}
+.android-proxy-fields label>select {padding-inline-end:2.5rem;text-overflow:ellipsis}
+.android-proxy-fields .android-proxy-check,.android-proxy-launch label.android-proxy-check {
+  display:flex;
+  align-items:center;
+  gap:.625rem;
+  min-block-size:2rem;
+  margin:0;
+  cursor:pointer;
+  line-height:1.4;
+  color:var(--ui-text);
+}
+.android-proxy-check input[type="checkbox"] {
+  flex:none;
+  appearance:auto;
+  width:1.125rem;
+  height:1.125rem;
+  min-height:0;
+  margin:0;
+  padding:0;
+  accent-color:var(--accent);
+}
+.android-proxy-launch summary>span {display:flex;align-items:center;gap:8px}
+.android-proxy-launch summary>span svg {color:var(--accent)}
+.android-proxy-fields small,.android-proxy-dialog small,.android-proxy-launch small {
+  color:var(--ui-subtle);
+  font-size:.875rem;
+  line-height:1.5;
+}
+.android-proxy-dialog {
+  box-sizing:border-box;
+  width:min(34rem,calc(100% - 24px));
+  max-height:calc(100dvh - 24px);
+  max-width:none;
+  padding:clamp(16px,3vw,24px);
+  border:1px solid var(--ui-border);
+  border-radius:14px;
+  background:var(--ui-surface);
+  color:var(--ui-text);
+  overflow:auto;
+  overscroll-behavior:contain;
+}
+.android-proxy-dialog::backdrop {background:rgb(10 20 34/.54)}
+.android-proxy-dialog form {display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+.android-proxy-dialog header,.android-proxy-dialog footer,.android-proxy-settings li {
+  display:flex;align-items:center;justify-content:space-between;gap:12px
+}
+.android-proxy-dialog h2 {margin:0;font-size:1.25rem;line-height:1.35;overflow-wrap:anywhere}
+.android-proxy-dialog footer {flex-wrap:wrap;border-block-start:1px solid var(--ui-border);padding-block-start:16px}
+.android-proxy-dialog footer .button {min-height:2.75rem;white-space:normal}
+.android-proxy-dialog .button.danger-text,.android-proxy-settings .button.danger-text {
+  color:var(--danger);
+  border-color:color-mix(in srgb,var(--danger) 45%,var(--ui-border));
+}
+.android-proxy-dialog .android-proxy-status {font-weight:600;overflow-wrap:anywhere}
+.android-proxy-settings {margin-block-start:1.25rem}
+.android-proxy-settings ul {list-style:none;padding:0;margin:0 0 1.25rem}
+.android-proxy-settings li {flex-wrap:wrap;padding-block:.5rem;border-block-end:1px solid var(--ui-border)}
+.android-proxy-settings li span {flex:1;overflow-wrap:anywhere}
+.android-proxy-fields :is(input,select):focus-visible,.android-proxy-dialog button:focus-visible {
+  outline:2px solid var(--accent);outline-offset:2px
+}
+@container (max-width:27rem) {
+  .android-proxy-row {grid-template-columns:minmax(0,1fr);row-gap:12px}
+  .android-proxy-row label {grid-row:auto;grid-template-rows:auto auto}
+}
+@media (max-width:480px) {
+  .android-proxy-dialog footer .button {flex:1 0 100%}
+}

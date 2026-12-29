@@ -87,7 +87,7 @@ RUN --mount=type=bind,from=apt-proxy-files,source=/usr/local/lib/rdf-sdk,target=
     && rm -rf /var/lib/apt/lists/*
 COPY --from=nvdec /build/libnvcuvid.so /build/modem-loopback.so /build/x11-threads.so /usr/local/lib/rdf-vp9/
 COPY rdf-emulator.sh /usr/local/bin/rdf-emulator
-COPY rdf-persistent-avd.sh rdf-snapshots.sh rdf-video.sh /usr/local/lib/
+COPY rdf-persistent-avd.sh rdf-snapshots.sh rdf-video.sh rdf-radios.sh /usr/local/lib/
 COPY adb-auth-gate.sh /usr/local/bin/rdf-adb-auth-gate
 COPY xorg.conf /etc/X11/xorg-rdf.conf
 RUN chmod 0755 /usr/local/bin/rdf-emulator /usr/local/bin/rdf-adb-auth-gate
@@ -123,6 +123,7 @@ ONBUILD RUN --network=none --mount=type=bind,from=rdf-sdk,target=/mnt/rdf-source
     && /usr/local/bin/rdf-emulator --check-image
 ONBUILD ENV RDF_SYSTEM_IMAGE=${SYSTEM_IMAGE}
 ONBUILD LABEL remote-device-farm.contract="emulator-v1" \
+      remote-device-farm.avd-radios="v1" \
       remote-device-farm.persistence="avd-v1" \
       remote-device-farm.snapshots="avd-snapshots-v1" \
       remote-device-farm.system-image="${SYSTEM_IMAGE}" \
@@ -133,6 +134,7 @@ FROM runtime AS emulator
 ARG SYSTEM_IMAGE
 ENV RDF_SYSTEM_IMAGE=${SYSTEM_IMAGE}
 LABEL remote-device-farm.contract="emulator-v1" \
+      remote-device-farm.avd-radios="v1" \
       remote-device-farm.persistence="avd-v1" \
       remote-device-farm.snapshots="avd-snapshots-v1" \
       remote-device-farm.system-image="${SYSTEM_IMAGE}" \

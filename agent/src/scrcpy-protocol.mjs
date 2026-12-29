@@ -1,6 +1,9 @@
 import { agentMessage } from './messages.mjs';
-import net from 'node:net';
+import { MAX_PACKET_BYTES, SocketReader } from './scrcpy-reader.mjs';
 import { isStreamMaxSize, sdStreamSide } from './stream-resolution.mjs';
+
+export { SocketReader };
+export { connectPort, connectVideoPortWithHandshake, within } from './scrcpy-sockets.mjs';
 
 const SCRCPY_VERSION = '5.1';
 export const RESET_VIDEO_CONTROL_MESSAGE = Buffer.from([17]); // scrcpy v5.1 RESET_VIDEO
@@ -62,55 +65,10 @@ export function scrcpyServerArgs(serial, deviceServerPath, scid, audioCodec, aud
     'video_codec_options=i-frame-interval:int=1'];
 }
 
-
-export class SocketReader {
-  constructor(socket) {
-    this.socket = socket;
-    this.maxBufferBytes = 32 * 1024 * 1024;
-    this.buffer = Buffer.alloc(0);
-    this.waiting = [];
-    this.ended = false;
-    this.error = null;
-    socket.on('data', (data) => {
-      if (this.buffer.length + data.length > this.maxBufferBytes) {
-        socket.destroy(new Error(agentMessage('agent.802d346781b7')));
-        return;
-      }
-      this.buffer = this.buffer.length ? Buffer.concat([this.buffer, data]) : data;
-      this.flush();
-    });
-    socket.on('close', () => { this.ended = true; this.flush(); });
-    socket.on('error', (error) => { this.error = error; this.ended = true; this.flush(); });
-  }
-
-  flush() {
-    while (this.waiting.length) {
-      const { length, resolve, reject } = this.waiting[0];
-      if (this.buffer.length >= length) {
-        this.waiting.shift();
-        const value = this.buffer.subarray(0, length);
-        this.buffer = this.buffer.subarray(length);
-        resolve(value);
-      } else if (this.ended) {
-        this.waiting.shift();
-        reject(this.error || new Error(agentMessage('agent.91b23cf76718')));
-      } else break;
-    }
-  }
-
-  read(length) {
-    if (!Number.isInteger(length) || length < 0 || length > 16 * 1024 * 1024) throw new Error(agentMessage('agent.b437662d8b65'));
-    return new Promise((resolve, reject) => {
-      this.waiting.push({ length, resolve, reject });
-      this.flush();
-    });
-  }
-}
-
 export function parseMediaHeader(header) {
   if (!Buffer.isBuffer(header) || header.length !== 12) throw new Error(agentMessage('agent.653f16499e77'));
   const packetSize = header.readUInt32BE(8);
-  if (packetSize > 16 * 1024 * 1024) throw new Error(agentMessage('agent.55b0b1c11639'));
+  if (packetSize > MAX_PACKET_BYTES) throw new Error(agentMessage('agent.55b0b1c11639'));
   const ptsAndFlags = header.readBigUInt64BE(0);
   return {
     session: Boolean(ptsAndFlags & (1n << 63n)),
@@ -223,52 +181,4 @@ export function encodeTextInput(text) {
   }
   flush();
   return Buffer.concat(packets);
-}
-
-export function connectPort(port, timeoutMs = 15000) {
-  return new Promise((resolve, reject) => {
-    const started = Date.now();
-    const attempt = () => {
-      const socket = net.connect({ port, host: '127.0.0.1' });
-      socket.once('connect', () => { socket.removeAllListeners('error'); socket.setNoDelay(true); resolve(socket); });
-      socket.once('error', (error) => {
-        socket.destroy();
-        if (Date.now() - started > timeoutMs) reject(error);
-        else setTimeout(attempt, 200);
-      });
-    };
-    attempt();
-  });
-}
-
-export function within(promise, timeoutMs, label) {
-  let timer;
-  return Promise.race([
-    promise,
-    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(agentMessage('agent.operationTimeout', { p0: label }))), timeoutMs); }),
-  ]).finally(() => clearTimeout(timer));
-}
-
-// An adb forward accepts local TCP connections before the device-side abstract
-// socket exists. The scrcpy dummy byte confirms that the remote server accepted
-// the video connection; a plain TCP connect does not.
-export async function connectVideoPortWithHandshake(port, timeoutMs = 15000) {
-  const deadline = Date.now() + timeoutMs;
-  let lastError;
-  do {
-    let socket;
-    try {
-      socket = await connectPort(port, Math.max(1, deadline - Date.now()));
-      const reader = new SocketReader(socket);
-      const dummy = await within(reader.read(1), Math.min(2000, Math.max(1, deadline - Date.now())), 'scrcpy handshake');
-      if (dummy[0] !== 0) throw new Error(agentMessage('agent.dummyByte', { p0: dummy[0] }));
-      return { socket, reader };
-    } catch (error) {
-      socket?.destroy();
-      lastError = error;
-      if (Date.now() >= deadline) break;
-      await new Promise((resolve) => setTimeout(resolve, Math.min(200, deadline - Date.now())));
-    }
-  } while (Date.now() < deadline);
-  throw new Error(agentMessage('agent.handshakeFailed', { p0: lastError?.message ?? '' }));
 }

@@ -23,7 +23,7 @@ export function androidToolTabs(session: DeviceSession | null, sessionId: string
     if (!can(user, tool.permission) || !hasCapability(session, tool.capability)) return false;
     switch (tool.id) {
       case 'performance': return !session.deviceKind || session.deviceKind === 'emulator';
-      case 'traffic': return can(user, 'sessions.env') && session.deviceKind !== 'usb-android';
+      case 'traffic': return !session.launchOptions?.proxyOnly && can(user, 'sessions.env') && session.deviceKind !== 'usb-android';
       default: return true;
     }
   }).map(({ id, labelId }) => ({ id, label: t(labelId) }));

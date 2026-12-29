@@ -1,5 +1,6 @@
 import { TranslatedText } from './TranslatedText';
-import { localizeText, getLanguage, getLocale, t, type MessageKey } from './i18n';
+import { localizeText, t, type MessageKey } from './i18n';
+import { displayLabel } from './localized-format';
 import { requestKey } from './request-key';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, type AdbPublicKey, type Host, type Profile, type SessionLaunchOptions } from './api';
@@ -9,24 +10,28 @@ import { Icon } from './icons';
 import { settingsApi } from './settings-api';
 import { availableSlots } from './host-availability';
 import { LaunchReadiness } from './LaunchReadiness';
-import { hostGpuBackend, launchCpuLimit, launchReadiness } from './launch-readiness';
-import { cpuCapacityLabel, emulatorCpu } from './node-capacity';
+import { launchReadiness, type LaunchMode as GpuMode } from './launch-readiness';
+import { LaunchResourceFields } from './LaunchResourceFields';
 import { memoryLabel, profileEnvironment } from './profile-metadata';
 import { preserveProfileSelection, type CatalogProfile } from './profile-catalog';
+import { LaunchProxy } from './ProxyFields';
+import { proxyChoice, type ProxyDraft } from './android-proxy';
 import { LaunchBootOptions } from './LaunchBootOptions';
 import { LaunchDisplayFields } from './LaunchDisplayFields';
 import { ProfilePicker } from './ProfilePicker';
 import { useAccess } from './permissions';
 
-import { effectiveLaunchProfile, hasLaunchDraftChanges, launchResourceIssue, parseLaunchDraft, snapshotConflict, type LaunchDraft } from './launch-options';
+import type { LaunchDraft } from './launch-options';
+import { planLaunch, type StorageChoice } from './launch-plan';
 import './CreateSessionModal.css';
 
-type GpuMode = 'software' | 'nvidia';
 // Facts the profile does not define are left out here; they are listed (as missing) in the admin catalogue.
 const isUnset = (value: string) => [t('ui.c5ae8cdbe7dd'), t('ui.e895fb5ecd06'), t('ui.011e1ca54824')].includes(value);
-function profileFacts(environment: ReturnType<typeof profileEnvironment>, dpi?: number): Array<[string, string]> {
-  const facts: Array<[string, string]> = [[t('ui.f3bdf7cce355'), environment.model], [t('ui.c062341615dc'), dpi ? `${environment.resolution} · ${dpi} DPI` : environment.resolution]];
-  return facts.filter(([, value]) => !isUnset(value));
+function profileFacts(environment: ReturnType<typeof profileEnvironment>, dpi?: number) {
+  return [
+    { label: t('ui.f3bdf7cce355'), value: environment.model, dir: 'auto' },
+    { label: t('ui.c062341615dc'), value: environment.resolution, dir: 'ltr', dpi },
+  ].filter(fact => !isUnset(fact.value));
 }
 
 function argumentExample(message: MessageKey) {
@@ -40,20 +45,34 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
   onClose: () => void; onCreate: (dialog: HTMLElement, hostId: string, profileId: string, adbKeyId: string | null, gpuMode: GpuMode, storage?: { diskGb?: number; sdcardGb?: number }, launchOptions?: SessionLaunchOptions, count?: number) => Promise<void>; onQueued?: () => void;
 }) {
   const can = useAccess(), canUseAdb = can('sessions.adb');
-  const profiles = useMemo(() => allowedProfileIds === null ? allProfiles : allProfiles.filter(profile => allowedProfileIds.includes(profile.id)), [allProfiles, allowedProfileIds, getLanguage()]);
+  const profiles = useMemo(() => {
+    if (allowedProfileIds === null) return allProfiles;
+    const allowed = new Set(allowedProfileIds);
+    return allProfiles.filter(profile => allowed.has(profile.id));
+  }, [allProfiles, allowedProfileIds]);
   const [hostId, setHostId] = useState('');
+  // Keep the lock independent of resource/profile resets. A user must
+  // explicitly turn it off before a direct launch can become possible.
+  const [proxyDraft, setProxyDraft] = useState<ProxyDraft | null>(null);
+  const proxyRevision = useRef(0);
+  const changeProxy = (next: ProxyDraft | null) => {
+    proxyRevision.current++;
+    setProxyDraft(next);
+    setError('');
+  };
   const [draft, setDraft] = useState<LaunchDraft>({});
   const setLaunchField = (field: keyof LaunchDraft, value: string | null) => { setDraft(current => ({ ...current, [field]: value })); setError(''); };
   // Start on the first profile some online node can actually run; fall back to the first enabled one.
   const fits = (profile: CatalogProfile) => launchReadiness(profile, hosts, 'software').state === 'ready';
   const firstFitting = () => {
-    const last = profiles.find(profile => profile.id === lastLaunch().profileId);
+    const previousId = lastLaunch().profileId;
+    const last = profiles.find(profile => profile.id === previousId);
     return (last && fits(last) ? last : profiles.find(fits))?.id || preserveProfileSelection('', profiles);
   };
   const [profileId, setProfileId] = useState(firstFitting);
   const [gpuChoice, setGpuChoice] = useState<GpuMode | 'auto'>(() => gpuOptedOut(userId) ? 'software' : 'auto');
   const [adbKeyId, setAdbKeyId] = useState('');
-  const [storageChoice, setStorageChoice] = useState<{ profileId: string; diskGb: number; sdcardGb: number } | null>(null);
+  const [storageChoice, setStorageChoice] = useState<StorageChoice | null>(null);
   const [keys, setKeys] = useState<AdbPublicKey[]>([]);
   const [farmKeyExists, setFarmKeyExists] = useState<boolean | null>(null);
   const [keyLoading, setKeyLoading] = useState(true);
@@ -66,51 +85,26 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
   const dialogRef = useRef<HTMLDivElement>(null);
   const revealReadiness = useRef(false);
   const selectedProfile = profiles.find(profile => profile.id === profileId);
-  const canEditLaunch = canConfigureContainer || selectedProfile?.launchOverridesAllowed === true;
-  const canEditScreen = canEditLaunch && (canConfigureContainer || can('sessions.launchOptions')) &&
-    selectedProfile && !selectedProfile.id.startsWith('device-');
-  const displayDefaults = canEditScreen ? selectedProfile.displayDefaults : undefined;
-  const bootAllowed = canEditScreen && (!selectedProfile.deviceType || selectedProfile.deviceType === 'mobile');
-  const bootEnabled = Boolean(draft.quickBoot || draft.snapshots);
-  const showBoot = bootAllowed && (bootEnabled || hosts.some(host => host.androidSnapshots));
-  const bootUnavailable = !hosts.some(host => (!hostId || host.id === hostId) && host.androidSnapshots);
-  const bootConflict = snapshotConflict(selectedProfile, draft);
-  const bootError = canEditLaunch && bootEnabled && (!bootAllowed || bootConflict) ? t('boot.conflict') : '';
-  const parsedDraft = parseLaunchDraft(draft, displayDefaults);
-  const extraOptions = canEditLaunch ? parsedDraft.options : {};
-  const draftError = canEditLaunch ? parsedDraft.error : '';
-  const argumentError = parsedDraft.field === 'emulatorParams' ? draftError : '';
-  const effectiveProfile = selectedProfile ? effectiveLaunchProfile(selectedProfile, extraOptions) : undefined;
-  const environment = effectiveProfile ? profileEnvironment(effectiveProfile) : null;
-  const manualHost = hosts.find(host => host.id === hostId);
-  const privilegedAllowed = hosts.some(host => (!hostId || host.id === hostId) && host.privilegedEmulatorsAllowed === true);
-  const privilegedHint = privilegedAllowed ? t('ui.805f8cecc58e') : extraOptions.privileged ? t('ui.bfd5b7899496') : t('ui.7323446f47d6');
-  const gpuReadiness = launchReadiness(selectedProfile, hosts, 'nvidia', hostId, extraOptions.privileged, extraOptions);
-  const gpuMode = gpuChoice === 'auto' ? (gpuReadiness.state === 'ready' ? 'nvidia' : 'software') : gpuChoice;
-  const readiness = gpuMode === 'nvidia' ? gpuReadiness
-    : launchReadiness(selectedProfile, hosts, 'software', hostId, extraOptions.privileged, extraOptions);
+  const plan = planLaunch({
+    selectedProfile, hosts, hostId, draft, storageChoice, gpuChoice, canConfigureContainer,
+    allowOverrides: can('sessions.launchOptions'), proxyOnly: Boolean(proxyDraft),
+  });
+  const {
+    canEditLaunch, canEditScreen, displayDefaults, showBoot, bootUnavailable, bootConflict,
+    extraOptions, effectiveProfile, environment, argumentError, invalidField, launchError: planError,
+    launchOptions: safeOptions, launchSettingsChanged,
+  } = plan;
+  const {
+    readiness, blockingIssue, selectedHost, manualHost, hasAlternativeHost,
+    gpuMode, gpuHint, gpuBackend, gpuSwitchDisabled, privilegedAllowed, privilegedHint,
+  } = plan.host;
+  const { diskDefault, diskMin, diskMax, diskGb, sdcardGb, sdcardMax, showStorage, diskError, cardError } = plan.storage;
   const chooseGpu = (enabled: boolean) => {
     revealReadiness.current = true;
     setGpuChoice(enabled ? 'nvidia' : 'software');
     rememberGpuOptOut(userId, !enabled);
     setError('');
   };
-  const blockingIssue = readiness.state === 'blocked' ? readiness.issues[0] : undefined;
-  const selectedHost = readiness.state === 'ready' ? readiness.host : undefined;
-  const slotLimitHost = manualHost ?? readiness.host;
-  const capacity = slotLimitHost && emulatorCpu(slotLimitHost);
-  const nodeCpuLimit = launchCpuLimit(readiness, manualHost, effectiveProfile?.memoryMb);
-  const cpuLimit = Math.min(nodeCpuLimit, canConfigureContainer ? 16 : selectedProfile?.cpu ?? 16);
-  const profileFitsHost = readiness.state === 'ready';
-  const autoReadiness = hostId ? launchReadiness(selectedProfile, hosts, gpuMode, '', extraOptions.privileged, extraOptions) : readiness;
-  const hasAlternativeHost = Boolean(hostId && readiness.state === 'blocked' && autoReadiness.state !== 'blocked');
-  const gpuBackend = gpuReadiness.host ? hostGpuBackend(gpuReadiness.host) : null;
-  const gpuHint = !selectedProfile ? t('ui.8dbe6ca9590c')
-    : gpuReadiness.state === 'blocked' ? gpuReadiness.issues[0]?.message ?? t('ui.713b6272c135')
-    : gpuReadiness.state === 'busy' ? t('ui.87142ea4a68e')
-    : gpuMode === 'nvidia' ? (gpuBackend === 'gpu' ? t('ui.95a47a2e8021') : t('ui.dcc000ca42a8'))
-    : t('images.disabled');
-  const gpuSwitchDisabled = busy || !selectedProfile || (gpuMode !== 'nvidia' && gpuReadiness.state === 'blocked');
   const chooseProfile = (id: string) => {
     const profile = profiles.find(candidate => candidate.id === id);
     if (!profile || profile.enabled === false) { setError(t('ui.95e22e57e9c0')); return; }
@@ -147,32 +141,6 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
     }).finally(() => { if (active) setKeyLoading(false); });
     return () => { active = false; };
   }, [keyLoadAttempt, canUseAdb]);
-  const queueCompatible = readiness.state === 'busy';
-
-  const diskDefault = selectedProfile?.diskGb ?? 0;
-  const diskMax = Math.max(diskDefault, selectedProfile?.diskMaxGb ?? diskDefault);
-  const sdcardDefault = selectedProfile?.sdcardGb ?? 0;
-  const sdcardMax = Math.max(sdcardDefault, selectedProfile?.sdcardMaxGb ?? sdcardDefault);
-  const ownChoice = canEditLaunch && storageChoice?.profileId === profileId ? storageChoice : null;
-  const diskGb = ownChoice?.diskGb ?? diskDefault;
-  const sdcardGb = ownChoice?.sdcardGb ?? sdcardDefault;
-  const showStorage = Boolean(selectedProfile) && (diskMax > diskDefault || sdcardMax > 0);
-  const diskMin = Math.min(2, diskDefault);
-  const storageNumber = new Intl.NumberFormat(getLocale(), { maximumFractionDigits: 10 });
-  const diskError = showStorage && (!Number.isInteger(diskGb) || diskGb < diskMin || diskGb > diskMax)
-    ? t('launch.diskSizeInvalid', { min: storageNumber.format(diskMin), max: storageNumber.format(diskMax) }) : '';
-  const cardError = showStorage && sdcardGb !== 0 && (!Number.isInteger(sdcardGb * 1024) || sdcardGb < 0.125 || sdcardGb > sdcardMax)
-    ? t('launch.sdCardSizeInvalid', { min: storageNumber.format(0.125), max: storageNumber.format(sdcardMax) }) : '';
-  const resourceIssue = launchResourceIssue(selectedProfile, extraOptions, canConfigureContainer) ??
-    (canEditLaunch && effectiveProfile?.cpu != null && effectiveProfile.cpu > cpuLimit
-      ? { field: 'cpu' as const, error: t('cpu.limit', { max: cpuLimit }) } : undefined);
-  const invalidField = canEditLaunch && selectedProfile ? (
-    diskError ? 'diskGb' : cardError ? 'sdCardMb' : draftError ? parsedDraft.field : resourceIssue?.field
-  ) : undefined;
-  const launchError = diskError || cardError || draftError || resourceIssue?.error || bootError ||
-    (extraOptions.privileged && !canConfigureContainer ? t('ui.ab4d9e952621') : '');
-  const launchOptions: SessionLaunchOptions = { ...extraOptions, ...(canEditLaunch && ownChoice ? { diskGb, sdCardMb: sdcardGb * 1024 } : {}) };
-  const launchSettingsChanged = canEditLaunch && (hasLaunchDraftChanges(selectedProfile, draft) || diskGb !== diskDefault || sdcardGb !== sdcardDefault);
   // During expansion the body may not have enough scroll range to reveal the fields yet.
   useEffect(() => {
     const panel = settingsRef.current;
@@ -216,9 +184,12 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
   const [connectionOpen, setConnectionOpen] = useState(false);
   const [count, setCount] = useState(1);
   const queueBatches = useRef(new Map<string, { keys: string[]; accepted: number }>());
+  const proxy = proxyDraft && proxyChoice(proxyDraft);
+  const launchError = planError || (proxyDraft && proxyDraft.source !== 'offline' && !proxy ? t('androidProxy.invalid') : '');
+  const launchOptions = proxy ? { ...safeOptions, proxy } : safeOptions;
   const queueInput = { profileId, saveOnStop: true, hostId: hostId || null, gpuMode, adbKeyId: adbKeyId || null, launchOptions };
-  const queueFingerprint = JSON.stringify(queueInput);
-  const queueMode = queueCompatible || queueBatches.current.has(queueFingerprint);
+  const queueFingerprint = JSON.stringify({ ...queueInput, launchOptions: safeOptions, proxyRevision: proxyRevision.current });
+  const queueMode = readiness.state === 'busy' || queueBatches.current.has(queueFingerprint);
   const joinQueue = async () => {
     let batch = queueBatches.current.get(queueFingerprint);
     if (!batch) { batch = { keys: [], accepted: 0 }; queueBatches.current.set(queueFingerprint, batch); }
@@ -241,7 +212,7 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
     setBusy(true); setError('');
     try {
       if (queueMode) { await joinQueue(); return; }
-      if (!selectedHost || !profileFitsHost) return;
+      if (!selectedHost) return;
       rememberLaunch(profileId, gpuMode);
       try { await onCreate(dialog, selectedHost.id, profileId, adbKeyId || null, gpuMode, undefined, launchOptions, count); }
       catch (cause) {
@@ -273,7 +244,7 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
           <aside className="create-launch-panel" aria-label={t('ui.4e701eb36c6c')}>
             <div className="create-selected-profile">
               {environment && <>
-                <div className="create-profile-meta">{profileFacts(environment, extraOptions.display?.dpi ?? displayDefaults?.dpi).map(([label, value]) => <span key={label} title={label}><bdi dir={label === t('ui.c062341615dc') ? 'ltr' : 'auto'}>{value}</bdi></span>)}</div>
+                <div className="create-profile-meta">{profileFacts(environment, extraOptions.display?.dpi ?? displayDefaults?.dpi).map(({ label, value, dir, dpi }) => <span key={dir} title={label}><bdi dir={dir}>{displayLabel(value, dpi)}</bdi></span>)}</div>
                 <dl className="create-summary-resources">
                   <div><dt><Icon name="phone" size={18}/>{t('ui.6ee4b2429634')}</dt><dd>{[isUnset(environment.cores) ? '' : t('copy.CreateSessionModal.c301bee9', { p0: environment.cores }), isUnset(environment.memory) ? '' : environment.memory].filter(Boolean).map((value, index) => <span key={index}>{index > 0 && ' · '}<bdi>{value}</bdi></span>)}{isUnset(environment.cores) && isUnset(environment.memory) && t('ui.95807be9fda9')}</dd></div>
                   <div><dt><Icon name="server" size={18}/>{t('ui.b0cedecc718e')}</dt><dd><bdi dir="ltr"><TranslatedText message="copy.CreateSessionModal.c640bd31" values={{ p0: effectiveProfile?.cpu ?? '—', p1: <bdi>{memoryLabel(effectiveProfile?.memoryMb)}</bdi> }} /></bdi></dd></div>
@@ -282,7 +253,7 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
             </div>
             {!canEditLaunch && <p className="create-field-hint create-launch-policy">{t('ui.31b16dcfbeeb')}</p>}
             <div className="create-launch-scroll">
-              <div className="create-gpu-setting create-gpu-launch-setting" data-enabled={gpuMode === 'nvidia'}><label className="create-gpu-switch"><input type="checkbox" role="switch" aria-label={t('ui.e63574b998c7')} aria-describedby="create-gpu-help" checked={gpuMode === 'nvidia'} disabled={gpuSwitchDisabled} name="gpu" onChange={event => chooseGpu(event.target.checked)}/><span><strong>{t('ui.e63574b998c7')}</strong><small id="create-gpu-help">{gpuHint}</small></span></label></div>
+              <div className="create-gpu-setting create-gpu-launch-setting" data-enabled={gpuMode === 'nvidia'}><label className="create-gpu-switch"><input type="checkbox" role="switch" aria-label={t('ui.e63574b998c7')} aria-describedby="create-gpu-help" checked={gpuMode === 'nvidia'} disabled={busy || gpuSwitchDisabled} name="gpu" onChange={event => chooseGpu(event.target.checked)}/><span><strong>{t('ui.e63574b998c7')}</strong><small id="create-gpu-help">{gpuHint}</small></span></label></div>
               <LaunchReadiness readiness={readiness} admin={canConfigureContainer} alternative={hasAlternativeHost} onAutoHost={() => { setHostId(''); setError(''); }}/>
             </div>
           </aside>
@@ -293,36 +264,8 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
               setSettingsOpen(open => !open);
             }}>{t('ui.b21e29568c60')}<Icon name="arrowDown" size={16}/></summary>
             <div className="create-launch-settings" inert={!settingsOpen}>
-            {canEditLaunch && <details className="create-setting-group create-resources-section create-disclosure" open>
-              <summary><span id="create-resources-title">{t('ui.eba267d9f828')}</span><Icon name="arrowDown" size={16}/></summary>
-              <div className="create-settings-section">
-                <p className="create-field-hint" id="create-resources-hint">{t('ui.518763865297')}</p>
-                <div className="create-resource-fields">
-                  <h5>{t('ui.6ee4b2429634')}</h5><h5>{t('ui.b0cedecc718e')}</h5>
-                  <label className="create-field"><span>{t('ui.6987f2403413')}</span><input type="number" name="guestCores" aria-invalid={invalidField === 'guestCores'} aria-label={t('ui.849635da03ef')} aria-describedby={invalidField === 'guestCores' ? 'create-launch-error' : 'create-resources-hint'} min={1} max={Math.min(cpuLimit, effectiveProfile?.cpu ?? 16)} value={draft.guestCores === null ? '' : draft.guestCores ?? selectedProfile?.guestCores ?? ''} placeholder={t('ui.8dca2f783130')} disabled={busy || !selectedProfile} onChange={event => setLaunchField('guestCores', event.target.value || null)}/></label>
-                  <label className="create-field"><span>{t('ui.db9a4c7d4c19')}</span>
-                    <input type="number" name="cpu" aria-invalid={invalidField === 'cpu'} aria-label={t('ui.8ae6d0b53b58')}
-                      aria-describedby={invalidField === 'cpu' ? 'create-launch-error' : 'create-cpu-limit'}
-                      min={1} max={cpuLimit} value={draft.cpu ?? selectedProfile?.cpu ?? ''} disabled={busy || !selectedProfile || cpuLimit === 0}
-                      onChange={event => setLaunchField('cpu', event.target.valueAsNumber > nodeCpuLimit ? String(cpuLimit) : event.target.value)}/>
-                  </label>
-                  <label className="create-field"><span>{t('ui.e5011b9e7ecd')}</span><input type="number" name="guestMemoryMb" aria-invalid={invalidField === 'guestMemoryMb'} aria-label={t('ui.43ec81e4a9a8')} aria-describedby={invalidField === 'guestMemoryMb' ? 'create-launch-error' : 'create-resources-hint'} min={1024} max={Math.min(64512, (effectiveProfile?.memoryMb ?? 65536) - 1024)} step={1} value={draft.guestMemoryMb === null ? '' : draft.guestMemoryMb ?? selectedProfile?.guestMemoryMb ?? ''} placeholder={t('ui.8dca2f783130')} disabled={busy || !selectedProfile} onChange={event => setLaunchField('guestMemoryMb', event.target.value || null)}/></label>
-                  <label className="create-field"><span>{t('ui.e5011b9e7ecd')}</span><input type="number" name="memoryMb" aria-invalid={invalidField === 'memoryMb'} aria-label={t('ui.01e4c4609286')} min={1024} max={canConfigureContainer ? 65536 : selectedProfile?.memoryMb ?? 65536} step={1} value={draft.memoryMb ?? selectedProfile?.memoryMb ?? ''} disabled={busy || !selectedProfile} onChange={event => setLaunchField('memoryMb', event.target.value)}/></label>
-                </div>
-                <p className="create-field-hint" id="create-cpu-limit" aria-live="polite">
-                  {capacity && cpuCapacityLabel(capacity) + ' '}
-                  <strong>{t('cpu.limit', { max: cpuLimit })}</strong>
-                </p>
-                {slotLimitHost && <p className="create-field-hint" id="create-slot-limit">
-                  <TranslatedText message="launch.slotLimit" values={{
-                    node: <bdi>{slotLimitHost.name}</bdi>,
-                    cpu: slotLimitHost.slotCpu.toLocaleString(getLocale()),
-                    memory: <bdi>{t('copy.profile-metadata.dd02835c', { p0: slotLimitHost.slotMemoryMb.toLocaleString(getLocale()) })}</bdi>,
-                  }}/>
-                </p>}
-                <p className="create-field-hint">{t('ui.e902c734b6f5')}{!canConfigureContainer && (' ' + t('ui.2904bb387496'))}</p>
-              </div>
-            </details>}
+            {canEditLaunch && <LaunchResourceFields plan={plan} draft={draft} selectedProfile={selectedProfile}
+              canConfigureContainer={canConfigureContainer} busy={busy} setLaunchField={setLaunchField}/>}
             {canEditScreen && <LaunchDisplayFields defaults={displayDefaults} draft={draft} disabled={busy}
               invalidField={invalidField} onChange={setLaunchField}
               onReset={() => {
@@ -349,7 +292,8 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
                 </small>
               </label>}
             </div></div></details>}
-            {showBoot && <LaunchBootOptions draft={draft} busy={busy} manualAllowed={can('sessions.control') && can('sessions.view') && can('sessions.create')} conflict={bootConflict} unavailable={bootUnavailable}
+            {(canEditScreen || proxyDraft) && <LaunchProxy value={proxyDraft} disabled={busy} onChange={changeProxy}/>}
+            {showBoot && <LaunchBootOptions draft={draft} busy={busy} manualAllowed={can('sessions.control') && can('sessions.view') && can('sessions.create')} proxyOnly={Boolean(proxyDraft)} conflict={bootConflict} unavailable={bootUnavailable}
               onChange={(key, enabled) => { setDraft(current => ({ ...current, [key]: enabled })); setError(''); }}/>}
             <details className="create-setting-group create-connection-section create-disclosure" open={connectionOpen || Boolean(keyError)} onToggle={event => setConnectionOpen(event.currentTarget.open)}>
               <summary><span id="create-session-options-title">{t('ui.c02a7c1a6d73')}</span><Icon name="arrowDown" size={16}/></summary>
@@ -382,7 +326,7 @@ export function CreateSessionModal({ userId, hosts, profiles: allProfiles, allow
                 <section className="create-settings-section" aria-labelledby="create-access-title">
                   <h4 id="create-access-title">{t('ui.a17a08ac1c86')}</h4>
                   <dl className="create-container-access"><div><dt>{t('ui.5cb3715e29e0')}</dt><dd>{t('ui.1f9bedeb6728')}</dd></div><div><dt>{t('ui.e63574b998c7')}</dt><dd>{gpuMode === 'nvidia' ? (gpuBackend === 'gpu' ? t('ui.95a47a2e8021') : t('ui.dcc000ca42a8')) : t('ui.20494f41aba3')}</dd></div></dl>
-                  {canConfigureContainer && <div className="create-gpu-setting"><label className="create-gpu-switch"><span><strong>{t('ui.9a1ce9bbfff6')}</strong><small id="create-privileged-hint">{privilegedHint}</small></span><input type="checkbox" role="switch" aria-label={t('ui.9a1ce9bbfff6')} aria-describedby="create-privileged-hint" checked={launchOptions.privileged === true} disabled={busy || !selectedProfile || (!privilegedAllowed && launchOptions.privileged !== true)} onChange={event => { setDraft(current => ({ ...current, privileged: event.target.checked })); setError(''); }}/></label></div>}
+                  {canConfigureContainer && <div className="create-gpu-setting"><label className="create-gpu-switch"><span><strong>{t('ui.9a1ce9bbfff6')}</strong><small id="create-privileged-hint">{privilegedHint}</small></span><input type="checkbox" role="switch" aria-label={t('ui.9a1ce9bbfff6')} aria-describedby="create-privileged-hint" checked={extraOptions.privileged === true} disabled={busy || !selectedProfile || (!privilegedAllowed && extraOptions.privileged !== true)} onChange={event => { setDraft(current => ({ ...current, privileged: event.target.checked })); setError(''); }}/></label></div>}
                   <p className="create-field-hint">{t('ui.df250ffc8e87')}</p>
                 </section>
               </div>

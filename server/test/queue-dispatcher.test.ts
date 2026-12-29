@@ -18,7 +18,7 @@ import { assignWaiting, queuePosition, runNotificationPass, runQueuePass } from 
 const MIGRATIONS = ['001_init', '002_gpu_mode', '003_default_profile_resources', '004_guest_resources', '005_host_settings',
   '006_adb_port_access', '008_user_adb_keys', '009_uploaded_adb_public_keys', '010_user_settings_audit', '011_node_management',
   '012_session_lifecycle', '013_queue_notifications', '018_teams', '020_profile_metadata', '021_profile_gpu_variants', '022_profile_gpu_memory', '028_container_env', '029_storage_limits', '038_profile_secrets_docker_options', '032_queue_integration', '023_user_profile_presets', '030_preset_storage', '033_launch_options', '036_profile_removal', '040_emulator_image_registry', '045_launch_permissions', '048_user_removal', '049_access_roles',
-  '053_device_provider_status', '067_virtual_devices', '069_save_on_stop'];
+  '053_device_provider_status', '067_virtual_devices', '069_save_on_stop', '072_android_proxy'];
 
 async function database(): Promise<PGlite> {
   const db = new PGlite();
@@ -342,7 +342,9 @@ test('queue retries reuse one request, reject changed parameters, and preserve t
 test('cancellation during assignment returns the stable session id instead of losing an allocated device', async () => {
   const f=await queueFixture();
   try {
-    const queued=await (await f.send('POST','/api/queue',{profileId:'android-30'})).json();
+    const response = await f.send('POST','/api/queue',{profileId:'android-30'});
+    assert.equal(response.status, 201);
+    const queued = await response.json();
     let entered!:()=>void; const assigning=new Promise<void>(resolve=>{entered=resolve;});
     let resume!:()=>void; const proceed=new Promise<void>(resolve=>{resume=resolve;});
     const pass=runQueuePass({...f,policy:{idleMinutes:0,maxHours:0},create:async(user,input)=>{
@@ -350,7 +352,7 @@ test('cancellation during assignment returns the stable session id instead of lo
       await f.db.query("INSERT INTO sessions(id,owner_user_id,host_id,profile_id,state) VALUES($1,$2,$3,$4,'starting')",[input.sessionId,user.id,input.hostId,input.profileId]);
       return input.sessionId;
     }});
-    await assigning;
+    await Promise.race([assigning, pass.then(() => assert.fail('queue pass ended before assigning a session'))]);
     try {
       const during=await (await f.send('GET','/api/queue/'+queued.id)).json();
       assert.equal(during.state,'assigning'); assert.equal(during.sessionId,queued.id); assert.equal(during.sessionState,null);

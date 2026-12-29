@@ -15,7 +15,8 @@ export function androidCapabilities(available, sdkLevel) {
   return { capabilities, capabilityReasons: normalizeCapabilityReasons(capabilityReasons) };
 }
 
-export async function probeAndroid(adb, serial, available, options = {}) {
+export async function probeAndroid(adb, serial, available, { expectedSerial, ...options } = {}) {
+  let serialConfirmed = false;
   let sdkLevel = null, osVersion = null;
   try {
     const result = await adb.run(serial, ['shell', 'getprop'], {
@@ -23,10 +24,14 @@ export async function probeAndroid(adb, serial, available, options = {}) {
     });
     if (result.exitCode === 0) {
       const output = String(result.stdout);
+      if (expectedSerial) {
+        const reported = /^\[ro\.serialno\]: \[([^\r\n\]]{1,128})\]\r?$/m.exec(output)?.[1];
+        serialConfirmed = !result.truncated && reported === expectedSerial;
+      }
       const sdk = /^\[ro\.build\.version\.sdk\]: \[(\d+)\]$/m.exec(output)?.[1];
       if (sdk && Number(sdk) >= 1 && Number(sdk) <= 1000) sdkLevel = Number(sdk);
       osVersion = /^\[ro\.build\.version\.release\]: \[([^\r\n\x00-\x1f\x7f]{1,64})\]$/m.exec(output)?.[1] ?? null;
     }
   } catch { options.signal?.throwIfAborted(); }
-  return { sdkLevel, osVersion, ...androidCapabilities(available, sdkLevel) };
+  return { sdkLevel, osVersion, ...(expectedSerial && { serialConfirmed }), ...androidCapabilities(available, sdkLevel) };
 }

@@ -1,7 +1,8 @@
 import { TranslatedText } from './TranslatedText';
 import { downloadFile as downloadKeyFile } from './browser-files';
 import { roleLabel } from './permissions';
-import { getLocale, localizeText, t } from './i18n';
+import { localizeText, t } from './i18n';
+import { dateLabel } from './localized-format';
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, type AdbPublicKey, type AdbUserKey, type NewAdbUserKey, type User } from './api';
 import { Icon } from './icons';
@@ -12,12 +13,6 @@ import './AdbKeysPage.css';
 
 const MAX_PUBLIC_KEY_FILE_BYTES = 2048;
 const MAX_KEYS = 20;
-
-function dateLabel(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '—' :
-    new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(date);
-}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : t('ui.8f9c4884b8f9');

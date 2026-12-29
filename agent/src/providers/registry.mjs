@@ -37,7 +37,8 @@ export class ProviderRegistry {
       const current = existing.sessions.get(sessionId);
       if (current.cleanupPending) throw new Error(agentMessage('agent.2162454b0b76'));
       if (current.startupPending) throw new Error(agentMessage('agent.eb3597029ef9'));
-      if ((params?.kind !== undefined && params.kind !== existing.kind) ||
+      if (Boolean(current.proxyOnly) !== Boolean(params?.profile?.proxyOnly) ||
+          (params?.kind !== undefined && params.kind !== existing.kind) ||
           (existing.kind === 'emulator' && !sameDisk(current.virtualDevice, params?.profile?.virtualDevice))) {
         throw Object.assign(new Error(agentMessage('agent.5c9e04a77662')), { code: 'device_session_conflict' });
       }
@@ -54,7 +55,7 @@ export class ProviderRegistry {
     await provider?.stop(sessionId, options);
   }
 
-  execute(action, sessionId, params) {
+  execute(action, sessionId, params, options) {
     const { provider, session } = this.require(sessionId);
     const op = provider.ops[action];
     if (!op) throw new Error(agentMessage('agent.unsupportedAction', { p0: action, p1: provider.kind }));
@@ -70,7 +71,7 @@ export class ProviderRegistry {
       error.code = 'device_capability_unavailable';
       throw error;
     }
-    return op(session, params, { sessionId });
+    return op(session, params, { sessionId, ...(action === 'android-proxy' && { options }) });
   }
 
   // Several providers may implement the same node action (device-sanitize); each declines with `undefined`

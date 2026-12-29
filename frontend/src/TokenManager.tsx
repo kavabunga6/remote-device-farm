@@ -1,18 +1,13 @@
 import { TranslatedText } from './TranslatedText';
 import { can } from './permissions';
-import { getLocale, localizeText, t } from './i18n';
+import { localizeText, t } from './i18n';
+import { dateLabel } from './localized-format';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type ApiToken, type User } from './api';
 import { Icon } from './icons';
 import './TokenManager.css';
 
 type TokenKind = ApiToken['kind'];
-
-function dateLabel(value: string | null): string {
-  if (!value) return t('ui.28c54755b53e');
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '—' : new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(date);
-}
 
 function tokenError(error: unknown): string {
   return error instanceof Error ? error.message : t('ui.8f9c4884b8f9');

@@ -49,7 +49,7 @@ export type Session = {
   diskMode?: 'temporary' | 'saved';
   snapshots?: true;
   id: string; ownerId: string; hostId: string; profileId: string; adbKeyId: string | null; state: string;
-  containerId: string | null; orientation: string; audioEnabled: boolean; networkEnabled: boolean;
+  containerId: string | null; orientation: string; audioEnabled: boolean; networkEnabled: boolean; proxyStatusKnown?: boolean;
   createdAt: string; startedAt: string | null; endedAt: string | null;
   deviceType?: string;
   profileName?: string; hostName?: string; ownerName?: string; error?: string | null;
@@ -84,6 +84,7 @@ export function sessionJson(row: Record<string, unknown>): Session {
     containerId: row.container_id == null ? null : String(row.container_id),
     orientation: String(row.orientation), audioEnabled: row.audio_enabled === true,
     networkEnabled: row.network_enabled === true,
+    ...((row.launch_options as LaunchOptions | undefined)?.proxyOnly && { proxyStatusKnown: row.proxy_status_known === true }),
     gpuMode: row.gpu_mode == null ? null : String(row.gpu_mode),
     launchImage: row.launch_image == null ? null : String(row.launch_image),
     launchOptions: mergeLaunchStorage(row.launch_options ?? {}, { diskGb: row.launch_disk_gb == null ? undefined : Number(row.launch_disk_gb), sdcardGb: row.launch_sdcard_gb == null ? undefined : Number(row.launch_sdcard_gb) }),

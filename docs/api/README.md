@@ -302,6 +302,10 @@ bash scripts/rdf.sh release 180
 
 Примеры: [GitHub Actions](../ci/github-actions.md), [GitLab CI](../ci/gitlab-ci.md), [Maestro](../ci/maestro.md), [Appium](../ci/appium.md), [Jenkins](../ci/jenkins.md), [TeamCity](../ci/teamcity.md).
 
+## Доступ к сети только через прокси
+
+Передайте `launchOptions.proxyOnly: true` для старта без интернета или `launchOptions.proxy` для выбора HTTP или SOCKS5. В [руководстве по прокси эмулятора](../guides/emulator-proxy.md) описаны авторизация, выбор по имени, смена и сброс в работающей сессии.
+
 ## Заказ устройства по параметрам
 
 Автоматизации не обязательно знать ID профилей. Вместо `profileId` передайте объект `profile` с нужными свойствами. Сервер выберет включённый профиль, доступный вашему аккаунту: сначала рекомендуемый, затем с самым новым API.

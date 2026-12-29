@@ -27,6 +27,7 @@ next: false
 | --- | --- |
 | Почему устройство ждёт запуска? | [Очередь и слоты](guides/sessions.md#запустить-сессию) · [Нагрузка](guides/node-scaling.md) |
 | Где найти адрес для `adb connect`? | [Подключение ADB](guides/sessions.md#подключить-adb-на-своём-компьютере) |
+| Как исключить прямой выход в интернет? | [Прокси эмулятора](guides/emulator-proxy.md) |
 | Как сохранить настройки и приложения? | [Сохранённая сессия](guides/virtual-phones.md) · [Quick Boot и снимки](guides/boot-and-snapshots.md) |
 | Как вернуться к предыдущему образу? | [Откат сборки](guides/images.md#откат-сборки) |
 | Как автоматизировать запуск и остановку? | [API и CLI](api/README.md) · [OpenAPI](api/openapi.yaml) · [MCP](ci/mcp.md) |

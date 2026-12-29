@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { emulatorSerial } from './emulator-identity.mjs';
 import assert from 'node:assert/strict';
 import { DockerClient } from './docker.mjs';
 import { resolveGpuBackend, validateDockerOptions } from './docker-options.mjs';
@@ -28,10 +29,11 @@ test('createEmulator applies the allowlisted container options and custom variab
   await docker.createEmulator({ sessionId: 's', agentId: 'h', selfContainerId: 'a', adbPublicKey: 'KEY',
     profile: { image: 'x/y:1', cpu: 2, memoryMb: 4096, guestMemoryMb: null, guestCores: null, diskGb: 4, emulatorParams: '-no-snapshot', containerEnv: { SECRET: 'v' },
       dockerOptions: { shmSizeMb: 256, ulimits: [{ name: 'nofile', soft: 1, hard: 2 }], tmpfs: [{ path: '/dev/shm', sizeMb: 8 }], sysctls: { 'net.core.somaxconn': '128' },
-        command: ['run', '--x'], entrypoint: ['/start.sh'], adbKeyEnv: 'MY_ADB_KEY', emulatorParamsEnv: 'EMU_ARGS' } } });
+        command: ['run', '--x'], entrypoint: ['/start.sh'], adbKeyEnv: 'MY_ADB_KEY', emulatorParamsEnv: 'EMU_ARGS',
+        farmFlags: ['android-serialno', 'partition-size', 'gpu'] } } });
   const body = calls.find((call) => call.path.startsWith('/containers/create')).body;
   assert.ok(body.Env.includes('MY_ADB_KEY=KEY'));
-  assert.ok(body.Env.some((value) => value.startsWith('EMU_ARGS=-no-snapshot')));
+  assert.ok(body.Env.includes(`EMU_ARGS=-android-serialno ${emulatorSerial('s')} -no-snapshot -partition-size 4096 -gpu swiftshader_indirect`));
   assert.ok(!body.Env.some((value) => value.startsWith('ADBKEY_PUB=') || value.startsWith('EMULATOR_PARAMS=')));
   assert.equal(body.HostConfig.ShmSize, 256 * 1024 * 1024);
   assert.deepEqual(body.HostConfig.Ulimits, [{ Name: 'nofile', Soft: 1, Hard: 2 }]);

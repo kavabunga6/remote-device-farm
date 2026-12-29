@@ -30,6 +30,7 @@ export interface Host extends LiveHostTelemetry {
   androidHardwareModels?: boolean;
   androidCustomDisplay?: boolean;
   androidSnapshots?: boolean;
+  androidProxyOnly?: boolean;
   devices: HostDevice[];
   id: string;
   name: string;
@@ -107,6 +108,7 @@ interface HostPayload {
     androidHardwareModels?: boolean;
     androidCustomDisplay?: boolean;
     androidSnapshots?: boolean;
+    androidProxyOnly?: boolean;
     cpuCores?: number;
     maxNodeSlots?: number;
     dynamicSlotLimit?: number;
@@ -158,6 +160,7 @@ function hostFromPayload(host: HostPayload): Host {
     hostIp: host.metrics?.hostIp,
     androidHardwareModels: host.metrics?.androidHardwareModels === true,
     androidCustomDisplay: host.metrics?.androidCustomDisplay === true,
+    androidProxyOnly: host.metrics?.androidProxyOnly === true,
     androidSnapshots: host.metrics?.androidSnapshots === true,
     privilegedEmulatorsAllowed: host.metrics?.privilegedEmulatorsAllowed === true,
     diskTotalGb: host.metrics?.diskTotalGb, diskFreeGb: host.metrics?.diskFreeGb,

@@ -1,5 +1,5 @@
 import { t } from './i18n';
-import { AUDIO_SIGNAL_THRESHOLD, decodeBase64, type StreamMessage } from './session-media';
+import { AUDIO_SIGNAL_THRESHOLD, decodeBase64, mediaErrorText, type StreamMessage } from './session-media';
 
 type AudioOwner = {
   closed(): boolean;
@@ -12,7 +12,6 @@ type AudioOwner = {
   playback(hasSignal: boolean): void;
   transport(value: 'websocket' | 'webrtc'): void;
 };
-const errorText = (error: unknown) => error instanceof Error ? error.message : t('ui.b9f61453dd3f');
 const MAX_AUDIO_LAG_MS = 300;
 
 /** Decodes one connection's audio; the hook owns the user-gesture AudioContext. */
@@ -59,7 +58,7 @@ export class SessionAudio {
       } catch (error) {
         this.configured = false;
         this.owner.clearPlayback();
-        if (this.owner.enabled()) this.owner.notice(t('ui.0d3affb22351', { p0: errorText(error) }));
+        if (this.owner.enabled()) this.owner.notice(t('ui.0d3affb22351', { p0: mediaErrorText(error) }));
       }
     }
   }
@@ -108,7 +107,7 @@ export class SessionAudio {
     } catch (error) {
       this.reset();
       this.owner.clearPlayback();
-      if (this.owner.enabled()) this.owner.notice(t('ui.04b49ea56cd6', { p0: errorText(error) }));
+      if (this.owner.enabled()) this.owner.notice(t('ui.04b49ea56cd6', { p0: mediaErrorText(error) }));
     }
   }
 
@@ -215,6 +214,6 @@ export class SessionAudio {
 
   private playbackError(error: unknown): void {
     this.owner.clearPlayback();
-    this.owner.notice(t('ui.93f3de906b00', { p0: errorText(error) }));
+    this.owner.notice(t('ui.93f3de906b00', { p0: mediaErrorText(error) }));
   }
 }

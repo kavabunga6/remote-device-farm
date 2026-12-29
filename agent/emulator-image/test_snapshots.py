@@ -61,7 +61,8 @@ boot() {
 class SnapshotPolicyTest(unittest.TestCase):
     def script(self, commands):
         with tempfile.TemporaryDirectory(prefix="rdf-snapshots-") as root:
-            env = dict(os.environ, HELPER=(HERE / "rdf-snapshots.sh").as_posix())
+            env = dict(os.environ, HELPER=(HERE / "rdf-snapshots.sh").as_posix(),
+                       RADIO_HELPER=(HERE / "rdf-radios.sh").as_posix())
             result = subprocess.run([BASH, "-s"], cwd=root, env=env, input=(HARNESS + commands + "\n").encode(),
                                     capture_output=True, timeout=60)
             self.assertEqual(result.returncode, 0, (result.stdout + result.stderr).decode(errors="replace"))
@@ -96,9 +97,19 @@ if quick_receipt >/dev/null; then fail "accepted a dirty mapped file"; fi
         self.script(cleanup + r"""
 pids=() xorg_pid='' emulator_pid=42 requested_stop=1
 gpu_mode=host ram=4096 cores=4 data=8192 sd_args=()
+source "$RADIO_HELPER"
+extra=(-android-serialno RDF0123456789ABCDEF -adb-path /bin/false)
+RDF_RADIO_ADB_PORT=20001 RDF_RADIO_BT=06:12:34:56:78:9A RDF_RADIO_PHONE=15555210001
+configure_serial
+configure_radios phone
+avd_layout+="$radio_binding"
 RDF_QUICK_BOOT=1 RDF_SNAPSHOTS=0 RDF_SNAPSHOT="" RDF_REQUIRE_EXISTING=0
 parse_snapshot_options
 """ + args + r"""
+[[ " ${emulator_args[*]} " == *' -ports 5556,20001 '* ]]
+[[ " ${emulator_args[*]} " == *' -phone-number 15555210001 '* ]]
+[[ " ${emulator_args[*]} " == *' -append-userspace-opt androidboot.serialno=RDF0123456789ABCDEF '* ]]
+[[ " ${emulator_args[*]} " != *' -android-serialno '* ]]
 [[ " ${emulator_args[*]} " != *' -no-snapshot '* && "${boot_args[*]}" == '-no-snapshot-load' ]]
 seq=1 finish=save
 (cleanup)

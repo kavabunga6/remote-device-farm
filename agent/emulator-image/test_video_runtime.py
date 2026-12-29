@@ -78,8 +78,8 @@ class VideoRuntime(unittest.TestCase):
             boots = [':'.join(row) for row in product(('avd-v1',), ('yes', 'no'), ('0', '1'), ('0', '1'), ('0', '1'))]
             cases += list(product(('nvidia', 'off'), ('unset', '1', '0'), ('lib', 'parser'), ('driver',),
                                   ('lo',), ('no', 'yes'), ('tested', 'old'), boots, ('nvdec-gles',)))
-            # CPU launches need only the modem library, including on a saved device.
-            cases += list(product(('off',), ('unset',), ('modem',), ('absent',), [*networks, 'unknown'],
+            # The modem must also work without any decoder libraries or GPU on a saved device.
+            cases += list(product(('off', 'nvidia', 'dri'), ('unset',), ('modem',), ('absent',), [*networks, 'unknown'],
                                   ('no', 'yes'), ('absent',), ['temporary', *boots], ('default',)))
             commands = ''.join(' '.join(row) + '\n' for row in cases)
             result = subprocess.run([BASH, '-c', HARNESS], cwd=root, input=commands.encode(),
@@ -95,16 +95,15 @@ class VideoRuntime(unittest.TestCase):
                               and playback == 'nvdec-gles' and opt in ('unset', '1'))
                 if compatible:
                     expected.append('ANDROID_EMU_MEDIA_DECODER_CUDA_VPX=1')
-                if mode == 'off' and lib in ('lib', 'modem') and net == 'lo' and preload == 'no':
-                    expected.append(f'LD_PRELOAD={lib}/modem-loopback.so')
-                if mode == 'nvidia' and (opt == '1' or compatible) and lib != 'missing' and driver == 'driver':
+                shims = []
+                if mode in ('off', 'nvidia', 'dri') and lib in ('lib', 'modem') and net == 'lo' and preload == 'no':
+                    shims.append(f'{lib}/modem-loopback.so')
+                if mode == 'nvidia' and (opt == '1' or compatible) and lib in ('lib', 'parser') and driver == 'driver':
                     expected.append(f'LD_LIBRARY_PATH={lib}:/existing')
-                    if lib == 'lib' and preload == 'no':
-                        shims = ['lib/modem-loopback.so'] if net == 'lo' else []
-                        if sdk == 'tested' and fresh:
-                            shims.append('lib/x11-threads.so')
-                        if shims:
-                            expected.append('LD_PRELOAD=' + ':'.join(shims))
+                    if lib == 'lib' and preload == 'no' and sdk == 'tested' and fresh:
+                        shims.append('lib/x11-threads.so')
+                if shims:
+                    expected.append('LD_PRELOAD=' + ':'.join(shims))
                 env, args = output.split('|')
                 self.assertEqual(env, ' '.join(expected), row)
                 self.assertEqual(args, '-feature -Vulkan' if compatible else '', row)

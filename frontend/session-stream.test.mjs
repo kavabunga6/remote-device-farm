@@ -16,6 +16,7 @@ const bundle = await build({
 // Run the hook's effects with isolated browser resources; no DOM or real codecs
 // are required to deliver close events and queued decoder callbacks.
 function mountStream({ videoConfigureError = false, renderError = false, preparing = false } = {}) {
+  const listeners = new Map(), navigator = { onLine: true };
   const effects = [];
   const layoutEffects = [];
   const updates = [];
@@ -40,7 +41,8 @@ function mountStream({ videoConfigureError = false, renderError = false, prepari
     sent = [];
     constructor(url, protocol) { this.protocol = protocol; sockets.push(this); }
     send(data) { this.sent.push(JSON.parse(data)); }
-    close() { this.readyState = 2; }
+    closeCalls = 0;
+    close() { this.readyState = 2; this.closeCalls++; }
     finishClose() { this.readyState = Socket.CLOSED; this.onclose?.(); }
     message(message) { this.onmessage?.({ data: JSON.stringify(message) }); }
   }
@@ -69,7 +71,7 @@ function mountStream({ videoConfigureError = false, renderError = false, prepari
   }
   const react = {
     useRef: value => ({ current: value }),
-    useState: value => [value, update => updates.push(update)],
+    useState: value => [typeof value === 'function' ? value() : value, update => updates.push(update)],
     useEffect: effect => effects.push(effect),
     useLayoutEffect: effect => layoutEffects.push(effect),
   };
@@ -78,7 +80,7 @@ function mountStream({ videoConfigureError = false, renderError = false, prepari
     document,
     requestAnimationFrame: callback => { const id = nextTimer++; animations.set(id, callback); return id; },
     cancelAnimationFrame: id => animations.delete(id),
-    module, Error, atob, ArrayBuffer, navigator: { onLine: true }, performance: { now: () => now },
+    module, Error, atob, ArrayBuffer, navigator, performance: { now: () => now },
     require: id => {
       if (id === 'react') return react;
       if (id === './api') return { sessionSocketUrl: id => 'ws://localhost/session/' + id };
@@ -86,7 +88,9 @@ function mountStream({ videoConfigureError = false, renderError = false, prepari
     },
     WebSocket: Socket, VideoDecoder: Video, AudioDecoder: Audio, EncodedVideoChunk: class {},
     window: {
-      VideoDecoder: Video, AudioDecoder: Audio, addEventListener() {}, removeEventListener() {},
+      VideoDecoder: Video, AudioDecoder: Audio,
+      addEventListener(name, callback) { listeners.set(name, callback); },
+      removeEventListener(name, callback) { if (listeners.get(name) === callback) listeners.delete(name); },
       setInterval: (callback, ms) => { intervals.set(ms, callback); return ms; },
       clearInterval: id => intervals.delete(id),
       setTimeout: callback => { const id = nextTimer++; timers.set(id, () => { timers.delete(id); callback(); }); return id; },
@@ -102,6 +106,7 @@ function mountStream({ videoConfigureError = false, renderError = false, prepari
   return {
     hook, socket: sockets[0], videos, audios, timers, intervals, updates,
     advance: ms => { now += ms; },
+    offline() { navigator.onLine = false; listeners.get('offline')(); },
     drawn, animations, visibility,
     hide(hidden) { document.hidden = hidden; for (const listener of visibility) listener(); },
     refresh() {
@@ -701,4 +706,89 @@ test('NVENC absorbs three-frame bursts at 60 Hz, discards stale batches and neve
   assert.equal(stream.drawn.length, 182);
   assert.equal(stream.drawn.at(-1).timestamp, 4100000);
   stream.unmount();
+});
+
+test('a stream publishes only changed metadata while counting all displayed frames', () => {
+  const stream = mountStream();
+  stream.socket.message(videoConfig);
+  const output = stream.videos[0].callbacks.output;
+  output(frame());
+  const first = stream.updates.length;
+  for (let i = 1; i < 60; i++) output(frame());
+  assert.equal(stream.updates.length, first);
+  assert.equal(stream.drawn.length, 60);
+  stream.advance(1000);
+  stream.intervals.get(1000)();
+  assert.equal(stream.updates.at(-1)({ fps: null }).fps, 60);
+  output({ ...frame(), displayWidth: 20 });
+  assert.equal(stream.updates.at(-1)({ width: 10, height: 10 }).width, 20);
+  stream.unmount();
+});
+
+test('generated late events after an offline transition cannot revive a half-open connection', () => {
+  let seed = 0x9acd07;
+  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0);
+  for (const transport of [videoConfig, nvencConfig]) {
+    const stream = mountStream();
+    const { socket } = stream;
+    socket.onopen();
+    socket.message(ready);
+    socket.message(transport);
+    socket.message(audioConfig);
+    const lateEvents = [
+      socket.onopen, socket.onclose, socket.onerror,
+      socket.onmessage.bind(null, { data: JSON.stringify(ready) }),
+      socket.onmessage.bind(null, { data: JSON.stringify(transport) }),
+      ...stream.intervals.values(), ...stream.timers.values(),
+    ];
+    const video = stream.videos[0], audio = stream.audios[0];
+    video.callbacks.output(frame());
+    stream.offline();
+    assert.equal(socket.readyState, 2);
+    const updates = stream.updates.length;
+    const sent = socket.sent.length;
+    for (let step = 0; step < 100; step++) {
+      if (step === 50) stream.unmount();
+      lateEvents[random() % lateEvents.length]();
+      const pending = frame();
+      (step % 2 ? video : audio).callbacks.output(pending);
+      assert.equal(pending.closeCalls, 1);
+      assert.equal(stream.hook.send({ kind: 'touch', action: 'up' }), false);
+      assert.equal(stream.updates.length, updates);
+      assert.equal(socket.sent.length, sent);
+      assert.equal(stream.timers.size + stream.intervals.size + stream.animations.size + stream.visibility.size, 0);
+      assert.equal(video.closeCalls, 1);
+      assert.equal(audio.closeCalls, 1);
+    }
+    assert.equal(socket.closeCalls, 1);
+  }
+});
+
+test('source negotiation tolerates metadata reordering and reacts to a revoked policy or codec change', async () => {
+  const result = await build({
+    entryPoints: [fileURLToPath(new URL('./src/session-source.ts', import.meta.url))],
+    bundle: true, write: false, format: 'cjs', platform: 'browser', external: ['./i18n'],
+  });
+  const window = { RTCPeerConnection: class {}, RTCRtpReceiver: class {} };
+  const module = { exports: {} };
+  vm.runInNewContext(result.outputFiles[0].text, { module, window, require: () => ({ t: key => key }) });
+  const { SessionSource } = module.exports;
+  const allow = { type: 'rtc-capabilities', available: true, canSelectScrcpy: true };
+  for (const codec of [videoConfig, nvencConfig, { type: 'video-config', codec: 'vp8' }]) {
+    for (const first of [allow, codec]) for (const revoke of [true, false]) {
+      const starts = [], reasons = [], published = [];
+      const source = new SessionSource({ start: config => starts.push(config) }, value => published.push(value), value => reasons.push(value));
+      source.handle(first);
+      assert.equal(starts.length, 0);
+      for (const message of [allow, codec, allow, codec]) source.handle(message);
+      assert.equal(starts.length, 1);
+      assert.equal(published.at(-1).canSelectScrcpy, true);
+      assert.equal(published.at(-1).reason, '');
+      if (codec.codec === 'vp8') source.handle({ type: 'frame', nativeTouches: true, mime: 'image/png' });
+      assert.deepEqual(reasons, []);
+      if (revoke) source.handle({ type: 'rtc-capabilities', available: false, reason: 'denied' });
+      else source.handle(codec === nvencConfig ? videoConfig : nvencConfig);
+      assert.deepEqual(reasons, [revoke ? 'denied' : null]);
+    }
+  }
 });

@@ -16,7 +16,7 @@ type Props = {
   textInput: ReactNode;
   audio: ReactNode;
   rotate?: { landscape: boolean; busy: boolean; onClick: () => void };
-  network?: { enabled: boolean; busy: boolean; onClick: () => void };
+  network?: { proxyOnly?: boolean; unknown?: boolean; enabled: boolean; busy: boolean; onClick: () => void };
   upload?: { pending: boolean; disabled: boolean; onClick: () => void };
   capture: ReturnType<typeof useSessionCapture>;
   captureReady: boolean;
@@ -47,8 +47,9 @@ export function AndroidDeviceControls({ onKey, canControl, textInput, audio, rot
     upload={upload && <DeviceControl icon="upload" pending={upload.pending} label={t('ui.f48012de6546')}
       title={t('ui.b59947f1458d')} onClick={upload.onClick} disabled={upload.disabled}/>}
     hardware={<>
-      {network && <DeviceControl icon={network.enabled ? 'wifi' : 'wifiOff'} aria-pressed={network.enabled} data-state={network.enabled ? 'enabled' : undefined}
-        label={t(network.enabled ? 'ui.1866e096f838' : 'ui.fcfc99f6b5e8')} onClick={network.onClick} disabled={network.busy}/>}
+      {network && <DeviceControl icon={network.unknown ? 'shield' : network.enabled ? 'wifi' : 'wifiOff'} aria-pressed={network.proxyOnly ? undefined : network.enabled} data-state={!network.unknown && network.enabled ? 'enabled' : undefined}
+        label={network.proxyOnly ? t('androidProxy.title') : t(network.enabled ? 'ui.1866e096f838' : 'ui.fcfc99f6b5e8')}
+        aria-haspopup={network.proxyOnly ? 'dialog' : undefined} onClick={network.onClick} disabled={network.busy}/>}
       {androidHardware.map(([icon, message, code]) =>
         <DeviceControl key={code} icon={icon} label={t(message)} onClick={() => onKey(code)} disabled={!canControl}/>)}
     </>}/>;

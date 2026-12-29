@@ -1,6 +1,7 @@
 import { validateOutboundProxy } from './outbound-proxy.mjs';
 import { diagnostic } from './diagnostics.mjs';
 import net from 'node:net';
+import { proxyOptions, proxyCommand } from './proxy-only/policy.mjs';
 import { validateNetworkInspectorParams } from './network-inspector.mjs';
 import { agentMessage } from './messages.mjs';
 import { chmod, mkdir, rm } from 'node:fs/promises';
@@ -52,7 +53,7 @@ function validateBuildRequest(request) {
 
 export function validateControlRequest(request) {
   if (!request || typeof request !== 'object' || Array.isArray(request) ||
-      typeof request.op !== 'string' || !['virtualDeviceStatus', 'virtualDeviceUsage', 'virtualDeviceDelete', 'hostInfo', 'recover', 'verifyRecovery', 'inventory', 'start', 'stop', 'diagnostics', 'containerPerformance', 'setEgress', 'androidSnapshots', 'emuConsole', 'networkInspector', 'cameraImage', 'setPolicy', 'emulatorCatalog', 'emulatorCatalogStatus', 'emulatorBuild', 'emulatorCancel', 'emulatorJobs', 'prewarmImage', 'imageCache', 'imageCacheRemove'].includes(request.op)) {
+      typeof request.op !== 'string' || !['virtualDeviceStatus', 'virtualDeviceUsage', 'virtualDeviceDelete', 'hostInfo', 'recover', 'verifyRecovery', 'inventory', 'start', 'stop', 'diagnostics', 'containerPerformance', 'setEgress', 'androidProxy', 'androidSnapshots', 'emuConsole', 'networkInspector', 'cameraImage', 'setPolicy', 'emulatorCatalog', 'emulatorCatalogStatus', 'emulatorBuild', 'emulatorCancel', 'emulatorJobs', 'prewarmImage', 'imageCache', 'imageCacheRemove'].includes(request.op)) {
     throw new Error(diagnostic('control-ipc.6b12683987'));
   }
   const fields = {
@@ -62,6 +63,7 @@ export function validateControlRequest(request) {
     start: ['op', 'sessionId', 'profile', 'adbPublicKey'],
     stop: ['op', 'sessionId', 'captureDiagnostics'], diagnostics: ['op', 'sessionId'], setEgress: ['op', 'sessionId', 'enabled'],
     containerPerformance: ['op', 'sessionId'],
+    androidProxy: ['op', 'sessionId', 'params', 'deadline'],
     androidSnapshots: ['op', 'sessionId', 'containerId', 'virtualDevice', 'params'],
     emuConsole: ['op', 'sessionId', 'args'],
     cameraImage: ['op', 'sessionId', 'params'], networkInspector: ['op', 'sessionId', 'params'],
@@ -87,6 +89,10 @@ export function validateControlRequest(request) {
   }
   if (request.op === 'virtualDeviceUsage') validateVirtualDevice(request.virtualDevice);
   if (request.op === 'virtualDeviceDelete') validateDiskDeletion(request);
+  if (request.op === 'androidProxy') {
+    proxyCommand(request.params);
+    if (!Number.isSafeInteger(request.deadline) || request.deadline <= Date.now()) throw new Error('android_proxy_unavailable');
+  }
   if (request.op === 'networkInspector') validateNetworkInspectorParams(request.params);
   if (request.op === 'setEgress' && typeof request.enabled !== 'boolean') throw new Error(diagnostic('control-ipc.3cc5b36350'));
   if (request.op === 'cameraImage' && (!request.params || !['status', 'set', 'reset', 'show'].includes(request.params.op) || Object.keys(request.params).some(k => !['op', 'imageBase64'].includes(k)) || (request.params.op === 'set' && (typeof request.params.imageBase64 !== 'string' || request.params.imageBase64.length > 350000)))) throw new Error(agentMessage('agent.camera.invalidRequest'));
@@ -108,10 +114,10 @@ export function validateControlRequest(request) {
   if (request.op === 'emulatorJobs' && request.acknowledged !== undefined && (!Array.isArray(request.acknowledged) || request.acknowledged.length > 50 || request.acknowledged.some(id => typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,64}$/.test(id)))) throw new Error(diagnostic('control-ipc.bd727c5d26'));
   if (request.op === 'start' &&
       (!request.profile || typeof request.profile !== 'object' || Array.isArray(request.profile) ||
-       Object.keys(request.profile).some((key) => !['virtualDevice', 'quickBoot', 'snapshots', 'snapshot', 'image', 'cpu', 'memoryMb', 'guestMemoryMb', 'guestCores', 'diskGb', 'sdcardGb', 'sdCardMb', 'emulatorParams', 'containerEnv', 'dockerOptions', 'gpuMode', 'gpuBackend', 'deviceType', 'form', 'model', 'customDisplay', 'resolution', 'density', 'registryAuth'].includes(key)))) {
+       Object.keys(request.profile).some((key) => !['proxyOnly', 'proxy', 'virtualDevice', 'quickBoot', 'snapshots', 'snapshot', 'image', 'cpu', 'memoryMb', 'guestMemoryMb', 'guestCores', 'diskGb', 'sdcardGb', 'sdCardMb', 'emulatorParams', 'containerEnv', 'dockerOptions', 'gpuMode', 'gpuBackend', 'deviceType', 'form', 'model', 'customDisplay', 'resolution', 'density', 'registryAuth'].includes(key)))) {
     throw new Error(diagnostic('control-ipc.dc8c1d2ec2'));
   }
-  if (request.op === 'start') snapshotOptions(request.profile);
+  if (request.op === 'start') { snapshotOptions(request.profile); proxyOptions(request.profile); }
   if (request.op === 'start' && request.profile.customDisplay !== undefined) validateCustomDisplay(request.profile);
   if (request.op === 'start' && request.profile.virtualDevice !== undefined) validateVirtualDevice(request.profile.virtualDevice);
   if (request.op === 'start' &&
@@ -203,6 +209,11 @@ export class ControlClient {
   diagnostics(sessionId, onLog, signal) { return this.request('diagnostics', { sessionId }, 15_000, { onLog, signal }); }
   containerPerformance(sessionId) { return this.request('containerPerformance', { sessionId }, 5000); }
   stop(sessionId, { captureDiagnostics, ...options } = {}) { return this.request('stop', { sessionId, captureDiagnostics }, STOP_TIMEOUT_MS, options); }
+  androidProxy(sessionId, params, { deadline = Date.now() + 28_000, signal } = {}) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error('android_proxy_unavailable');
+    return this.request('androidProxy', { sessionId, params, deadline }, Math.min(remaining, 30_000), { signal });
+  }
   setEgress(sessionId, enabled) { return this.request('setEgress', { sessionId, enabled }, 60_000); }
   networkInspector(sessionId, params) { return this.request('networkInspector', { sessionId, params }, 60_000); }
   cameraImage(sessionId, params) { return this.request('cameraImage', { sessionId, params }, 60_000); }

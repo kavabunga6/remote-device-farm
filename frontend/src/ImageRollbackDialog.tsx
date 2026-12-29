@@ -1,7 +1,8 @@
 import { imageDisplay } from './registry-images';
 import { useState } from 'react';
 import { AdminActionConfirm } from './AdminActionConfirm';
-import { getLocale, t } from './i18n';
+import { t } from './i18n';
+import { dateLabel } from './localized-format';
 import { imageManagementApi, type ManagedImage } from './image-management-api';
 import { ImageProfileDisclosure } from './ManagedImageDetails';
 
@@ -15,7 +16,7 @@ export function ImageRollbackDialog({ item, onClose, onDone }: {
   const { rollback, digest } = item;
   if (!rollback || !digest) return null;
   const display = imageDisplay(item);
-  const builtAt = new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(rollback.builtAt));
+  const builtAt = dateLabel(rollback.builtAt);
   const profiles = item.uses.filter(use => use.kind === 'profile' && rollback.profiles.includes(use.id));
   const apply = async () => {
     if (busy) return;

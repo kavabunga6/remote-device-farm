@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { emulatorSerial } from './emulator-identity.mjs';
 import { setImmediate } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import { AgentControl } from './agent-control.mjs';
@@ -61,7 +62,10 @@ test('provider reports ready only after sys.boot_completed and holds the slot du
     streams: {}, appTransfers: {}, envTools: {},
     control: { start: async (id, p, key, report) => { report({ stage: 'creating' }); return { containerId: 'created', name: 'rdf-' + id, networkEnabled: true }; }, inventory: async () => [{ containerId: 'created', running: true }], stop: async () => {} },
     adb: { publicKey: async () => 'QUJDRA==', connect: async () => {}, run: async (serial, argv) => {
-      if (argv[1] === 'settings') { settings.push(argv); return { exitCode: 0 }; }
+      if (argv[1] === 'settings') {
+        settings.push(argv);
+        return { exitCode: 0, stdout: argv[4] === 'get' ? emulatorSerial('session-booting') : '' };
+      }
       if (argv[1] === 'getprop' && argv.length === 2) return { exitCode: 0, stdout: '[ro.build.version.sdk]: [37]' };
       assert.deepEqual(argv, ['shell', 'getprop', 'sys.boot_completed']);
       entered.resolve();
@@ -81,19 +85,20 @@ test('provider reports ready only after sys.boot_completed and holds the slot du
   assert.deepEqual(settings, [
     ['shell', 'settings', '--user', 'current', 'put', 'system', 'screen_off_timeout', '2147483647'],
     ['shell', 'settings', '--user', 'current', 'put', 'system', 'show_touches', '1'],
+    ['shell', 'settings', '--user', 'current', 'put', 'global', 'device_name', emulatorSerial('session-booting')],
+    ['shell', 'settings', '--user', 'current', 'get', 'global', 'device_name'],
   ]);
 });
 
 test('post-boot ADB tasks overlap and settle before ready or cancelled teardown in every completion order', { timeout: 5000 }, async t => {
   const warnings = t.mock.method(console, 'warn', () => {});
-  const tasks = ['screen_off_timeout', 'show_touches', 'getprop'];
-  const orders = tasks.flatMap(first => {
-    const [a, b] = tasks.filter(task => task !== first);
-    return [[first, a, b], [first, b, a]];
-  });
-  orders.push(['getprop']); // Existing disks preserve both user settings.
+  const tasks = ['screen_off_timeout', 'show_touches', 'device_name', 'getprop'];
+  const permutations = rest => !rest.length ? [[]] : rest.flatMap(first =>
+    permutations(rest.filter(t => t !== first)).map(tail => [first, ...tail]));
+  const orders = permutations(tasks);
+  orders.push(['getprop']); // Existing disks preserve all user settings, including a custom name.
   for (const order of orders) for (const mode of ['success', 'failure', 'cancel']) {
-    const existingDisk = order.length === 1;
+    const existingDisk = order.length === 1, identityWarnings = [];
     const slots = new SlotReservations(), events = [], calls = new Map(), controller = new AbortController();
     const provider = new EmulatorProvider({
       config, slotReservations: slots, metrics: async () => host, streams: {}, appTransfers: {},
@@ -106,6 +111,7 @@ test('post-boot ADB tasks overlap and settle before ready or cancelled teardown 
         publicKey: async () => 'QUJDRA==', connect: async () => {},
         run: async (serial, args, options) => {
           if (args[2] === 'sys.boot_completed') return { exitCode: 0, stdout: '1' };
+          if (args[1] === 'settings' && args[4] === 'get') return { exitCode: 0, stdout: emulatorSerial('session-parallel') };
           const task = args[1] === 'settings' ? args[6] : args[1];
           const call = deferred();
           calls.set(task, { ...call, options });
@@ -115,7 +121,10 @@ test('post-boot ADB tasks overlap and settle before ready or cancelled teardown 
     });
     const start = provider.start('session-parallel', { profile }, {
       signal: controller.signal, onProgress: event => events.push(event.stage),
-      onLog: event => { if (event.code === 'session.android_ready') events.push('android_ready'); },
+      onLog: event => {
+        if (event.code === 'session.android_ready') events.push('android_ready');
+        if (event.code === 'session.android_identity_unconfirmed') identityWarnings.push(event.message);
+      },
     });
     const result = mode === 'cancel' ? assert.rejects(start, /cancelled boot/) : start;
     await setImmediate();
@@ -137,6 +146,9 @@ test('post-boot ADB tasks overlap and settle before ready or cancelled teardown 
       await setImmediate();
     }
     const device = await result;
+    const rejectedName = mode === 'failure' && order[0] === 'device_name';
+    assert.equal(identityWarnings.length, rejectedName ? 1 : 0);
+    if (rejectedName) assert.match(identityWarnings[0], /device_name/);
     assert.equal(slots.pending.size, 0);
     if (mode === 'cancel') {
       assert.deepEqual(events, ['booting', 'cleanup']);
@@ -146,7 +158,7 @@ test('post-boot ADB tasks overlap and settle before ready or cancelled teardown 
       assert.equal(device.sdkLevel, mode === 'failure' && order[0] === 'getprop' ? null : 37);
     }
   }
-  assert.equal(warnings.mock.callCount(), 4);
+  assert.equal(warnings.mock.callCount(), 12); // The six device-name rejections go to the session journal.
 });
 
 test('boot keeps a healthy ADB transport and reconnects only after failed probes', async () => {

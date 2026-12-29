@@ -1,0 +1,222 @@
+import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
+import { selectDeviceView } from './device-workspace';
+
+const sessionId = 'cbd55091-aaaa-bbbb-cccc-000000000001';
+const preset = { id: 'ad71b749-2412-47db-b4aa-2107f5a37bd3', name: 'Lab', protocol: 'socks5' };
+const endpoint = { host: '8.8.8.8', port: 3128 };
+const auth = { username: 'test-login', password: 'unit-test-only' };
+const variants = [
+  { width: 1440, theme: 'light', fontScale: 1, lang: 'ru' },
+  { width: 1280, theme: 'dark', fontScale: 1.25, lang: 'en' },
+  { width: 1366, theme: 'light', fontScale: 1, lang: 'ar' },
+  { width: 1920, theme: 'dark', fontScale: 1.25, lang: 'ru' },
+];
+
+async function prepare(page: Page, variant: typeof variants[number]) {
+  const { theme, fontScale, lang, width } = variant;
+  await page.setViewportSize({ width, height: 960 });
+  await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: theme as 'light' | 'dark' });
+  await page.addInitScript(language => localStorage.setItem('rdf.language', language), lang);
+  await page.route('**/api/me/preferences*', route => route.fulfill({ json: {
+    preferences: { theme, fontScale, fontFamily: 'system', defaultAdbKeyId: null },
+  }}));
+  await page.route('**/api/me/notifications', route => route.fulfill({ json: { notifications: [] } }));
+  await page.route('**/api/android-proxies', route => route.fulfill({ json: { proxies: [preset] } }));
+}
+
+async function fill(group: Locator, protocol = 'socks5') {
+  const fields = group.locator('.android-proxy-fields');
+  const row = fields.locator('.android-proxy-endpoint');
+  await row.locator('select').selectOption(protocol);
+  await row.locator('input').first().fill(endpoint.host);
+  await row.locator('input').last().fill(String(endpoint.port));
+  await fields.getByRole('checkbox').check();
+  await fields.locator('input[autocomplete=off]').last().fill(auth.username);
+  await fields.locator('input[type=password]').fill(auth.password);
+}
+
+async function layout(group: Locator, info: TestInfo, tag: string) {
+  await group.scrollIntoViewIfNeeded();
+  const geometry = await group.evaluate(el => {
+    const rect = el.getBoundingClientRect();
+    const rows = Array.from(el.querySelectorAll('.android-proxy-row')).map(row =>
+      Array.from(row.querySelectorAll('input,select')).map(field => field.getBoundingClientRect().toJSON()));
+    const checks = Array.from(el.querySelectorAll('.android-proxy-check')).map(check => {
+      const [input, text] = Array.from(check.children).map(c => c.getBoundingClientRect());
+      return Math.abs(input.top + input.bottom - text.top - text.bottom) / 2;
+    });
+    return { rows, checks, overflow: el.scrollWidth - el.clientWidth, left: rect.left, right: rect.right, width: innerWidth };
+  });
+  expect(geometry.left).toBeGreaterThanOrEqual(-1);
+  expect(geometry.right).toBeLessThanOrEqual(geometry.width + 1);
+  expect(geometry.overflow).toBeLessThanOrEqual(1);
+  for (const diff of geometry.checks) expect(diff).toBeLessThanOrEqual(1);
+  expect(geometry.rows).toHaveLength(2);
+  const height = geometry.rows[0][0].height;
+  for (const row of geometry.rows) {
+    for (const [i, control] of row.entries()) {
+      expect(Math.abs(control.height - height)).toBeLessThanOrEqual(1);
+      expect(control.width).toBeGreaterThan(70);
+      if (!i) continue;
+      const previous = row[i - 1];
+      if (control.top >= previous.bottom) {
+        expect(Math.abs(previous.left - control.left)).toBeLessThanOrEqual(1);
+        expect(Math.abs(previous.right - control.right)).toBeLessThanOrEqual(1);
+      } else {
+        expect(Math.abs(previous.top - control.top)).toBeLessThanOrEqual(1);
+        expect(Math.max(previous.left - control.right, control.left - previous.right)).toBeGreaterThanOrEqual(7);
+      }
+    }
+  }
+  await group.screenshot({ path: info.outputPath(tag + '.png'), animations: 'disabled' });
+  await group.page().screenshot({ path: info.outputPath(tag + '-page.png'), animations: 'disabled' });
+}
+
+for (const variant of variants) {
+  const name = variant.theme + ' ' + variant.width + ' ' + variant.lang;
+  test('edit protected route, switch protocol, remove auth and clear · ' + name, async ({ page }, info) => {
+    await prepare(page, variant);
+    const writes: unknown[] = [];
+    let status: { configured: boolean; protocol?: string } = { configured: false };
+    await page.route('**/api/sessions/' + sessionId, async route => {
+      const data = await (await route.fetch()).json();
+      data.session.launchOptions = { proxyOnly: true };
+      data.session.networkEnabled = status.configured;
+      await route.fulfill({ json: data });
+    });
+    await page.route('**/api/sessions/' + sessionId + '/proxy', route => {
+      const req = route.request();
+      if (req.method() === 'PUT') {
+        const { proxy } = req.postDataJSON();
+        writes.push(proxy);
+        status = { configured: true, protocol: proxy.protocol ?? preset.protocol };
+      } else if (req.method() === 'DELETE') {
+        writes.push(null); status = { configured: false };
+      }
+      return route.fulfill({ json: status });
+    });
+    await page.goto('/#/session/' + sessionId);
+    await expect(page.locator('html')).toHaveAttribute('data-effective-theme', variant.theme);
+    if (variant.lang === 'ar') await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+    await page.locator('.device-control[aria-haspopup=dialog]').last().click();
+    const modal = page.locator('.android-proxy-dialog');
+    const submit = modal.locator('button[type=submit]');
+    const clear = modal.locator('footer button[type=button]');
+    await expect(clear).toBeDisabled();
+    await expect(submit).toBeDisabled();
+    await fill(modal);
+    await layout(modal, info, 'session');
+    await submit.click();
+    await expect(modal.locator('.android-proxy-status')).toContainText('SOCKS5');
+    await expect(modal.locator('input[type=password]')).toHaveCount(0);
+    await fill(modal, 'http');
+    await modal.getByRole('checkbox').uncheck();
+    await expect(modal.locator('input[type=password]')).toHaveCount(0);
+    await submit.click();
+    await expect(modal.locator('.android-proxy-status')).toContainText('HTTP');
+    await modal.locator('.android-proxy-fields > label select').selectOption(preset.id);
+    await expect(modal.locator('.android-proxy-endpoint')).toHaveCount(0);
+    await submit.click();
+    await expect(modal.locator('.android-proxy-status')).toContainText('SOCKS5');
+    await clear.click();
+    await expect(clear).toBeDisabled();
+    expect(writes).toEqual([{ protocol: 'socks5', ...endpoint, ...auth }, { protocol: 'http', ...endpoint }, { presetId: preset.id }, null]);
+    expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(auth.password);
+    await page.keyboard.press('Escape');
+    await expect(modal).toHaveCount(0);
+    if (variant.width === 1440) {
+      await selectDeviceView(page, 'tools');
+      await expect(page.getByRole('tab', { name: 'Трафик' })).toHaveCount(0);
+      await page.getByRole('tab', { name: 'Среда', exact: true }).click();
+      await page.locator('.env-card').filter({ has: page.locator('summary strong').filter({ hasText: /^Сеть$/ }) }).locator('summary').click();
+      await expect(page.locator('.env-proxy-fields')).toHaveCount(0);
+      await page.locator('.env-proxy button[aria-haspopup=dialog]').click();
+      await expect(modal).toBeVisible();
+    }
+  });
+
+  test('protected launch carries only the chosen fields · ' + name, async ({ page }, info) => {
+    await prepare(page, variant);
+    const busy = variant.theme === 'dark';
+    const requests: Record<string, unknown>[] = [];
+    const profile = { id: 'test-37', name: 'Android 17', image: 'registry/rdf-emulator@sha256:' + 'b'.repeat(64),
+      deviceType: 'mobile', cpu: 4, memoryMb: 4096, diskGb: 8, enabled: true, emulatorParams: '', abi: 'x86_64' };
+    await page.route('**/api/profiles', route => route.fulfill({ json: { profiles: [profile] } }));
+    await page.route('**/api/hosts', async route => {
+      const data = await (await route.fetch()).json();
+      for (const host of data.hosts) {
+        host.usedSlots = busy ? host.slots : 0;
+        host.lastSeenAt = new Date().toISOString();
+        host.metrics = { ...host.metrics, androidProxyOnly: true, androidSnapshots: true };
+      }
+      await route.fulfill({ json: data });
+    });
+    for (const path of ['sessions', 'queue']) await page.route('**/api/' + path, route => {
+      if (route.request().method() === 'GET') return route.fulfill({ json: path === 'queue' ? { entries: [] } : { sessions: [] } });
+      expect(path).toBe(busy ? 'queue' : 'sessions');
+      requests.push(route.request().postDataJSON().launchOptions);
+      return route.fulfill({ status: 409, json: { error: { code: 'android_proxy_unavailable', message: 'Test' } } });
+    });
+    await page.goto('/#/overview');
+    await page.locator('button').filter({ hasText: variant.lang === 'en' ? 'New session' : variant.lang === 'ar' ? /جلسة جديدة/ : 'Новая сессия' }).first().click();
+    const modal = page.locator('.create-session-modal');
+    await modal.locator('#create-settings-toggle').click();
+    const group = modal.locator('.android-proxy-launch');
+    await group.locator('summary').click();
+    const isolated = group.getByRole('checkbox').first();
+    await isolated.check();
+    const quickBoot = modal.locator('input[name=quickBoot]');
+    await expect(quickBoot).toBeDisabled();
+    await isolated.uncheck();
+    await expect(quickBoot).toBeEnabled();
+    await isolated.check();
+    const source = group.locator('.android-proxy-fields > label select');
+    await expect(source).toHaveValue('offline');
+    await source.selectOption('manual');
+    await fill(group, 'http');
+    await layout(group, info, 'launch');
+    const submit = modal.locator('.modal-actions button[type=submit]');
+    await submit.click();
+    await expect.poll(() => requests.length).toBe(1);
+    expect(requests[0]).toMatchObject({ proxyOnly: true, proxy: { protocol: 'http', ...endpoint, ...auth } });
+    await source.selectOption(preset.id);
+    await submit.click();
+    await expect.poll(() => requests.length).toBe(2);
+    expect(requests[1]).toMatchObject({ proxyOnly: true, proxy: { presetId: preset.id } });
+    await source.selectOption('offline');
+    await submit.click();
+    await expect.poll(() => requests.length).toBe(3);
+    expect(requests[2]).toMatchObject({ proxyOnly: true });
+    expect(requests[2]).not.toHaveProperty('proxy');
+    expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(auth.password);
+  });
+}
+
+test('admin can add and remove a preset without disclosing its password', async ({ page }, info) => {
+  await prepare(page, variants[0]);
+  const writes: unknown[] = [];
+  let proxies: typeof preset[] = [];
+  await page.route('**/api/android-proxies', route => route.fulfill({ json: { proxies } }));
+  await page.route('**/api/admin/android-proxies**', route => {
+    if (route.request().method() === 'POST') {
+      writes.push(route.request().postDataJSON());
+      proxies = [preset];
+      return route.fulfill({ status: 201, json: { proxy: preset } });
+    }
+    writes.push(route.request().method());
+    proxies = [];
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.goto('/#/admin/settings');
+  const panel = page.locator('.android-proxy-settings');
+  await panel.getByLabel('Название', { exact: true }).fill(preset.name);
+  await fill(panel);
+  await layout(panel, info, 'admin');
+  await panel.getByRole('button', { name: 'Добавить прокси' }).click();
+  await expect(panel.locator('li')).toHaveCount(1);
+  await expect(panel.locator('input[type=password]')).toHaveCount(0);
+  await panel.getByRole('button', { name: /Удалить прокси/ }).click();
+  await panel.getByRole('button', { name: 'Удалить', exact: true }).click();
+  await expect(panel.locator('li')).toHaveCount(0);
+  expect(writes).toEqual([{ name: preset.name, proxy: { protocol: 'socks5', ...endpoint, ...auth } }, 'DELETE']);
+});

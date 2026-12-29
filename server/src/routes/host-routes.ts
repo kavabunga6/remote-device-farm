@@ -18,6 +18,7 @@ function pickUserMetrics(metrics: Record<string, unknown>) {
     nvidiaGpuAvailable: metrics.nvidiaGpuAvailable === true,
     driGpuAvailable: metrics.driGpuAvailable === true,
     ...(metrics.androidSnapshots === true ? { androidSnapshots: true } : {}),
+    ...(metrics.androidProxyOnly === true ? { androidProxyOnly: true } : {}),
     androidCustomDisplay: metrics.androidCustomDisplay === true,
     androidHardwareModels: metrics.androidHardwareModels === true,
   };

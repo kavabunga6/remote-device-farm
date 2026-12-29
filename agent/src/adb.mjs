@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { logcatArgv, pageLogcat, parseLogcat, validateLogcatParams } from './logcat.mjs';
 import { parseLogcatApps, parseAppPids, parseUidLogcat, appUidTokens } from './logcat-apps.mjs';
-import { DEVICE_INFO_SCRIPT, parseDeviceInfo } from './device-info.mjs';
+import { DEVICE_INFO_SCRIPT, EMULATOR_INFO_SCRIPT, parseDeviceInfo } from './device-info.mjs';
 
 const ALLOWED_ADB_COMMANDS = new Set(['shell', 'exec-out', 'logcat', 'uninstall', 'get-state', 'get-serialno', 'reboot', 'devices', 'version']);
 
@@ -187,9 +187,9 @@ export class AdbClient {
     return { cleared: true };
   }
 
-  async deviceInfo(serial) {
+  async deviceInfo(serial, { emulator = false } = {}) {
     await this.connect(serial);
-    const result = await this.run(serial, ['shell', DEVICE_INFO_SCRIPT], { timeoutMs: 30000, maxOutputBytes: 4 * 1024 * 1024 });
+    const result = await this.run(serial, ['shell', emulator ? EMULATOR_INFO_SCRIPT : DEVICE_INFO_SCRIPT], { timeoutMs: 30000, maxOutputBytes: 4 * 1024 * 1024 });
     if (result.exitCode !== 0 && !String(result.stdout).includes('##props')) throw new Error(result.stderr || diagnostic('adb.8d97174a6f'));
     return parseDeviceInfo(result.stdout);
   }

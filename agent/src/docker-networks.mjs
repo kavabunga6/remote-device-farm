@@ -1,3 +1,4 @@
+import { PROXY_ONLY, proxyNetwork, removeGateway } from './proxy-only/container.mjs';
 import { createHash } from 'node:crypto';
 import { diagnostic } from './diagnostics.mjs';
 import { removePacketCaptures } from './packet-capture.mjs';
@@ -31,7 +32,7 @@ export async function ensureNetwork(docker, name, sessionId, agentId, purpose) {
         Name: name,
         CheckDuplicate: true,
         Driver: 'bridge',
-        Internal: purpose === 'management',
+        Internal: purpose !== 'egress',
         EnableIPv6: false,
         Labels: {
           'remote-device-farm.managed': 'true',
@@ -39,7 +40,10 @@ export async function ensureNetwork(docker, name, sessionId, agentId, purpose) {
           'remote-device-farm.session': sessionId,
           'remote-device-farm.purpose': purpose,
         },
-        Options: purpose === 'management'
+        Options: purpose === 'proxy'
+          ? { 'com.docker.network.bridge.gateway_mode_ipv4': 'isolated',
+            'com.docker.network.bridge.enable_icc': 'true' }
+          : purpose === 'management'
           ? { 'com.docker.network.bridge.gateway_mode_ipv4': 'isolated',
             'com.docker.network.bridge.enable_icc': 'false',
             'com.docker.network.bridge.name': managementBridgeName(sessionId) }
@@ -64,6 +68,9 @@ export function validateNetwork(current, name, sessionId, agentId, purpose) {
     throw new Error(diagnostic('docker.4ceddd1f74', { p0: name }));
   }
   if (current.Driver !== 'bridge' || current.EnableIPv6 ||
+      (purpose === 'proxy' && (name !== proxyNetwork(sessionId) || !current.Internal ||
+        current.Options?.['com.docker.network.bridge.gateway_mode_ipv4'] !== 'isolated' ||
+        current.Options?.['com.docker.network.bridge.enable_icc'] !== 'true')) ||
       (purpose === 'management' &&
         (!current.Internal || current.Options?.['com.docker.network.bridge.gateway_mode_ipv4'] !== 'isolated' ||
         current.Options?.['com.docker.network.bridge.enable_icc'] !== 'false' ||
@@ -97,6 +104,7 @@ export async function setEgress(docker, containerId, sessionId, agentId, enabled
       labels['remote-device-farm.session'] !== sessionId) {
     throw new Error(diagnostic('docker.f6c74c53ac'));
   }
+  if (Object.hasOwn(labels, PROXY_ONLY)) throw new Error('android_proxy_locked');
   const egressNetwork = sessionNetworks(sessionId).egress;
   const managementNetwork = sessionNetworks(sessionId).management;
   const attachedNetworks = Object.keys(current.NetworkSettings?.Networks || {});
@@ -138,7 +146,7 @@ export async function removeSessionNetworks(docker, sessionId, agentId, selfCont
     catch (error) { if (error.statusCode !== 404) throw error; }
   }
   const names = sessionNetworks(sessionId);
-  for (const [purpose, name] of [['egress', names.egress], ['management', names.management]]) {
+  for (const [purpose, name] of [['proxy', proxyNetwork(sessionId)], ['egress', names.egress], ['management', names.management]]) {
     let network;
     try { network = await docker.inspectNetwork(name); }
     catch (error) {
@@ -152,6 +160,7 @@ export async function removeSessionNetworks(docker, sessionId, agentId, selfCont
         labels['remote-device-farm.purpose'] !== purpose) {
       throw new Error(diagnostic('docker.7a2574cbb6', { p0: name }));
     }
+    if (purpose === 'proxy') await removeGateway(docker, sessionId, agentId);
     if (purpose === 'management') {
       const self = await docker.inspect(selfContainerId);
       if (self.NetworkSettings?.Networks?.[name]) {

@@ -1,3 +1,5 @@
+import { IDENTITY_LABEL, IDENTITY_VERSION, SETUP_LABEL } from './emulator-identity.mjs';
+import { RADIO_LABEL, RADIO_VERSION, supportsEmulatorRadios } from './emulator-radios.mjs';
 import { reapDiskReader } from './disk-reader.mjs';
 import { snapshotEnv, SNAPSHOT_LABEL, SNAPSHOT_VERSION } from './snapshot-options.mjs';
 
@@ -58,7 +60,7 @@ function matches(labels, expected) {
   return Object.entries(expected).every(([key, value]) => labels?.[key] === value);
 }
 
-async function volumePresent(docker, disk) {
+async function inspectVolume(docker, disk) {
   let volume;
   try { volume = await docker.request('GET', '/volumes/' + disk.name); }
   catch (error) {
@@ -69,7 +71,7 @@ async function volumePresent(docker, disk) {
       Object.keys(volume.Options ?? {}).length || !matches(volume.Labels, disk.labels)) {
     throw new Error('virtual_device_volume_mismatch');
   }
-  return true;
+  return volume;
 }
 
 // A writer name serializes our own starts. Docker also allows arbitrary
@@ -87,7 +89,7 @@ async function assertHolders(docker, disk, writerId, recoverReader = false) {
   if (recoverReader && containers.length === expected + 1) {
     const extra = containers.find(c => c?.Id !== writerId);
     if (await reapDiskReader(docker, disk.labels[PREFIX + 'agent'], disk.name, extra)) {
-      if (!await volumePresent(docker, disk)) throw new Error('virtual_device_volume_missing');
+      if (!await inspectVolume(docker, disk)) throw new Error('virtual_device_volume_missing');
       return assertHolders(docker, disk, writerId);
     }
   }
@@ -96,7 +98,7 @@ async function assertHolders(docker, disk, writerId, recoverReader = false) {
 
 export async function verifiedDiskName(docker, agentId, device, holder) {
   const disk = diskInfo(validateVirtualDevice(device), agentId);
-  if (!await volumePresent(docker, disk)) throw new Error('virtual_device_volume_missing');
+  if (!await inspectVolume(docker, disk)) throw new Error('virtual_device_volume_missing');
   await assertHolders(docker, disk, holder);
   return disk.name;
 }
@@ -109,12 +111,29 @@ export async function prepareDisk(docker, agentId, profile, image, body) {
       !DIGEST.test(image.Id)) throw new Error('virtual_device_image_incompatible');
   const flags = snapshotEnv(profile, image);
   const disk = diskInfo(device, agentId);
-  const existing = await volumePresent(docker, disk);
+  let volume = await inspectVolume(docker, disk);
+  const existing = Boolean(volume);
   if (!existing) {
     if (device.requireExisting) throw new Error('virtual_device_volume_missing');
-    await docker.request('POST', '/volumes/create', { Name: disk.name, Driver: 'local', Labels: disk.labels });
+    await docker.request('POST', '/volumes/create', {
+      Name: disk.name, Driver: 'local', Labels: {
+        // A failed create can leave an empty disk even with an older launcher
+        // that cannot accept a serial. Remember it is eligible for first setup.
+        ...disk.labels, [SETUP_LABEL]: IDENTITY_VERSION,
+        ...(supportsEmulatorRadios(image) && { [IDENTITY_LABEL]: IDENTITY_VERSION, [RADIO_LABEL]: RADIO_VERSION }),
+      },
+    });
     // Docker can return an already-existing volume on a concurrent create.
-    if (!await volumePresent(docker, disk)) throw new Error('virtual_device_volume_missing');
+    volume = await inspectVolume(docker, disk);
+    if (!volume) throw new Error('virtual_device_volume_missing');
+  }
+  const identity = volume.Labels[IDENTITY_LABEL];
+  if (identity !== undefined && identity !== IDENTITY_VERSION) throw new Error('virtual_device_volume_mismatch');
+  const setup = volume.Labels[SETUP_LABEL];
+  if (setup !== undefined && setup !== IDENTITY_VERSION) throw new Error('virtual_device_volume_mismatch');
+  const radio = volume.Labels[RADIO_LABEL];
+  if (radio !== undefined && (radio !== RADIO_VERSION || !identity || !supportsEmulatorRadios(image))) {
+    throw new Error('virtual_device_volume_mismatch');
   }
   await assertHolders(docker, disk, undefined, true);
   body.Image = image.Id;
@@ -122,7 +141,8 @@ export async function prepareDisk(docker, agentId, profile, image, body) {
   body.Env.push(...flags, 'RDF_PERSISTENCE=' + DISK_VERSION, 'RDF_REQUIRE_EXISTING=' + (device.requireExisting ? '1' : '0'));
   (body.HostConfig.Mounts ??= []).push({ Type: 'volume', Source: disk.name, Target: MOUNT, VolumeOptions: { NoCopy: true } });
   // Docker reserves this name atomically, even across control-process restarts.
-  return { containerName: 'rdf-writer-' + device.id, existing };
+  return { containerName: 'rdf-writer-' + device.id, existing, hasIdentity: identity === IDENTITY_VERSION,
+    hasRadios: radio === RADIO_VERSION, supportsSetup: setup === IDENTITY_VERSION || identity === IDENTITY_VERSION };
 }
 
 export function persistentContainer(detail) {
@@ -139,7 +159,7 @@ export async function verifyDisk(docker, detail, agentId, expected, trustedPrefi
   const mount = mounts?.[0];
   if (!detail.Id || !matches(labels, disk.labels) || detail.Name !== '/rdf-writer-' + device.id ||
       mounts?.length !== 1 || mount.Destination !== MOUNT || mount.Type !== 'volume' ||
-      mount.Name !== disk.name || mount.RW !== true || !await volumePresent(docker, disk)) {
+      mount.Name !== disk.name || mount.RW !== true || !await inspectVolume(docker, disk)) {
     throw new Error('virtual_device_mount_mismatch');
   }
   // Body.Image is pinned to the content ID. Independently validate the
@@ -159,11 +179,11 @@ export async function verifyDisk(docker, detail, agentId, expected, trustedPrefi
 
 export async function deleteDisk(docker, agentId, request) {
   const disk = diskInfo(validateDiskDeletion(request), agentId);
-  if (await volumePresent(docker, disk)) {
+  if (await inspectVolume(docker, disk)) {
     await assertHolders(docker, disk, undefined, true);
     // Never force removal. Docker refuses the mutation if a container attached meanwhile.
     await docker.request('DELETE', '/volumes/' + disk.name);
-    if (await volumePresent(docker, disk)) throw new Error('virtual_device_delete_unconfirmed');
+    if (await inspectVolume(docker, disk)) throw new Error('virtual_device_delete_unconfirmed');
   }
   return { deleted: true };
 }

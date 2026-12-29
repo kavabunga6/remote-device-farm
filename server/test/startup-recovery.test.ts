@@ -404,3 +404,41 @@ test('a late successful start cannot restore access after failed or completed cl
     } finally { await f.close(); }
   }
 });
+
+test('protected launch uses a distinct wire command and requires explicit agent proof', async () => {
+  const f = await fixture();
+  try {
+    const ws = f.socket();
+    await f.announce(ws, 'hello', []);
+    const start = () => f.hub.command(HOST, ID, 'start', { profile: { proxyOnly: true } }, 2000);
+    const rejected = assert.rejects(start(), { code: 'android_proxy_unavailable' });
+    const first = f.sent.at(-1)!;
+    assert.equal(first.action, 'start-proxy-only');
+    await f.receive(ws, { type: 'result', id: first.id, ok: true, data: ready });
+    await rejected;
+    const pending = start();
+    const next = f.sent.at(-1)!;
+    assert.equal(next.action, 'start-proxy-only');
+    await f.receive(ws, { type: 'result', id: next.id, ok: true, data: { ...ready, proxyOnly: true } });
+    assert.equal((await pending).proxyOnly, true);
+  } finally { await f.close(); }
+});
+
+test('inventory without the protected network cannot recover a proxy-only lease', async () => {
+  const f = await fixture();
+  try {
+    await f.db.exec(`ALTER TABLE sessions ADD COLUMN launch_options jsonb, ADD COLUMN proxy_status_known boolean DEFAULT false;
+      UPDATE sessions SET launch_options='{"proxyOnly":true}'`);
+    const ws = f.socket();
+    await f.announce(ws, 'hello', [ready]);
+    assert.notEqual((await f.state()).state, 'running');
+    const status = async () => (await f.db.query('SELECT network_enabled,proxy_status_known FROM sessions')).rows[0];
+    await f.announce(ws, 'heartbeat', [{ ...ready, proxyOnly: true, networkEnabled: true }]);
+    await f.waitRunning();
+    assert.deepEqual(await status(), { network_enabled: true, proxy_status_known: true });
+    await f.announce(ws, 'heartbeat', [{ ...ready, proxyOnly: true, networkEnabled: null }]);
+    assert.deepEqual(await status(), { network_enabled: true, proxy_status_known: false });
+    await f.announce(ws, 'heartbeat', [{ ...ready, proxyOnly: true }]);
+    assert.deepEqual(await status(), { network_enabled: false, proxy_status_known: true });
+  } finally { await f.close(); }
+});

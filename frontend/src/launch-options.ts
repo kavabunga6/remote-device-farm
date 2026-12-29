@@ -2,6 +2,7 @@ import { ANDROID_DISPLAY_LIMITS, isAndroidDisplay, type AndroidDisplay } from '.
 import { t } from './i18n';
 import type { Profile, SessionLaunchOptions } from './api';
 
+export const CONTAINER_OVERHEAD_MB = 1024;
 export const LAUNCH_RESOURCE_LIMITS = {
   cpu: { min: 1, max: 16, get label() { return t('ui.8ae6d0b53b58'); } },
   memoryMb: { min: 1024, max: 65536, get label() { return t('ui.01e4c4609286'); } },
@@ -60,7 +61,7 @@ export function launchResourceIssue(profile: Profile | undefined, options: Sessi
   if (effective.guestMemoryMb != null) {
     const error = resourceValueError('guestMemoryMb', effective.guestMemoryMb);
     if (error) return { field: 'guestMemoryMb', error };
-    if (effective.guestMemoryMb > Number(effective.memoryMb) - 1024) return {
+    if (effective.guestMemoryMb > Number(effective.memoryMb) - CONTAINER_OVERHEAD_MB) return {
       field: options.memoryMb !== undefined && options.guestMemoryMb === undefined ? 'memoryMb' : 'guestMemoryMb',
       error: t('ui.f069004e5599'),
     };

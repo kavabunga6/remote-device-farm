@@ -26,6 +26,7 @@ import { useSessionCapture } from './useSessionCapture';
 import { useSessionStream } from './useSessionStream';
 import { SessionAudioControl, SessionMediaStatus, sessionVideoDescription } from './SessionMediaStatus';
 import { AndroidStreamPlaceholder } from './AndroidStreamPlaceholder';
+import { SessionProxyDialog } from './SessionProxyDialog';
 import { AndroidDeviceControls } from './AndroidDeviceControls';
 import { useDeviceControlsPosition } from './DeviceControls';
 import { DeviceTextInput } from './DeviceTextInput';
@@ -56,6 +57,10 @@ export function SessionView({ sessionId, initialSession, user, profiles, onBack,
   const adbControlRef = useRef<SessionAdbControlHandle>(null);
   const audioEnabled = Boolean(session?.audioEnabled);
   const networkEnabled = session?.networkEnabled !== false;
+  const [proxySession, setProxySession] = useState<string | null>(null);
+  const proxyOnly = session?.launchOptions?.proxyOnly === true;
+  const canEditProxy = proxyOnly && session?.ownerId === user.id && !readOnly && !shared;
+  const openProxy = canEditProxy && isRunning ? () => setProxySession(sessionId) : undefined;
   const [screenShown, setScreenShown] = useState(true);
   const [tabVisible, setTabVisible] = useState(() => !document.hidden);
   useEffect(() => {
@@ -141,7 +146,7 @@ export function SessionView({ sessionId, initialSession, user, profiles, onBack,
     onToggleAudio: !shared && can(user, 'sessions.control') && hasCapability(session, 'audio') ? () => void toggleAudio(stream.unlockAudio) : undefined,
   };
   const audioStatus = ({ disabled: t('ui.5a577d905660'), connecting: t('ui.bd3e94ec1557'), waiting: t('ui.ce51f08bf71c'), unlock: t('ui.e8d306f3eaae'), receiving: t('ui.1b4deda45c35'), silent: t('sessionAudio.silenceDetail'), unavailable: t('ui.53ba89acf405') })[stream.audioState];
-  return <ResourceWorkspace onScreenVisibilityChange={setScreenShown}
+  return <><ResourceWorkspace onScreenVisibilityChange={setScreenShown}
     layoutId={workspaceLayoutId} legacyDeviceId={session?.deviceId ?? undefined} layoutTemplate={layoutTemplate}
     onSaveLayout={emulated ? layout => saveDeskLayoutTemplate(user.id, layout) : undefined}
     aspect={stream.size.width / Math.max(1, stream.size.height)} aspectPending={stream.status !== 'live'}
@@ -177,7 +182,10 @@ export function SessionView({ sessionId, initialSession, user, profiles, onBack,
             onSend={text => sendInput({ kind: 'text', text })} />}
           audio={activeWorkspaceMode !== 'tools' && (audioEnabled || audioControl.onToggleAudio) && <SessionAudioControl rail {...audioControl} />}
           rotate={!shared && hasCapability(session, 'rotate') ? { landscape, busy: !isRunning || busy === 'rotate', onClick: () => void toggleRotate(stream.status === 'live' ? landscape : session?.orientation === 'landscape') } : undefined}
-          network={!shared && hasCapability(session, 'network') ? { enabled: networkEnabled, busy: !isRunning || busy === 'network', onClick: () => void toggleNetwork() } : undefined}
+          network={!shared && hasCapability(session, 'network') ? {
+            enabled: networkEnabled, busy: !isRunning || busy === 'network' || (proxyOnly && !canEditProxy),
+            proxyOnly, unknown: proxyOnly && session?.proxyStatusKnown === false, onClick: proxyOnly ? () => openProxy?.() : () => void toggleNetwork(),
+          } : undefined}
           upload={!shared && can(user, 'sessions.files') ? { pending: uploading.length > 0, disabled: !isRunning || uploading.length > 0, onClick: () => chooseDeviceFiles() } : undefined} />
         <input ref={fileInputRef} type="file" multiple hidden onChange={event => { if (event.target.files) void uploadFiles(event.target.files); event.target.value = ''; }} />
       </>,
@@ -204,7 +212,10 @@ export function SessionView({ sessionId, initialSession, user, profiles, onBack,
     renderTools={(tools, actions) => session && <AndroidSessionTools tools={tools} workspace={workspace} session={session} user={user}
       sessionConsole={sessionConsole} uploading={uploading.length > 0} chooseDeviceFiles={chooseDeviceFiles}
       canReadEnvironment={canReadEnvironment} nativeTouches={stream.nativeTouches} onShowTouchesChange={onShowTouchesChange}
-      onOpenApps={() => actions.openTool('apps')}
+      onOpenProxy={openProxy} onOpenApps={() => actions.openTool('apps')}
       onOpenAdb={() => { actions.revealDevice(); adbControlRef.current?.open(); }} />}
-  />;
+  />
+  {canEditProxy && isRunning && proxySession === sessionId &&
+    <SessionProxyDialog sessionId={sessionId} onClose={() => setProxySession(null)} onChanged={() => void refresh()}/>}
+  </>;
 }

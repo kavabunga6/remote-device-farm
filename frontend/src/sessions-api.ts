@@ -24,6 +24,7 @@ export interface SnapshotInventory {
 }
 
 export interface SavedSession {
+  proxyOnly?: true;
   storage?: {
     usedBytes: number;
     /** A subset of usedBytes, including Quick Boot. */
@@ -72,6 +73,7 @@ export interface DeviceSession {
   orientation?: 'portrait' | 'landscape';
   audioEnabled?: boolean;
   networkEnabled?: boolean;
+  proxyStatusKnown?: boolean;
   createdAt: string;
   startedAt?: string | null;
   error?: string | null;
@@ -99,7 +101,7 @@ export interface LogcatQuery { lines?: number; level?: LogLevel; buffers?: strin
 
 export interface DeviceInfo {
   collectedAt: string;
-  device: { manufacturer: string | null; brand: string | null; model: string | null; name: string | null; codename: string | null; hardware: string | null; board: string | null; abi: string | null; abis: string[]; serial: string | null };
+  device: { displayName?: string; manufacturer: string | null; brand: string | null; model: string | null; name: string | null; codename: string | null; hardware: string | null; board: string | null; abi: string | null; abis: string[]; serial: string | null };
   android: { release: string | null; sdk: number | null; securityPatch: string | null; buildId: string | null; incremental: string | null; buildType: string | null; tags: string | null; fingerprint: string | null; debuggable: boolean; rooted: boolean };
   display: { physical: { width: number; height: number } | null; override: { width: number; height: number } | null; density: number | null; overrideDensity: number | null };
   system: { kernel: string | null; uptimeSeconds: number | null; timezone: string | null; locale: string | null };
@@ -110,7 +112,7 @@ export interface DeviceInfo {
   graphics: { openGl: string | null; egl: string | null; vulkan: string | null };
   chrome: string | null;
   apps: Array<{ package: string; versionCode: number | null }>;
-  session: { id: string; hostName: string | null; createdAt: string; startedAt: string | null; orientation: string; networkEnabled: boolean; audioEnabled: boolean };
+  session: { id: string; hostName: string | null; createdAt: string; startedAt: string | null; orientation: string; networkEnabled: boolean; audioEnabled: boolean; proxyOnly?: true };
   profile: { id: string; name: string; image: string; androidVersion: string; cpu: number; memoryMb: number; guestMemoryMb: number | null; guestCores: number | null; diskGb: number; sdCardMb?: number | null; gpuMode: string; emulatorParams: string } | null;
 }
 

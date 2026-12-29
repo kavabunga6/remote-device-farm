@@ -1,7 +1,8 @@
 import { useImperativeHandle, type Ref } from 'react';
 import type { DeviceSession, User } from './api';
 import { downloadFile as downloadKeyFile } from './browser-files';
-import { getLocale, localizeText, t } from './i18n';
+import { localizeText, t } from './i18n';
+import { dateLabel } from './localized-format';
 import { Icon } from './icons';
 import { can } from './permissions';
 import { TranslatedText } from './TranslatedText';
@@ -9,11 +10,6 @@ import { anchorSessionPanel } from './SessionMenu';
 import { useSessionAdb } from './useSessionAdb';
 
 export type SessionAdbControlHandle = { open: () => void; close: () => void };
-
-function timeLabel(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '—' : new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(date);
-}
 
 export function SessionAdbControl({ sessionId, session, user, isPreparing, ref }: {
   sessionId: string;
@@ -63,7 +59,7 @@ export function SessionAdbControl({ sessionId, session, user, isPreparing, ref }
       </div> : <>
         {adbUserKey ? <div className="adb-key-status"><Icon name="shield" size={17} /><div><strong>{t('ui.5b9558b15ecc')}</strong><small><TranslatedText message="copy.SessionView.eec6f383" values={{ p0: adbUserKey.fingerprint }} /></small></div></div> : <div className="adb-key-intro"><p>{t('ui.16a1b5eb0d5d')}</p><button type="button" className="button primary" onClick={() => void createAdbUserKey(false)} disabled={adbBusy || !adbKeyLoaded}>{adbBusy ? t('ui.c2f23e83210c') : t('ui.d221d47fee4d')}</button></div>}
         {(adbUserKey || adbPortAccess) && <div className="adb-port-section">
-          {adbPortAccess ? <><p><TranslatedText message="copy.SessionView.0f1f030f" values={{ p0: <code>{adbPortAccess.host}:{adbPortAccess.port}</code>, p1: adbPortAccess.expiresAt ? t('copy.SessionView.7830d87f', { p0: timeLabel(adbPortAccess.expiresAt) }) : t('ui.897db6e39f60') }} /></p><button type="button" className="text-button" onClick={() => void revokeAdbPortAccess()} disabled={adbBusy}>{t('ui.79d8d58afd9c')}</button></> : <><p>{t('ui.ada4a19abb8b')}</p><button type="button" className="button subtle" onClick={() => void requestAdbPortAccess()} disabled={!isRunning || adbBusy}>{adbBusy ? t('ui.06b7aac26fa7') : t('ui.992a5e672c16')}</button></>}
+          {adbPortAccess ? <><p><TranslatedText message="copy.SessionView.0f1f030f" values={{ p0: <code>{adbPortAccess.host}:{adbPortAccess.port}</code>, p1: adbPortAccess.expiresAt ? t('copy.SessionView.7830d87f', { p0: dateLabel(adbPortAccess.expiresAt) }) : t('ui.897db6e39f60') }} /></p><button type="button" className="text-button" onClick={() => void revokeAdbPortAccess()} disabled={adbBusy}>{t('ui.79d8d58afd9c')}</button></> : <><p>{t('ui.ada4a19abb8b')}</p><button type="button" className="button subtle" onClick={() => void requestAdbPortAccess()} disabled={!isRunning || adbBusy}>{adbBusy ? t('ui.06b7aac26fa7') : t('ui.992a5e672c16')}</button></>}
         </div>}
         {adbUserKey && <div className="adb-key-secondary">
           {!confirmKeyRotation ? <button type="button" className="text-button" onClick={() => setConfirmKeyRotation(true)} disabled={adbBusy}>{t('ui.4a01473b61bb')}</button> : <div className="adb-rotate-confirm"><p>{t('ui.5db2b2cbfc30')}</p><div className="adb-popover-actions"><button type="button" className="button danger-light" onClick={() => void createAdbUserKey(true)} disabled={adbBusy}>{t('ui.e52c9dc94523')}</button><button type="button" className="text-button" onClick={() => setConfirmKeyRotation(false)} disabled={adbBusy}>{t('ui.8fbe9b75cbdf')}</button></div></div>}

@@ -3,7 +3,7 @@ import test from 'node:test';
 import fs from 'node:fs';
 import { build } from 'esbuild';
 const dictionary = JSON.parse(fs.readFileSync(new URL('../shared/messages.json', import.meta.url),'utf8'));
-const bundle = await build({ entryPoints: ['src/i18n.ts'], bundle: true, write: false, platform: 'node', format: 'esm', logLevel: 'silent', define: { 'import.meta.url': JSON.stringify(new URL('./src/i18n.ts', import.meta.url).href) } });
+const bundle = await build({ stdin: { contents: "export * from './src/i18n'; export * from './src/localized-format';", resolveDir: process.cwd() }, bundle: true, write: false, platform: 'node', format: 'esm', logLevel: 'silent', define: { 'import.meta.url': JSON.stringify(new URL('./src/i18n.ts', import.meta.url).href) } });
 const moduleUrl = 'data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text + '\n//# sourceURL=i18n-unit.mjs').toString('base64');
 const i18n = await import(moduleUrl);
 test('dictionary covers RU/EN with identical placeholders and no untranslated English copy', () => {
@@ -40,6 +40,23 @@ test('all supported languages resolve complete copy, named parameters and locale
   assert.equal(i18n.getLanguage(), item.id);
   assert.equal(i18n.getLocale(), item.locale);
   assert.equal(i18n.getDirection(), item.direction);
+  const moment = new Date('2025-03-04T22:13:46Z');
+  for (const [style, options] of Object.entries({
+   timestamp: { dateStyle: 'medium', timeStyle: 'short' },
+   compact: { dateStyle: 'short', timeStyle: 'short' },
+   precise: { dateStyle: 'short', timeStyle: 'medium' },
+   date: { dateStyle: 'short' }, time: { timeStyle: 'short' },
+   device: { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' },
+  })) {
+   const expected = new Intl.DateTimeFormat(item.locale, options).format(moment);
+   assert.equal(i18n.dateLabel(moment.toISOString(), style), expected, item.id);
+   assert.equal(i18n.dateLabel(moment, style), expected);
+   assert.equal(i18n.dateFormatter(style), i18n.dateFormatter(style));
+   for (const missing of [undefined, null, '', 'not-a-date', new Date(NaN)]) assert.equal(i18n.dateLabel(missing, style), '—');
+  }
+  assert.equal(i18n.displayLabel('1080 × 2400'), '1080 × 2400');
+  assert.equal(i18n.displayLabel('1080 × 2400', 420), '1080 × 2400 · 420 DPI');
+  assert.equal(i18n.t('display.densityValue', { dpi: 420 }), '420 dpi');
   const copy = ['en', 'ru'].includes(item.id)
     ? Object.fromEntries(Object.entries(dictionary).map(([key, value]) => [key, value[item.id]]))
     : JSON.parse(fs.readFileSync(new URL('../shared/locales/' + item.id + '.json', import.meta.url), 'utf8'));
@@ -193,4 +210,56 @@ test('rendered notice history stays bounded and retains the latest notices', asy
  await fresh.setLanguage('ru');
  assert.equal(fresh.localizeText('0 min'), '0 min');
  assert.equal(fresh.localizeText('5000 min'), '5000 мин');
+});
+
+test('repeated notices cannot evict other history or change when the caller edits its arguments', async () => {
+  const ui = await import(moduleUrl + '#stable-history');
+  await ui.setLanguage('en');
+  const args = { p0: 0 };
+  const oldest = ui.t('ui.1febafe019db', args);
+  for (let i = 1; i < 5000; i++) {
+    args.p0 = i;
+    ui.t('ui.1febafe019db', args);
+  }
+  for (let i = 0; i < 100; i++) ui.t('ui.1febafe019db', args);
+  args.p0 = -1;
+  await ui.setLanguage('ru');
+  assert.equal(ui.localizeText(oldest), '0 мин');
+  assert.equal(ui.localizeText('4999 min'), '4999 мин');
+});
+
+test('generated prefix matches preserve complete notices, literal suffixes and raw log lines', async () => {
+  const ui = await import(moduleUrl + '#prefixes');
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async url => new Response(fs.readFileSync(url, 'utf8'));
+  try {
+    let seed = 0x7d1b;
+    const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0);
+    for (let step = 0; step < 120; step++) {
+      const language = languages[step < languages.length ? step : random() % languages.length];
+      await ui.setLanguage(language.id);
+      const param = ['alpha', 'кириллица', '$&', '.', '', '😄', 'تابع'][random() % 7] + random();
+      const template = ui.t('ui.71565c75af24');
+      assert.equal(ui.localizeText('Сессия #' + param), template.replace('{p0}', () => param));
+      const raw = 'device\t' + param + '. '.repeat(random() % 25) + 'x';
+      assert.equal(ui.localizeText(raw), raw);
+      assert.equal(ui.localizeText(dictionary['auth.signIn'].en + '. \t.\n'), ui.t('auth.signIn'));
+    }
+    const longLog = 'driver ' + '. '.repeat(10000) + 'x';
+    assert.equal(ui.localizeText(longLog), longLog);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('unknown keys in a newer dictionary cannot shadow a notice or reveal internal errors', async () => {
+  const ui = await import(moduleUrl + '#newer-copy');
+  const originalFetch = globalThis.fetch;
+  const french = JSON.parse(fs.readFileSync(new URL('../shared/locales/fr.json', import.meta.url), 'utf8'));
+  const extra = { 'extra.key': 'Unexpected internal details', 'extra.alias': dictionary['auth.signIn'].en };
+  globalThis.fetch = async () => new Response(JSON.stringify({ ...french, ...extra }));
+  try {
+    await ui.setLanguage('fr');
+    assert.equal(ui.localizeText(dictionary['auth.signIn'].en), french['auth.signIn']);
+    assert.equal(ui.errorMessage(403, extra['extra.key']), french['error.forbidden']);
+    assert.throws(() => ui.t('toString'), /Missing translation key/);
+  } finally { globalThis.fetch = originalFetch; }
 });

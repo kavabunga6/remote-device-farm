@@ -41,3 +41,50 @@ test('a result waiting on diagnostics still has a deadline and cannot settle twi
   written();
   await completing;
 });
+
+test('generated RPC sequences preserve the session index across overlapping actions and all removal paths', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const requests = new AgentRequests();
+  const active = new Map<string, { sessionId: string; action: string; controller: AbortController }>();
+  const settled: Promise<unknown>[] = [];
+  let seed = 0x681b2;
+  const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0);
+  const sessions = ['a', 'b', 'c', 'd', '__proto__'];
+  const actions = ['start', 'stop', 'kill', 'adb'];
+  for (let i = 0; i < 500; i++) {
+    const sessionId = sessions[rand() % sessions.length]!;
+    const action = actions[(rand() >>> 16) % actions.length]!;
+    const op = i === 499 ? 9 : rand() % 10;
+    if (op < 6) {
+      const controller = new AbortController();
+      if (op === 4) controller.abort();
+      const p = requests.request({ ...meta(action), sessionId }, 5000, id => {
+        if (op === 5) throw Error('send');
+        assert.equal(op === 4, false);
+        active.set(id, { sessionId, action, controller });
+      }, controller.signal);
+      settled.push(p.catch(() => {}));
+    } else if (op === 6 || op === 7) {
+      const id = [...active.keys()][rand() % active.size];
+      if (id) {
+        if (op === 6) active.get(id)!.controller.abort();
+        else await requests.complete(id, entry => entry.resolve({}));
+        active.delete(id);
+        assert.equal(requests.take(id), undefined);
+      }
+    } else if (op === 8) {
+      requests.rejectWhere(entry => entry.sessionId === sessionId, Error('disconnect'));
+      for (const [id, entry] of active) if (entry.sessionId === sessionId) active.delete(id);
+    } else {
+      t.mock.timers.tick(5001);
+      active.clear();
+    }
+    const model = [...active.values()];
+    assert.equal([...requests].length, model.length);
+    for (const session of sessions) for (const wanted of [...actions.map(a => [a]), ['stop', 'kill']]) {
+      assert.equal(requests.hasAction(session, ...wanted),
+        model.some(entry => entry.sessionId === session && wanted.includes(entry.action)), 'step ' + i);
+    }
+  }
+  await Promise.all(settled);
+});

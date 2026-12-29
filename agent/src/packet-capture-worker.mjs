@@ -4,7 +4,10 @@ import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 
 const FILE = '/capture/traffic.pcap', STATE = '/capture/state.json', STOP = '/capture/stop';
-export const PACKET_FILTER = 'not (tcp port 5554 or tcp port 5555 or tcp port 5556 or tcp port 8554 or tcp port 8555 or tcp port 18889)';
+// The management relay talks to a per-AVD TCP listener on loopback. Keep
+// both directions out of PCAP without masking external traffic on that port.
+export const PACKET_FILTER = 'not ((tcp and (ip host 127.0.0.1 or ip6 host ::1)) or ' +
+  'tcp port 5554 or tcp port 5555 or tcp port 5556 or tcp port 8554 or tcp port 8555 or tcp port 18889)';
 export class PcapWriter {
   constructor(write, onLimit, maximum = 30 * 1024 * 1024) { this.write = write; this.onLimit = onLimit; this.maximum = maximum; this.pending = Buffer.alloc(0); this.bytes = 0; this.records = 0; this.ended = false; }
   accept(chunk) {

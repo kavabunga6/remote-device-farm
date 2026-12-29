@@ -4,8 +4,8 @@ import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 const bundle = await build({ entryPoints: [fileURLToPath(new URL('./src/launch-readiness.ts', import.meta.url))], bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent' });
 const { profileSettingsHref, profileLaunchIssues, hostLaunchIssues, hostGpuBackend, launchCpuLimit, launchReadiness } = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
-const launchBundle = await build({ entryPoints: [fileURLToPath(new URL('./src/launch-options.ts', import.meta.url))], bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent' });
-const { parseLaunchDraft, snapshotConflict, effectiveLaunchProfile, launchResourceError, hasLaunchDraftChanges } = await import('data:text/javascript;base64,' + Buffer.from(launchBundle.outputFiles[0].contents).toString('base64'));
+const launchBundle = await build({ stdin: { contents: "export * from './src/launch-options'; export { planLaunch } from './src/launch-plan';", resolveDir: fileURLToPath(new URL('.', import.meta.url)) }, bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent' });
+const { planLaunch, parseLaunchDraft, snapshotConflict, effectiveLaunchProfile, launchResourceError, hasLaunchDraftChanges } = await import('data:text/javascript;base64,' + Buffer.from(launchBundle.outputFiles[0].contents).toString('base64'));
 const profile = (patch = {}) => ({ id: 'android-29', name: 'Android 10', enabled: true, image: 'emulator:test', cpu: 4, memoryMb: 4096, abi: 'x86_64', ...patch });
 const host = (id = 'node', patch = {}) => ({ id, name: id, status: 'online', disabled: false, maxSessions: 1, activeSessions: 0, slotCpu: 4, slotMemoryMb: 4096, nvidiaGpuAvailable: true, architecture: 'x64', policyPending: false, ...patch });
 const codes = issues => issues.map(issue => issue.code);
@@ -314,4 +314,70 @@ test('snapshot restrictions use effective options without rejecting unrelated fl
   }
   assert.equal(snapshotConflict(profile(), { privileged: true }), true);
   assert.equal(snapshotConflict(profile(), { emulatorParams: '-no-boot-anim' }), false);
+});
+
+const launchInput = (patch = {}) => ({
+  selectedProfile: profile({ launchOverridesAllowed: true, diskGb: 8, diskMaxGb: 16, sdcardMaxGb: 2 }),
+  hosts: [host('agent', { androidSnapshots: true })], hostId: '', gpuChoice: 'auto',
+  draft: {}, storageChoice: null, canConfigureContainer: false, allowOverrides: true, ...patch,
+});
+
+test('a change of account permissions or profile never leaks previous disk settings into a launch', () => {
+  const storageChoice = { profileId: profile().id, diskGb: 12, sdcardGb: 0.125 };
+  const draft = Object.freeze({ cpu: '3', snapshots: true });
+  for (const allowOverrides of [true, false]) for (const canConfigureContainer of [true, false]) {
+    for (const launchOverridesAllowed of [true, false, undefined]) for (const id of [profile().id, 'other']) {
+      const selectedProfile = Object.freeze(profile({ id, launchOverridesAllowed, diskGb: 8, diskMaxGb: 16, sdcardMaxGb: 2 }));
+      const expected = canConfigureContainer || (allowOverrides && launchOverridesAllowed === true);
+      const plan = planLaunch(launchInput({ storageChoice, draft, selectedProfile, allowOverrides, canConfigureContainer }));
+      assert.equal(plan.canEditLaunch, expected);
+      assert.equal(plan.launchError, '');
+      assert.deepEqual(plan.launchOptions, !expected ? {} : {
+        cpu: 3, snapshots: true, ...(id === storageChoice.profileId ? { diskGb: 12, sdCardMb: 128 } : {}),
+      });
+      assert.equal(plan.launchSettingsChanged, expected);
+    }
+  }
+  assert.deepEqual(planLaunch(launchInput({ storageChoice, selectedProfile: undefined, draft })).launchOptions, {});
+  const forbidden = planLaunch(launchInput({ draft: { privileged: true } }));
+  assert.ok(forbidden.launchError);
+  assert.deepEqual(forbidden.launchOptions, {});
+});
+
+test('storage validation uses whole GiB for disk and whole MiB for an optional SD card', () => {
+  for (const diskGb of [NaN, -1, 0, 1, 2, 2.5, 8, 16, 17, Infinity]) {
+    for (const sdcardGb of [-1, 0, 127/1024, 0.125, 129/1024, 0.501, 2, 2.125, NaN]) {
+      const plan = planLaunch(launchInput({ storageChoice: { profileId: profile().id, diskGb, sdcardGb } }));
+      const disk = [2, 8, 16].includes(diskGb);
+      const card = [0, 0.125, 129/1024, 2].includes(sdcardGb);
+      assert.equal(plan.invalidField, !disk ? 'diskGb' : !card ? 'sdCardMb' : undefined);
+      assert.equal(Boolean(plan.launchError), !(disk && card));
+      assert.deepEqual(plan.launchOptions, disk && card ? { diskGb, sdCardMb: sdcardGb * 1024 } : {});
+    }
+  }
+});
+
+test('live capacity and GPU changes respect manual selection, queue state and launch mode', () => {
+  let seed = 0x7d09;
+  for (let step = 0; step < 300; step++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    const nvidiaGpuAvailable = Boolean(seed & 64);
+    const activeSessions = (seed >>> 4) % 2;
+    const disabled = Boolean(seed & 128);
+    const hosts = [host('pinned', { disabled, activeSessions, nvidiaGpuAvailable }), host('spare')];
+    const gpuChoice = ['auto', 'software', 'nvidia'][seed % 3];
+    const plan = planLaunch(launchInput({ hosts, hostId: 'pinned', gpuChoice, canConfigureContainer: true }));
+    const expectedMode = gpuChoice === 'auto' ? (!disabled && !activeSessions && nvidiaGpuAvailable ? 'nvidia' : 'software') : gpuChoice;
+    const blocked = disabled || (expectedMode === 'nvidia' && !nvidiaGpuAvailable);
+    assert.equal(plan.host.gpuMode, expectedMode);
+    assert.equal(plan.host.readiness.state, blocked ? 'blocked' : activeSessions ? 'busy' : 'ready');
+    assert.equal(plan.host.hasAlternativeHost, blocked);
+    assert.equal(plan.host.selectedHost?.id, blocked || activeSessions ? undefined : 'pinned');
+  }
+  for (const flag of ['quickBoot', 'snapshots']) {
+    const conflict = planLaunch(launchInput({ draft: { [flag]: true, emulatorParams: '-wipe-data' } }));
+    assert.ok(conflict.launchError);
+    assert.deepEqual(conflict.launchOptions, {});
+    assert.equal(planLaunch(launchInput({ hosts: [host()], draft: { [flag]: true } })).host.readiness.state, 'blocked');
+  }
 });

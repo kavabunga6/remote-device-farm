@@ -52,10 +52,34 @@ while (( SECONDS-began < 600 )); do
   sleep 2
 done
 (( ready == 1 )) || fail 'Android did not finish booting within 10 minutes'
+boot_seconds=$((SECONDS-began))
 secure=$(adb_call farm -s "$transport" shell getprop ro.adb.secure)
 [[ "${secure//$'\r'/}" == 1 ]] || fail 'ro.adb.secure must be 1'
-# Test the exposed transport independently of the launcher's internal gate.
-timeout --kill-after=1s 5s /usr/local/bin/rdf-adb-auth-gate --probe 5557 || fail 'management ADB does not require authentication'
+# Challenge the exact loopback transport independently of the launcher's gate.
+timeout --kill-after=1s 5s /usr/local/bin/rdf-adb-auth-gate --probe "${RDF_RADIO_ADB_PORT:-5557}" ||
+  fail 'management ADB does not require authentication'
+if [[ -n "${RDF_RADIO_ADB_PORT:-}" ]]; then
+  # No listener on this internal port may be reachable from the management
+  # or egress network, even if the image also implements the public relay.
+  tables=(/proc/net/tcp)
+  if [[ -r /proc/net/tcp6 ]]; then tables+=(/proc/net/tcp6); fi
+  awk -v port="$(printf '%04X' "$RDF_RADIO_ADB_PORT")" '
+    $4 == "0A" && $2 ~ ":" port "$" {
+      split($2, address, ":")
+      found = 1
+      if (address[1] != "0100007F" && address[1] != "00000000000000000000000001000000") unsafe = 1
+    }
+    END { exit (!found || unsafe) }
+  ' "${tables[@]}" || fail 'internal ADB listener is not confined to loopback'
+  [[ "${RDF_EXTRA_ARGS:-}" =~ ^-android-serialno\ (RDF[0-9A-F]{16})(\ |$) ]] || fail 'missing test serial'
+  expected_serial=${BASH_REMATCH[1]}
+  serial=$(adb_call farm -s "$transport" shell getprop ro.serialno)
+  [[ "${serial//$'\r'/}" == "$expected_serial" ]] || fail 'unexpected Android test serial'
+  # Only some goldfish kernels expose a userspace WLAN prefix.
+  prefix=$(adb_call farm -s "$transport" shell getprop vendor.net.wifi_mac_prefix)
+  prefix=${prefix//$'\r'/}
+  [[ -z "$prefix" || "$prefix" == "$((RDF_RADIO_ADB_PORT - 1))" ]] || fail 'unexpected virtual Wi-Fi prefix'
+fi
 present=$(adb_call farm -s "$transport" shell cat /sys/devices/system/cpu/present)
 expected=0; (( RDF_CORES == 1 )) || expected="0-$((RDF_CORES-1))"
 [[ "${present//$'\r'/}" == "$expected" ]] || fail 'guest CPU allocation differs from the requested cores'
@@ -93,4 +117,33 @@ for ((n=0;n<20;n++)); do
   sleep .5
 done
 (( unauthorized == 1 )) || fail 'untrusted ADB client did not report unauthorized'
-printf 'RDF_VALIDATION {"version":1,"bootCompleted":true,"adbSecure":true,"adbPromptFree":true,"unauthorizedAdb":true,"rendererVerified":true,"deviceVerified":true,"resourcesVerified":true,"bootSeconds":%s}\n' "$((SECONDS-began))"
+# SDK versions expose different radio diagnostics and some mask the SIM
+# number. Report observations only, never raw IDs, service dumps or secrets.
+if [[ -n "${RDF_RADIO_ADB_PORT:-}" ]]; then
+  wifi=unconfirmed bluetooth=unconfirmed sim=unconfirmed
+  printf -v wlan '02:%02X:%02X:00:00:00' "$(((RDF_RADIO_ADB_PORT-1) >> 8))" "$(((RDF_RADIO_ADB_PORT-1) & 255))"
+  if adb_call farm -s "$transport" shell dumpsys wifi 2>/dev/null | grep -iF "$wlan" >/dev/null; then wifi=confirmed; fi
+  if address=$(adb_call farm -s "$transport" shell settings get secure bluetooth_address 2>/dev/null); then
+    address=${address//$'\r'/}
+    if [[ "${address^^}" == "$RDF_RADIO_BT" ]]; then bluetooth=confirmed; fi
+  fi
+  if [[ -z "${RDF_RADIO_PHONE:-}" ]]; then
+    sim=omitted
+  else
+    # A cold boot can announce sys.boot_completed before the modem loads
+    # its SIM. Only the image check waits for it, never a user's session.
+    deadline=$((SECONDS + 15))
+    while (( SECONDS < deadline )); do
+      if adb_call farm -s "$transport" shell dumpsys isub 2>/dev/null |
+          grep -E "number=\+?${RDF_RADIO_PHONE}([^0-9]|$)" >/dev/null; then
+        sim=confirmed
+        break
+      fi
+      state=$(adb_call farm -s "$transport" shell getprop gsm.sim.state 2>/dev/null) || break
+      [[ "$state" != ABSENT* && "$state" != LOADED* ]] || break
+      sleep 2
+    done
+  fi
+  printf 'RDF_RADIOS Wi-Fi=%s Bluetooth=%s SIM=%s\n' "$wifi" "$bluetooth" "$sim"
+fi
+printf 'RDF_VALIDATION {"version":1,"bootCompleted":true,"adbSecure":true,"adbPromptFree":true,"unauthorizedAdb":true,"rendererVerified":true,"deviceVerified":true,"resourcesVerified":true,"bootSeconds":%s}\n' "$boot_seconds"

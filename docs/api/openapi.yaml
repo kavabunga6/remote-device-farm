@@ -882,6 +882,72 @@ paths:
                 $ref: "#/components/schemas/Error"
       operationId: postAdminUsersByIdPassword
       x-permission: users.password
+  /api/android-proxies:
+    get:
+      operationId: listAndroidProxies
+      tags: [ Sessions ]
+      summary: List emulator proxy presets available to signed-in users
+      responses:
+        "200":
+          description: Names and protocols only
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ proxies ]
+                properties:
+                  proxies:
+                    type: array
+                    items: { $ref: "#/components/schemas/AndroidProxyPreset" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/android-proxies:
+    post:
+      operationId: createAndroidProxy
+      tags: [ Administration ]
+      x-permission: server.settings
+      summary: Add a shared proxy preset for emulator sessions
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ name, proxy ]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 64 }
+                proxy: { $ref: "#/components/schemas/AndroidProxyEndpoint" }
+      responses:
+        "201":
+          description: Preset added
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ proxy ]
+                properties:
+                  proxy: { $ref: "#/components/schemas/AndroidProxyPreset" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/android-proxies/{id}:
+    delete:
+      operationId: deleteAndroidProxy
+      tags: [ Administration ]
+      x-permission: server.settings
+      summary: Remove a preset from future launches and changes
+      description: Already configured gateways retain their current route. Pending requests using the removed preset fail closed.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Preset absent
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ ok ]
+                properties:
+                  ok: { type: boolean, enum: [ true ] }
+        default: { $ref: "#/components/responses/Error" }
   /api/admin/outbound-proxy:
     get:
       tags: [ Administration ]
@@ -1957,6 +2023,8 @@ paths:
               properties:
                 saveOnStop:
                   $ref: "#/components/schemas/SaveOnStop"
+                proxy:
+                  $ref: "#/components/schemas/AndroidProxyChoice"
                 quickBoot:
                   type: boolean
                   default: false
@@ -4703,6 +4771,77 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
       x-permission: sessions.control
+  /api/sessions/{id}/proxy:
+    get:
+      operationId: readSessionProxy
+      tags: [ Sessions ]
+      x-permission: sessions.control
+      summary: Read the current gateway configuration without credentials
+      description: Only the owner of a running proxy-only emulator can use this operation. A configured proxy does not imply reachability.
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+      responses:
+        "200":
+          description: Confirmed gateway configuration
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AndroidProxyStatus" }
+        "503":
+          description: Gateway did not confirm the requested operation. Check the current status before continuing.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: setSessionProxy
+      tags: [ Sessions ]
+      x-permission: sessions.control
+      summary: Replace the gateway proxy and close existing connections
+      description: Only the owner of a running proxy-only emulator can use this operation. A configured proxy does not imply reachability.
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ proxy ]
+              properties:
+                proxy: { $ref: "#/components/schemas/AndroidProxyChoice" }
+      responses:
+        "200":
+          description: Confirmed gateway configuration
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AndroidProxyStatus" }
+        "503":
+          description: Gateway did not confirm the requested operation. Check the current status before continuing.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: clearSessionProxy
+      tags: [ Sessions ]
+      x-permission: sessions.control
+      summary: Revoke all tunnels and leave the emulator offline
+      description: Only the owner of a running proxy-only emulator can use this operation. A configured proxy does not imply reachability.
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+      responses:
+        "200":
+          description: Confirmed gateway configuration
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AndroidProxyStatus" }
+        "503":
+          description: Gateway did not confirm the requested operation. Check the current status before continuing.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
   /api/sessions/{id}/network:
     post:
       operationId: postSessionsByIdNetwork
@@ -5539,6 +5678,7 @@ components:
       not: { required: [ model, display ] }
       required: [ name, profileId ]
       properties:
+        proxyOnly: { type: boolean, default: false }
         name: { type: string, minLength: 1, maxLength: 60 }
         profileId: { type: string, minLength: 1, maxLength: 100 }
         hostId: { type: string, nullable: true, minLength: 1, maxLength: 100 }
@@ -5606,6 +5746,7 @@ components:
         hostId: { type: string, nullable: true, description: Current host or configured host when idle. }
         diskMode:
           $ref: "#/components/schemas/SessionDiskMode"
+        proxyOnly: { type: boolean, description: New runs stay isolated even when no upstream is provided. }
         persistent: { type: boolean }
         quickBoot: { type: boolean, description: Supports opt-in Quick Boot. A usable snapshot is not guaranteed. }
         snapshots: { type: boolean, description: Named snapshots enabled. }
@@ -5624,6 +5765,49 @@ components:
           description: The lease is reserved while the node revalidates the device. Control and ADB are unavailable until this flag clears.
         adbAddress:
           $ref: "#/components/schemas/AdbConnectAddress"
+    AndroidProxyProtocol:
+      type: string
+      enum: [ http, socks5 ]
+    AndroidProxyEndpoint:
+      type: object
+      additionalProperties: false
+      required: [ protocol, host, port ]
+      description: Public unicast IPv4 address. Provide both credentials or neither. Both protocols send passwords to the upstream without transport encryption.
+      properties:
+        protocol: { $ref: "#/components/schemas/AndroidProxyProtocol" }
+        host: { type: string, format: ipv4 }
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        username: { type: string, maxLength: 255, writeOnly: true, description: Up to 255 UTF-8 bytes. HTTP usernames cannot contain a colon. }
+        password: { type: string, format: password, maxLength: 255, writeOnly: true, description: Up to 255 UTF-8 bytes. }
+    AndroidProxyChoice:
+      oneOf:
+        - $ref: "#/components/schemas/AndroidProxyEndpoint"
+        - type: object
+          additionalProperties: false
+          required: [ presetId ]
+          properties:
+            presetId: { type: string, format: uuid }
+    AndroidProxyPreset:
+      type: object
+      additionalProperties: false
+      required: [ id, name, protocol ]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        protocol: { $ref: "#/components/schemas/AndroidProxyProtocol" }
+    AndroidProxyStatus:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [ configured ]
+          properties:
+            configured: { type: boolean, enum: [ false ] }
+        - type: object
+          additionalProperties: false
+          required: [ configured, protocol ]
+          properties:
+            configured: { type: boolean, enum: [ true ] }
+            protocol: { $ref: "#/components/schemas/AndroidProxyProtocol" }
     OutboundProxyResponse:
       type: object
       additionalProperties: false
@@ -5939,6 +6123,14 @@ components:
       description: Per-session overrides. Requires profile or global launch permission; effective values remain
         bounded by profile and node policy.
       properties:
+        proxyOnly:
+          type: boolean
+          description: Isolate the emulator at launch. Without a proxy it starts offline. Cannot be combined with privileged mode, Quick Boot or snapshots.
+        proxy:
+          description: Write-only upstream selection. Implies proxyOnly. Never returned or stored on a saved device.
+          writeOnly: true
+          allOf:
+            - $ref: "#/components/schemas/AndroidProxyChoice"
         quickBoot:
           type: boolean
           default: false
@@ -6855,6 +7047,7 @@ components:
     postSessionsByidRotateResponseSessionLaunchOptions:
       type: object
       properties:
+        proxyOnly: { type: boolean }
         streamMaxSize:
           $ref: "#/components/schemas/StreamMaxSize"
         quickBoot: { type: boolean }
@@ -7458,6 +7651,7 @@ components:
             $ref: "#/components/schemas/patchAdminHostsByidSettingsResponseHostMetricsGpuTelemetryItem"
         androidHardwareModels:
           type: boolean
+        androidProxyOnly: { type: boolean }
         androidCustomDisplay:
           type: boolean
           description: Supports per-launch Android screen resolution and DPI.
@@ -7684,6 +7878,9 @@ components:
           enum: [ portrait, landscape ]
         audioEnabled:
           type: boolean
+        proxyStatusKnown:
+          type: boolean
+          description: For isolated sessions, false means the last networkEnabled value is unconfirmed. Read the proxy endpoint for live status.
         networkEnabled:
           type: boolean
         createdAt:
@@ -7787,6 +7984,7 @@ components:
           type: array
           items:
             type: string
+        displayName: { type: string, description: Name read from Android settings when available. }
         serial:
           type: string
           nullable: true
@@ -7969,6 +8167,7 @@ components:
           nullable: true
         orientation:
           type: string
+        proxyOnly: { type: boolean }
         networkEnabled:
           type: boolean
         audioEnabled:

@@ -224,6 +224,7 @@ test('ADB hook stays mounted while preparing and exposes only the cross-panel me
       return { setAdbMenuOpen: value => open.push(value), adbMenuRef: { current: { scrollIntoView: options => scroll.push(options) } } };
     } },
     './browser-files': {}, './SessionMenu': {}, './i18n': {}, './icons': {}, './permissions': {}, './TranslatedText': {},
+    './localized-format': { dateLabel: () => assert.fail('no dates while preparing') },
   });
   const ref = { current: null };
   const user = { id: 'owner' };

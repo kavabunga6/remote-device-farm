@@ -27,6 +27,7 @@ Already have a farm account? [Start Android and test your app](guides/first-test
 | --- | --- |
 | Why is my request waiting? | [Queues and slots](guides/sessions.md#start-a-session) · [Capacity](guides/node-scaling.md) |
 | Where do I find the address for `adb connect`? | [Connect ADB](guides/sessions.md#connect-adb-from-your-computer) |
+| How do I block direct internet access? | [Emulator proxy](guides/emulator-proxy.md) |
 | How do I keep my apps and settings? | [Saved sessions](guides/virtual-phones.md) · [Quick Boot and snapshots](guides/boot-and-snapshots.md) |
 | Can I return to a previous image? | [Roll back a build](guides/images.md#roll-back-a-build) |
 | How can my code start and stop a device? | [API and CLI](api/README.md) · [OpenAPI](../api/openapi.yaml) · [MCP](ci/mcp.md) |

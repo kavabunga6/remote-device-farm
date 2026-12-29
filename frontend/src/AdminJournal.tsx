@@ -1,5 +1,6 @@
 import { TranslatedText } from './TranslatedText';
-import { getLocale, localizeText, t } from './i18n';
+import { localizeText, t } from './i18n';
+import { dateLabel } from './localized-format';
 import { useEffect, useRef, useState } from 'react';
 import type { DeviceSession, Host } from './api';
 import { JournalEventDetails } from './JournalEventDetails';
@@ -103,12 +104,6 @@ const logLabels: Record<string, string> = {
   get 'websocket.upgrade_error'() { return t('ui.4540bc20b1f9'); },
   get 'adb.listener_error'() { return t('ui.44beb240cd76'); },
 };
-
-function dateLabel(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '—' :
-    new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(date);
-}
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : t('ui.311244b40431');

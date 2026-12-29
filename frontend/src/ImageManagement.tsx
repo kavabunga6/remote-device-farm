@@ -2,6 +2,7 @@ import { imageDisplay } from './registry-images';
 import { useEffect, useRef, useState } from 'react';
 import type { Host } from './api';
 import { t, getLocale, localizeText } from './i18n';
+import { dateLabel } from './localized-format';
 import { Icon } from './icons';
 import { AdminSearch } from './AdminSearch';
 import { ActivityIndicator } from './ActivityIndicator';
@@ -20,12 +21,12 @@ import './ImageManagement.css';
 import { FormSaveActions } from './FormSaveActions';
 const msg = (key: string) => t(key as Parameters<typeof t>[0]);
 const bytes = (value: number) => new Intl.NumberFormat(getLocale(), { style: 'unit', unit: 'gigabyte', maximumFractionDigits: 1 }).format(value / 1024 ** 3);
-const date = (value?: string | null) => value ? new Intl.DateTimeFormat(getLocale(), { dateStyle: 'short', timeStyle: 'short' }).format(new Date(value)) : '—';
 const policySignature = (value: CleanupPolicy | null) => JSON.stringify(value, ['registryEnabled', 'registryKeep', 'registryDays', 'cacheEnabled', 'cacheDays', 'cacheMaxGb', 'intervalHours']);
 function ImageDate({ value }: { value?: string | null }) {
   if (!value) return <>—</>;
   const parsed = new Date(value);
-  return <time dateTime={value} title={date(value)}>{new Intl.DateTimeFormat(getLocale(), { dateStyle: 'short' }).format(parsed)}<small>{new Intl.DateTimeFormat(getLocale(), { timeStyle: 'short' }).format(parsed)}</small></time>;
+  if (Number.isNaN(parsed.getTime())) return <>—</>;
+  return <time dateTime={value} title={dateLabel(parsed, 'compact')}>{dateLabel(parsed, 'date')}<small>{dateLabel(parsed, 'time')}</small></time>;
 }
 export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged: () => void }) {
   const can = useAccess(), { notify, notifyError } = useNotifications();
@@ -198,7 +199,7 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
               {deletionAllowed && <td className="image-select-cell"><input type="checkbox" aria-label={t('images.selectImage', { p0: item.package ?? key(item) })} disabled={busy || active || Boolean(item.blockers.length) || selected.length >= selectionLimit && !selected.includes(key(item))} checked={selected.includes(key(item))} onChange={event => setSelected(old => event.target.checked ? [...old, key(item)] : old.filter(id => id !== key(item)))} /></td>}
               <td><ManagedImageDetails item={item} repository={tab === 'registry' ? registry?.repository : null} onCopy={copy} /></td>
               <td className="image-numeric">{bytes(item.sizeBytes)}</td>
-              <td className="image-date">{tab === 'cache' && !item.lastUsedAt ? <><span>{t('images.lastUseUnknown')}</span><small>{t('images.discovered', { p0: date(item.firstSeenAt) })}</small></> : <ImageDate value={tab === 'registry' ? item.createdAt : item.lastUsedAt} />}</td>
+              <td className="image-date">{tab === 'cache' && !item.lastUsedAt ? <><span>{t('images.lastUseUnknown')}</span><small>{t('images.discovered', { p0: dateLabel(item.firstSeenAt, 'compact') })}</small></> : <ImageDate value={tab === 'registry' ? item.createdAt : item.lastUsedAt} />}</td>
               <td><ManagedImageUsage item={item} />
                 {tab === 'registry' && item.rollback && can('images.build') &&
                   <button type="button" className="image-policy-link" disabled={busy || active}
@@ -239,7 +240,7 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
       {tab === 'history' && <div className="image-history">
         <div className="image-section-heading"><div><h2>{t('images.tab.history')}</h2><p>{t('images.historyDescription')}</p></div></div>
         {jobs.length ? <div className="image-table-wrap"><table className="image-table image-history-table"><thead><tr><th>{t('images.created')}</th><th>{t('images.target')}</th><th>{t('images.state')}</th><th>{t('images.result')}</th></tr></thead><tbody>{jobs.map(job => <tr key={job.id}>
-          <td className="image-date">{date(job.createdAt)}<code title={job.id}>#{job.id.slice(0, 8)}</code></td>
+          <td className="image-date">{dateLabel(job.createdAt, 'compact')}<code title={job.id}>#{job.id.slice(0, 8)}</code></td>
           <td><strong>{job.scope === 'registry' ? t('images.tab.registry') : hosts.find(host => host.id === job.hostId)?.name ?? job.hostId}</strong><small>{job.automatic ? t('images.automatic') : t('images.manual')}</small></td>
           <td><span className={'image-status image-job-' + job.state}>{['queued', 'running'].includes(job.state) ? <ActivityIndicator /> : <Icon name={job.state === 'done' ? 'check' : 'alert'} size={13} />}{msg('images.job.' + job.state)}</span>{['queued', 'running'].includes(job.state) && <small>{msg('images.stage.' + (['draining', 'deleting', 'collecting'].includes(job.stage) ? job.stage : 'queued'))}</small>}</td>
           <td>{job.errorCode ? <><span>{t('images.jobError')}</span><small>{msg('images.error.' + (['changed', 'protected', 'offline', 'interrupted', 'partial'].includes(job.errorCode) ? job.errorCode : 'cleanup_failed'))}</small></> : ['queued', 'running'].includes(job.state) ? <span className="image-note">{t('images.resultPending')}</span> : t('images.removedCount', { p0: job.result?.removed?.length ?? job.result?.deleted?.length ?? 0 })}</td>

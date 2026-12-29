@@ -83,12 +83,19 @@ export class AgentSessionRecovery {
         this.completeRecoveredStart(link, id, active);
       } else if (state === 'starting' || firstReady) {
         if (!await this.confirmReady(hostId, row, active)) continue;
-      } else if (active.networkEnabled !== null) {
+      } else if (!active.proxyOnly && active.networkEnabled !== null) {
         await this.pool.query(
           `UPDATE sessions SET network_enabled=$2 WHERE id=$1 AND network_enabled IS DISTINCT FROM $2`, [id, active.networkEnabled]);
       }
       if (!inventory.current()) return;
       if (link.revokedInInventory.has(id)) continue;
+      if (active.proxyOnly) {
+        await this.pool.query(
+          `UPDATE sessions SET proxy_status_known=($2::boolean IS NOT NULL),network_enabled=COALESCE($2,network_enabled)
+           WHERE id=$1 AND state='running' AND (proxy_status_known IS DISTINCT FROM ($2::boolean IS NOT NULL)
+           OR ($2 IS NOT NULL AND network_enabled IS DISTINCT FROM $2))`, [id, active.networkEnabled]);
+        if (!inventory.current() || link.revokedInInventory.has(id)) continue;
+      }
       link.recoveringStarts.delete(id);
       link.readySessions.add(id);
       if (firstReady) this.hub.refreshStream(id, hostId);
@@ -106,7 +113,8 @@ export class AgentSessionRecovery {
     // A concurrent stop, another container or a newer lease must win this race.
     const updated = await this.pool.query(
       `UPDATE sessions SET state='running',container_id=COALESCE(NULLIF($2,''),container_id),
-       network_enabled=COALESCE($3,network_enabled),started_at=COALESCE(started_at,now())
+       network_enabled=COALESCE($3,network_enabled),started_at=COALESCE(started_at,now()),
+       startup_progress=CASE WHEN state='starting' THEN jsonb_build_object('stage','ready','percent',100,'updatedAt',now()) ELSE startup_progress END
        WHERE id=$1 AND host_id=$4 AND state=$5 AND container_id IS NOT DISTINCT FROM $6 RETURNING id`,
       [row.id, active.containerId, active.networkEnabled, hostId, row.state, row.container_id]);
     if (!updated.rows.length) return false;
@@ -140,7 +148,7 @@ export class AgentSessionRecovery {
     for (const [id, pending] of this.pending) {
       if (pending.action !== 'start' || pending.sessionId !== sessionId || pending.hostId !== link.hostId || pending.ws !== link.ws) continue;
       this.trackAgentTask(this.pending.complete(id, entry => {
-        entry.resolve({ virtualDevice: active.virtualDevice, bootReady: active.bootReady, containerId: active.containerId, networkEnabled: active.networkEnabled, ...active.details });
+        entry.resolve({ ...(active.proxyOnly && { proxyOnly: true }), virtualDevice: active.virtualDevice, bootReady: active.bootReady, containerId: active.containerId, networkEnabled: active.networkEnabled, ...active.details });
       }));
     }
   }

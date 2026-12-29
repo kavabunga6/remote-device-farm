@@ -1,3 +1,4 @@
+import { parseProxyChoice, proxyForQueue, invalidProxy } from './android-proxy.js';
 import { savedBoot } from './android-boot.js';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -24,8 +25,8 @@ function parseDevice(input: Record<string, unknown>) {
   const hostId = input.hostId == null ? null : boundedString(input.hostId, 100);
   const persistent = input.persistent === undefined ? false : input.persistent;
   if (!name || !profileId || hostId === '' || typeof persistent !== 'boolean' || (persistent && !hostId)
-    || /[\x00-\x1f\x7f]/.test(name) || Object.keys(input).some(key => !['name','profileId','hostId','persistent','model','display'].includes(key))) throw invalid();
-  const options = parseLaunchOptions({ model: input.model, display: input.display });
+    || /[\x00-\x1f\x7f]/.test(name) || Object.keys(input).some(key => !['name','profileId','hostId','persistent','model','display','proxyOnly'].includes(key))) throw invalid();
+  const options = parseLaunchOptions({ model: input.model, display: input.display, proxyOnly: input.proxyOnly });
   return { name, profileId, hostId, persistent, options };
 }
 
@@ -44,6 +45,7 @@ export async function createDevice(context: Context, user: User, body: Record<st
       if (prior) {
         if (prior.name !== name || prior.profile_id !== profileId || prior.initial_host_id !== hostId ||
             prior.initial_persistent !== persistent || prior.launch_options.model !== options.model ||
+            prior.launch_options.proxyOnly !== options.proxyOnly ||
             !isDeepStrictEqual(prior.launch_options.display, options.display)) {
           throw new ApiError(409, 'idempotency_conflict', uiMessage('ui.56a9d3126681', {}, 'en'));
         }
@@ -78,6 +80,8 @@ async function lockRun(client: PoolClient, user: User, id: string) {
 }
 
 export async function startDevice(context: Context, user: User, id: string, key?: string, saveOnStop = false, expectedRequestId?: unknown, boot: Record<string, unknown> = {}) {
+  const endpoint = boot.proxy === undefined ? undefined : parseProxyChoice(boot.proxy);
+  const proxy = await proxyForQueue(context, endpoint, key);
   return transaction(context.pool, async client => {
     await assertUserActive(client, user.id);
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['queue:' + user.id]);
@@ -88,6 +92,7 @@ export async function startDevice(context: Context, user: User, id: string, key?
     // Older cards can retain snapshot capabilities after their disk was discarded.
     // A cold start keeps the device settings but cannot reuse that disk's boot options.
     const stored = { ...device.launch_options };
+    if (proxy && stored.proxyOnly !== true) throw invalidProxy();
     if (!device.pinned_image) {
       delete stored.quickBoot;
       delete stored.snapshots;
@@ -98,13 +103,15 @@ export async function startDevice(context: Context, user: User, id: string, key?
     if (choice.snapshot) assertPermission(user, 'sessions.control');
     if (key) {
       const prior = (await client.query(
-        'SELECT id,save_on_stop,launch_options FROM queue_entries WHERE virtual_device_id=$1 AND device_start_key=$2', [id, key])).rows[0];
+        'SELECT id,save_on_stop,launch_options,request_fingerprint FROM queue_entries WHERE virtual_device_id=$1 AND device_start_key=$2', [id, key])).rows[0];
       if (prior) {
         if (prior.id !== device.request_id || prior.save_on_stop !== saveOnStop ||
+            (prior.request_fingerprint ?? null) !== (proxy?.fingerprint ?? null) ||
             prior.launch_options.quickBoot !== choice.quickBoot || prior.launch_options.snapshot !== choice.snapshot) throw new ApiError(409, 'idempotency_conflict', uiMessage('ui.56a9d3126681', {}, 'en'));
         return prior.id as string;
       }
     }
+    await proxy?.check(client);
     // A replay of this operation was handled above. A new operation must
     // still refer to the last run the caller observed, including no run yet.
     if (expectedRequestId !== undefined && expectedRequestId !== device.request_id) {
@@ -112,7 +119,7 @@ export async function startDevice(context: Context, user: User, id: string, key?
     }
     if (session || pending) {
       // A second distinct operation must not receive a false acknowledgement.
-      if (key || choice.quickBoot || choice.snapshot) throw busy();
+      if (key || choice.quickBoot || choice.snapshot || proxy) throw busy();
       return device.request_id as string;
     }
     const { profile, resolvedOptions, launch } = await validateQueuedProfile(client, user, device.profile_id, device.host_id, parseLaunchOptions(options), gpuMode);
@@ -121,10 +128,10 @@ export async function startDevice(context: Context, user: User, id: string, key?
     const requestId = randomUUID();
     await client.query(
       `INSERT INTO queue_entries(id,user_id,profile_id,host_id,label,expires_at,gpu_mode,adb_key_id,
-         launch_options,disk_gb,sdcard_gb,virtual_device_id,device_start_key,save_on_stop)
-       VALUES($1,$2,$3,$4,$5,now()+make_interval(mins=>$6::integer),$7,$8,$9,$10,$11,$12,$13,$14)`,
+         launch_options,disk_gb,sdcard_gb,virtual_device_id,device_start_key,save_on_stop,android_proxy_secret,request_fingerprint)
+       VALUES($1,$2,$3,$4,$5,now()+make_interval(mins=>$6::integer),$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
       [requestId, user.id, device.profile_id, device.host_id, device.name, context.config.queueTtlMinutes,
-        launch.gpuMode, adbKey, resolvedOptions, resolvedOptions.diskGb, resolvedOptions.sdCardMb / 1024, id, key ?? null, saveOnStop]);
+        launch.gpuMode, adbKey, resolvedOptions, resolvedOptions.diskGb, resolvedOptions.sdCardMb / 1024, id, key ?? null, saveOnStop, proxy?.sealed ?? null, proxy?.fingerprint ?? null]);
     await client.query('UPDATE virtual_devices SET request_id=$2,disk_usage=NULL,launch_options=$3 WHERE id=$1', [id, requestId, stored]);
     return requestId;
   });

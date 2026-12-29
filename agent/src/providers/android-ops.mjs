@@ -24,7 +24,7 @@ function startVideo(streams, sessionId, session) {
 
 // Android actions that only need an adb serial. Emulators and USB phones both speak adb, so both providers
 // reuse this table instead of duplicating it behind `if (kind === ...)`.
-export function androidOps({ adb, streams, appTransfers }) {
+export function androidOps({ adb, streams, appTransfers, emulator = false }) {
   const ui = new UiHierarchy(adb);
   const webviews = new WebViews(adb);
   return {
@@ -35,7 +35,7 @@ export function androidOps({ adb, streams, appTransfers }) {
     logcat: (s, p) => adb.logcat(s.serial, p),
     'logcat-apps': (s) => adb.logcatApps(s.serial),
     'logcat-clear': (s) => adb.clearLogcat(s.serial),
-    'device-info': (s) => adb.deviceInfo(s.serial),
+    'device-info': (s) => adb.deviceInfo(s.serial, { emulator }),
     screenshot: (s) => adb.screenshot(s.serial),
     input: (s, p, { sessionId }) => streams.input(sessionId, s.serial, p),
     rotate: (s, p) => adb.rotate(s.serial, p.orientation),

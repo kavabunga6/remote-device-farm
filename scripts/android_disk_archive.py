@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import sys
@@ -54,7 +55,7 @@ def check_link(name, target):
         require(os.path.normpath(os.path.join(os.path.dirname(name), target)).startswith('device/'))
 
 
-def check_layout(folder):
+def check_layout(folder, identity):
     for name in ('', 'avd', 'avd/rdf.avd'):
         require(stat.S_ISDIR((folder / name).lstat().st_mode))
     for name in REQUIRED:
@@ -62,7 +63,10 @@ def check_layout(folder):
         require(stat.S_ISREG(info.st_mode) and info.st_size > 0)
     require((folder / 'layout').stat().st_size <= 1024)
     layout = (folder / 'layout').read_text('utf-8').split()
-    require(len(layout) == 7 and layout[0].startswith('system-images/') and layout[4].isdecimal())
+    radios = identity.get('avd') == 'radios-v1'
+    require(len(layout) == (8 if radios else 7) and layout[0].startswith('system-images/') and layout[4].isdecimal())
+    if radios:
+        require(re.fullmatch(r'radios-v1:[0-9a-f]{64}', layout[7]))
     if int(layout[4]):
         sd = (folder / 'sdcard.img').lstat()
         require(stat.S_ISREG(sd.st_mode) and sd.st_size > 0)
@@ -93,7 +97,7 @@ def entries(path):
 
 
 def save(root, stream, identity, destination=None):
-    check_layout(root / 'device')
+    check_layout(root / 'device', identity)
     if destination:
         require(shutil.disk_usage(destination).free >= RESERVE + 2 * BLOCK)
     record(stream, [FORMAT, identity, int(time.time())])
@@ -174,9 +178,15 @@ def write_file(stream, path, size):
         os.fsync(out.fileno())
 
 
-def check_header(stream, expected):
+def read_header(stream):
     version, actual, created = read_record(stream)
-    require(version == FORMAT and actual == expected and type(created) is int and created > 0)
+    require(version == FORMAT and isinstance(actual, dict) and type(created) is int and created > 0)
+    return actual, created
+
+
+def check_header(stream, expected):
+    actual, created = read_header(stream)
+    require(actual == expected)
     return created
 
 
@@ -208,7 +218,7 @@ def restore(root, stream, expected):
             write_file(stream, path, value)
         attrs.append((path, uid, gid, mode, mtime, kind))
     require(stream.read(1) == b'')  # verifies the gzip trailer, including CRC
-    check_layout(staging / 'device')
+    check_layout(staging / 'device', expected)
     for path, uid, gid, mode, mtime, kind in reversed(attrs):
         os.chown(path, uid, gid, follow_symlinks=False)
         if kind != 'link':
@@ -230,7 +240,7 @@ def sync_dir(path):
 
 def run(action, identity):
     if action == 'publish':
-        check_layout(ROOT / '.restoring/device')
+        check_layout(ROOT / '.restoring/device', identity)
         require(not os.path.lexists(ROOT / 'device'))
         (ROOT / '.writer').touch(mode=0o600, exist_ok=False)
         (ROOT / '.restoring/device').rename(ROOT / 'device')

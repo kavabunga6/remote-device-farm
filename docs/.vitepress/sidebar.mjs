@@ -24,6 +24,7 @@ const sections = [
   ] },
   { ru: 'Сессии и отладка', en: 'Sessions and debugging', collapsed: true, pages: [
     { ru: 'Экран, запись, файлы и ADB', en: 'Screen, recording, files and ADB', route: '/guides/sessions' },
+    { ru: 'Интернет только через прокси', en: 'Proxy-only networking', route: '/guides/emulator-proxy' },
     { ru: 'Сохранённые сессии', en: 'Saved sessions', route: '/guides/virtual-phones' },
     { ru: 'Quick Boot и снимки', en: 'Quick Boot and snapshots', route: '/guides/boot-and-snapshots' },
     { ru: 'Установка наборов APK', en: 'Install APK sets', route: '/guides/apk-sets' },

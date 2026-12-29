@@ -8,7 +8,7 @@ const TMPFS_PATH = /^\/(?:tmp|run|var\/tmp|dev\/shm)(?:\/[A-Za-z0-9._-]{1,64}){0
 const KEYS = ['shmSizeMb', 'ulimits', 'tmpfs', 'sysctls', 'command', 'entrypoint', 'emulatorParamsEnv', 'adbKeyEnv', 'farmFlags'];
 export const GPU_BACKENDS = ['cuda', 'gpu'];
 export const DEFAULT_NVIDIA_CAPABILITIES = ['compute', 'graphics', 'utility', 'display'];
-export const FARM_FLAGS = ['partition-size', 'memory', 'cores', 'gpu', 'sdcard'];
+export const FARM_FLAGS = ['partition-size', 'memory', 'cores', 'gpu', 'sdcard', 'android-serialno'];
 export const DEFAULT_EMULATOR_PARAMS_ENV = 'EMULATOR_PARAMS';
 export const DEFAULT_ADB_KEY_ENV = 'ADBKEY_PUB';
 

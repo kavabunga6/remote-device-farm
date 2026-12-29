@@ -39,3 +39,66 @@ test('invalid packet sizes cannot leave an unresolvable pending read', () => {
   for (const value of [NaN, Infinity, -1, 0.5, 17 * 1024 * 1024]) assert.throws(() => reader.read(value), /Invalid/);
   assert.equal(reader.waiting.length, 0);
 });
+
+test('generated reads preserve bytes across splits, shared chunks, empty reads and end-of-stream', async () => {
+  let seed = 0xfe631d;
+  const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0);
+  for (let trial = 0; trial < 48; trial++) {
+    const socket = new EventEmitter(), reader = new SocketReader(socket);
+    const total = 1000 + rand() % 8000;
+    const source = Buffer.from(Array.from({ length: total }, () => rand() >>> 24));
+    let sent = 0, requested = 0, consumed = 0;
+    const pending = [], delivered = [];
+    while (sent < total || requested < total) {
+      if (sent === total || (requested < total && rand() % 3)) {
+        const size = Math.min(total - requested, 1 + (rand() >>> 10) % 512);
+        if (rand() % 3 === 0) pending.push({ result: reader.read(0), end: requested });
+        requested += size;
+        pending.push({ result: reader.read(size), end: requested });
+      } else {
+        const end = Math.min(total, sent + 1 + (rand() >>> 10) % 128);
+        socket.emit('data', Buffer.from(source.subarray(sent, end)));
+        sent = end;
+      }
+      while (pending.length && pending[0].end <= sent) {
+        const { result, end } = pending.shift();
+        const part = await result;
+        assert.deepEqual(part, source.subarray(consumed, end));
+        delivered.push(part);
+        consumed = end;
+      }
+      assert.equal(reader.waiting.length, pending.length);
+    }
+    const last = assert.rejects(reader.read(2), trial % 2 ? /lost/ : /socket closed/);
+    socket.emit('data', Buffer.of(1));
+    if (trial % 2) socket.emit('error', new Error('lost'));
+    socket.emit('close');
+    socket.emit('data', Buffer.of(2));
+    await last;
+    assert.equal(reader.waiting.length, 0);
+    assert.deepEqual(Buffer.concat(delivered), source, 'later reads must not overwrite previously returned slices');
+  }
+});
+
+test('partitioned reads enforce the control buffer limit, including one excess byte', async () => {
+  for (const limit of [1, 9, 255, 1024]) {
+    const socket = new EventEmitter(), reader = new SocketReader(socket);
+    reader.maxBufferBytes = limit;
+    socket.destroy = error => socket.emit('error', error);
+    assert.throws(() => reader.read(limit + 1), /Invalid/);
+    for (let i = 0; i < limit; i++) socket.emit('data', Buffer.of(i));
+    assert.deepEqual(await reader.read(limit), Buffer.from(Array.from({ length: limit }, (_, i) => i)));
+    const overflow = assert.rejects(reader.read(limit));
+    socket.emit('data', Buffer.alloc(limit - 1));
+    socket.emit('data', Buffer.alloc(2));
+    await overflow;
+    assert.equal(reader.waiting.length, 0);
+    assert.equal(reader.ended, true);
+  }
+  const reader = new SocketReader(new EventEmitter());
+  const max = 16 * 1024 * 1024;
+  assert.throws(() => reader.read(max + 1), /Invalid/);
+  const last = assert.rejects(reader.read(max), /socket closed/);
+  reader.socket.emit('close');
+  await last;
+});

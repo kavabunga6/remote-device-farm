@@ -1,4 +1,9 @@
+import { t } from './i18n';
 import type { RtcConfiguration } from './session-rtc';
+
+export function mediaErrorText(error: unknown): string {
+  return error instanceof Error ? error.message : t('ui.b9f61453dd3f');
+}
 
 export const AUDIO_SIGNAL_THRESHOLD = 0.001;
 

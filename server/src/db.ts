@@ -72,6 +72,7 @@ export async function migrate(pool: Pool): Promise<void> {
     { version: 69, file: '069_save_on_stop.sql' },
     { version: 70, file: '070_android_disk_usage.sql' },
     { version: 71, file: '071_image_rollback.sql' },
+    { version: 72, file: '072_android_proxy.sql' },
   ] as const;
   const client = await pool.connect();
   try {

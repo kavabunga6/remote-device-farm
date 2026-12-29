@@ -28,6 +28,22 @@ export async function migrateSecretsKey(pool: Pool, newKey: string, previousKey?
     }
     const registry = (await client.query('SELECT external_password FROM registry_settings WHERE id')).rows[0];
     if (registry?.external_password) await client.query('UPDATE registry_settings SET external_password=$1, updated_at=now() WHERE id', [rewrap(registry.external_password)]);
+    // Older databases may be rotated before upgrading the schema.
+    const tables = (await client.query(`SELECT to_regclass('android_proxy_presets') AS android,
+      to_regclass('outbound_proxy_settings') AS outbound`)).rows[0];
+    if (tables.android) {
+      await client.query('LOCK TABLE android_proxy_presets, queue_entries IN ACCESS EXCLUSIVE MODE');
+      const presets = (await client.query('SELECT id,endpoint FROM android_proxy_presets')).rows;
+      for (const row of presets) await client.query('UPDATE android_proxy_presets SET endpoint=$2 WHERE id=$1', [row.id, rewrap(row.endpoint)]);
+      const queued = (await client.query('SELECT id,android_proxy_secret FROM queue_entries WHERE android_proxy_secret IS NOT NULL')).rows;
+      for (const row of queued) await client.query('UPDATE queue_entries SET android_proxy_secret=$2 WHERE id=$1', [row.id, rewrap(row.android_proxy_secret)]);
+    }
+    if (tables.outbound) {
+      const row = (await client.query('SELECT password FROM outbound_proxy_settings WHERE id FOR UPDATE')).rows[0];
+      if (row?.password) await client.query('UPDATE outbound_proxy_settings SET password=$1 WHERE id', [rewrap(row.password)]);
+    }
+    const signingKey = (await client.query("SELECT value FROM app_secrets WHERE name='android-proxy-request-key'")).rows[0];
+    if (signingKey) await client.query("UPDATE app_secrets SET value=$1 WHERE name='android-proxy-request-key'", [rewrap(signingKey.value)]);
     await client.query("DELETE FROM app_secrets WHERE name='profile-env-key'");
     await client.query('COMMIT');
     return { profiles: profiles.length, registry: registry?.external_password ? 1 : 0 };

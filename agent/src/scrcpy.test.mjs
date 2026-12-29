@@ -96,7 +96,7 @@ test('sends a down-move-up sequence only to the matching live scrcpy session', (
   manager.touch('session-1', serial, { action: 'move', x: 2, y: 3 });
   manager.touch('session-1', serial, { action: 'up', x: 2, y: 3 });
   assert.deepEqual(messages.map((message) => message[1]), [0, 2, 1]);
-  assert.equal(stream.activePointers.size, 0);
+  assert.equal(stream.control.activePointers.size, 0);
   stream.controlSocket.destroyed = true;
   assert.throws(() => manager.touch('session-1', serial, { action: 'down', x: 1, y: 1 }), /unavailable/);
 });
@@ -627,7 +627,7 @@ test('failed native gesture is never replayed or released through scrcpy', async
 test('closing a stream while orientation is pending does not inject a late contact', async () => {
   const f = nativeFixture(); await f.stream.startNativeTouch();
   let resolve; f.setRead(() => new Promise(done => {resolve = done;}));
-  f.stream.touchGeometry.invalidate();
+  f.stream.control.touchGeometry.invalidate();
   const down = f.stream.touch({action: 'down', x: 10, y: 20});
   const outcome = down.catch(error => error);
   await Promise.resolve(); await f.stream.close();
@@ -651,11 +651,11 @@ test('a connection failure during the initial display probe cannot re-enable nat
 test('backpressure drops excess moves but always accepts release of an owned touch', async () => {
   const f = nativeFixture(); await f.stream.startNativeTouch();
   let resolve; f.setRead(() => new Promise(done => {resolve = done;}));
-  f.stream.touchGeometry.invalidate();
+  f.stream.control.touchGeometry.invalidate();
   const pending = [f.stream.touch({action: 'down', x: 10, y: 20})];
   for (let i = 0; i < 1000; i++) pending.push(f.stream.touch({action: 'move', x: 10 + i % 100, y: 20}));
   pending.push(f.stream.touch({action: 'up', x: 110, y: 20}));
-  assert.equal(f.stream.nativeInputPending, 129);
+  assert.equal(f.stream.control.nativeInputPending, 129);
   await Promise.resolve(); resolve({exitCode: 0, stdout: 'SurfaceOrientation: 0'});
   await Promise.all(pending);
   assert.equal(f.sent.at(-1).action, 'up');
@@ -695,7 +695,7 @@ test('split DisplayMonitor output refreshes app-locked geometry while unchanged 
   f.stream.observeDisplayOutput(Buffer.from('DisplayMonitor: 1080x1920 [rotation=0] -> 1920x1080 [rot'), 'stdout');
   assert.equal(f.reads(), 1);
   f.stream.observeDisplayOutput(Buffer.from('ation=1]\n'), 'stdout');
-  await f.stream.touchGeometry.get();
+  await f.stream.control.touchGeometry.get();
   await f.stream.touch({action: 'down', x: 10, y: 20});
   assert.equal(f.geometries.at(-1).rotation, 1);
   assert.deepEqual(f.geometries.at(-1).physicalFrame, {left: 96, top: 0, right: 1824, bottom: 1080});
@@ -707,7 +707,7 @@ test('split DisplayMonitor output refreshes app-locked geometry while unchanged 
 test('release invalidates pending native geometry input and preserves the native stream', async () => {
   const f = nativeFixture(); await f.stream.startNativeTouch();
   let resolve; f.setRead(() => new Promise(done => {resolve = done;}));
-  f.stream.touchGeometry.invalidate();
+  f.stream.control.touchGeometry.invalidate();
   const down = f.stream.touch({action: 'down', x: 10, y: 20}).catch(error => error);
   const move = f.stream.touch({action: 'move', x: 20, y: 30}).catch(error => error);
   await Promise.resolve();
@@ -718,7 +718,7 @@ test('release invalidates pending native geometry input and preserves the native
   assert.deepEqual(f.sent, []);
   assert.equal(f.closed(), 0);
   assert.equal(f.stream.nativeTouchReady, true);
-  assert.equal(f.stream.activePointers.size, 0);
+  assert.equal(f.stream.control.activePointers.size, 0);
   await f.stream.touch({action: 'down', x: 30, y: 40});
   assert.equal(f.sent.length, 1);
   await f.stream.close();
@@ -751,7 +751,7 @@ test('a queued down expires while awaiting new geometry and cannot execute after
   const f = nativeFixture({now: () => now, maxInputAgeMs: 500});
   await f.stream.startNativeTouch();
   let resolve; f.setRead(() => new Promise(done => {resolve = done;}));
-  f.stream.touchGeometry.invalidate();
+  f.stream.control.touchGeometry.invalidate();
   const down = f.stream.touch({action: 'down', x: 10, y: 20}).catch(error => error);
   const up = f.stream.touch({action: 'up', x: 10, y: 20}).catch(error => error);
   now = 501; resolve({exitCode: 0, stdout: 'SurfaceOrientation: 0'});
@@ -792,7 +792,7 @@ test('codec config is emitted before an RTC peer exists even when media frames a
 test('trusted input deadline clamps native geometry waiting below the local queue budget', async () => {
   let now = 1000;
   const f = nativeFixture({now: () => now}); await f.stream.startNativeTouch();
-  let resolve; f.setRead(() => new Promise(done => {resolve = done;})); f.stream.touchGeometry.invalidate();
+  let resolve; f.setRead(() => new Promise(done => {resolve = done;})); f.stream.control.touchGeometry.invalidate();
   const down = f.stream.touch({action: 'down', x: 10, y: 20, inputDeadline: 1050}).catch(error => error);
   now = 1051; resolve({exitCode: 0, stdout: 'SurfaceOrientation: 0'});
   assert.equal((await down).code, 'INPUT_EXPIRED');

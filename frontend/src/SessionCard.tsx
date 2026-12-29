@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { getLocale, t } from './i18n';
+import { t } from './i18n';
+import { dateLabel } from './localized-format';
 import type { DeviceSession, Host, Profile } from './api';
 import { Icon } from './icons';
 import { useAccess } from './permissions';
@@ -25,12 +26,6 @@ export function SessionCardFrame({ saved, canOpen, status, recovering, statusLab
   </article>;
 }
 
-function formatDate(value: string | undefined): string {
-  if (!value) return '—';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '—' : new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(date);
-}
-
 export function SessionCard({ session, host, profile, onRelease, onRepeat, busy, canManage }: {
   session: DeviceSession; host?: Host; profile?: Profile; canManage?: boolean; onRelease: () => void; onRepeat?: () => void; busy: boolean;
 }) {
@@ -43,7 +38,7 @@ export function SessionCard({ session, host, profile, onRelease, onRepeat, busy,
     release={allowed('sessions.stop') && <button type="button" className="icon-button danger-icon card-secondary-action session-card-release" title={t('ui.d5682c76be4c')} aria-label={t('ui.d5682c76be4c')} onClick={onRelease} disabled={busy || !canOpen}><Icon name="power" size={18} /></button>}
     title={canOpen ? <a className="card-primary-action" href={'#/session/' + encodeURIComponent(session.id)} aria-label={t('copy.App.e973c6b1', { p0: name })}><span className="session-card-name">{name}</span><Icon name="arrowRight" size={18} /></a> : name}
     meta={<>{session.label && (session.profileName || profile?.name) ? <>{session.profileName || profile?.name}<span className="middle-dot">·</span></> : null}{profile?.androidVersion ? `${t('ui.6d612a86bee4')} ${profile.androidVersion}` : t('ui.6d612a86bee4')} <span className="middle-dot">·</span> {session.hostName || host?.name || t('ui.e77a383ee52d')}</>}
-    identity={<>#{session.id.slice(0, 8)} <span>·</span> {formatDate(session.createdAt)}</>}>
+    identity={<>#{session.id.slice(0, 8)} <span>·</span> {dateLabel(session.createdAt)}</>}>
     {!session.recovering && session.status === 'running' && allowed('sessions.adb') && session.adbAddress && <code className="session-adb-address card-secondary-action" dir="ltr">{t('ui.51a9e8b802ee')}{session.adbAddress}</code>}
     {!session.recovering && session.status === 'starting' && <SessionStartupProgress progress={session.startupProgress} compact/>}
     {(canRepeat || (session.status === 'error' && canManage)) && <div className="session-card-actions">

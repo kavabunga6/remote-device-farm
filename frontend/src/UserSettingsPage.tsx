@@ -1,6 +1,7 @@
 import { TranslatedText } from './TranslatedText';
 import { can, roleLabel } from './permissions';
-import { getLocale, localizeText, t } from './i18n';
+import { localizeText, t } from './i18n';
+import { dateLabel } from './localized-format';
 import { LanguageControl, useInterfaceLanguage } from './LanguageControl';
 import { NotificationSettings } from './NotificationSettings';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -26,13 +27,6 @@ function settingsSectionFromHash(): SettingsSection {
 const initialPreferences: UserPreferences = {
   theme: 'system', fontFamily: 'system', fontScale: 0, defaultAdbKeyId: null,
 };
-
-function dateLabel(value: string | null): string {
-  if (!value) return '—';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '—' :
-    new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(date);
-}
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : t('ui.8f9c4884b8f9');

@@ -15,6 +15,11 @@ export const DEVICE_INFO_SCRIPT = [
   "echo '##chrome'; dumpsys package com.android.chrome 2>/dev/null | grep -m1 versionName",
 ].join('; ');
 
+// Only the emulator provider requests the user-editable Android name. A
+// connected phone may contain its owner's name, unrelated to this rental.
+export const EMULATOR_INFO_SCRIPT = DEVICE_INFO_SCRIPT +
+  "; echo '##deviceName'; settings get global device_name 2>/dev/null | head -n 1 | sed 's/^/@/'";
+
 const BATTERY_STATUS = { 1: 'unknown', 2: 'charging', 3: 'discharging', 4: 'not charging', 5: 'full' };
 
 function sections(text) {
@@ -50,6 +55,7 @@ function number(value) {
 export function parseDeviceInfo(text, now = new Date()) {
   const s = sections(text);
   const p = properties(s.props);
+  const displayName = s.deviceName?.[0]?.slice(1).trim();
   const wm = s.wm || [];
   const wmValue = (label) => wm.find((line) => line.startsWith(label + ':'))?.split(':')[1]?.trim();
   const abis = (p['ro.product.cpu.abilist'] || p['ro.product.cpu.abi'] || '').split(',').filter(Boolean);
@@ -80,6 +86,7 @@ export function parseDeviceInfo(text, now = new Date()) {
   return {
     collectedAt: now.toISOString(),
     device: {
+      ...(displayName && displayName !== 'null' && !/[\x00-\x1f\x7f]/.test(displayName) && { displayName: displayName.slice(0, 128) }),
       manufacturer: p['ro.product.manufacturer'] || null, brand: p['ro.product.brand'] || null,
       model: p['ro.product.model'] || null, name: p['ro.product.name'] || null,
       codename: p['ro.product.device'] || null, hardware: p['ro.hardware'] || null,

@@ -14,6 +14,7 @@ import { allocatedCpuSql, assertEmulatorCpu } from './node-policy.js';
 import { hostGpuBackend } from './gpu-modes.js';
 import { launchDisplay } from './profile-hardware.js';
 import { assertHostLaunchOptions, assertLaunchOptionsAccess, normalizeProfileResources, mergeLaunchStorage, resolveLaunchOptions, streamOptions, type LaunchOptions } from './launch-options.js';
+import { invalidProxy, prepareProxy, type ProxyChoice } from './android-proxy.js';
 import { getSecretBox, openEnv } from './secrets.js';
 import { registryAuthFor } from './registry.js';
 import { initializeSessionLease, parseLeaseTtlSeconds } from './session-lease.js';
@@ -36,6 +37,8 @@ export type NewSession = {
   profileId: string;
   gpuMode?: GpuMode;
   launchOptions?: LaunchOptions;
+  proxyChoice?: ProxyChoice;
+  queuedProxy?: string;
   // undefined: use the owner's default; null: use the personal farm key if it exists
   adbKeyId?: string | null;
   label?: string | null;
@@ -59,6 +62,7 @@ export async function createSession(
   const leaseTtlSeconds = parseLeaseTtlSeconds(input.leaseTtlSeconds);
   const requestedGpuMode = parseRequestedGpuMode(input.gpuMode);
   const requestedLaunchOptions = mergeLaunchStorage(input.launchOptions, input.storage);
+  if ((input.proxyChoice || input.queuedProxy !== undefined) && !requestedLaunchOptions.proxyOnly) throw invalidProxy();
   if (!input.virtualDeviceId) assertFreshBoot(requestedLaunchOptions, input.saveOnStop === true);
   const snapshots = wantsSnapshots(requestedLaunchOptions);
   const id = input.sessionId ?? randomUUID();
@@ -74,6 +78,7 @@ export async function createSession(
     }
   }
   if (!hub.hasAgent(hostId)) throw new ApiError(503, 'agent_offline', uiMessage('ui.75aecf4c8ac3', {}, 'en'));
+  const resolveEndpoint = await prepareProxy(context, input.proxyChoice, input.queuedProxy);
   let offerSave = input.saveOnStop === true;
   if (input.virtualDeviceId) {
     const { rows } = await pool.query(
@@ -96,7 +101,7 @@ export async function createSession(
     // One lock per user keeps two parallel requests from slipping past the limit.
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['sessions:' + user.id]);
     const existingDisk = input.virtualDeviceId
-      ? await lockDeviceLaunch(client, input.virtualDeviceId, id, user.id, profileId, hostId) : undefined;
+      ? await lockDeviceLaunch(client, input.virtualDeviceId, id, user.id, profileId, hostId, requestedLaunchOptions.proxyOnly) : undefined;
     const limit = await sessionLimitFor(client, user, config);
     if (limit > 0) {
       const active = await client.query(
@@ -170,8 +175,8 @@ export async function createSession(
     if (snapshots && (!disk || (input.virtualDeviceId && !existingDisk?.virtualDevice.requireExisting))) incompatibleBoot();
     if (disk) launch.image = disk.image;
     await client.query(
-      `INSERT INTO sessions(id,owner_user_id,host_id,profile_id,adb_key_id,label,gpu_mode,launch_image,launch_memory_mb,launch_options,launch_disk_gb,launch_sdcard_gb,startup_deadline_at,startup_progress,state) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$12,$13,$14,now()+make_interval(secs => $10::integer),$11,'starting')`,
-      [id, user.id, hostId, profileId, adbKeyId, input.label ?? null, launch.gpuMode, launch.image, launch.memoryMb, timeoutMs / 1000, { stage: 'checking_image', updatedAt: new Date().toISOString() }, launchOptions, launchOptions.diskGb, launchOptions.sdCardMb / 1024],
+      `INSERT INTO sessions(id,owner_user_id,host_id,profile_id,adb_key_id,label,gpu_mode,launch_image,launch_memory_mb,launch_options,launch_disk_gb,launch_sdcard_gb,startup_deadline_at,startup_progress,state,network_enabled) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$12,$13,$14,now()+make_interval(secs => $10::integer),$11,'starting',$15)`,
+      [id, user.id, hostId, profileId, adbKeyId, input.label ?? null, launch.gpuMode, launch.image, launch.memoryMb, timeoutMs / 1000, { stage: 'checking_image', updatedAt: new Date().toISOString() }, launchOptions, launchOptions.diskGb, launchOptions.sdCardMb / 1024, !launchOptions.proxyOnly],
     );
     if (disk) {
       const mode = existingDisk ? 'saved' : input.virtualDeviceId ? 'temporary' : 'new';
@@ -182,7 +187,8 @@ export async function createSession(
     if (config.adbPorts && selectedKey) {
       await allocateAdbPortAccess(client, config, id, user.id, selectedKey, null);
     }
-    return { ...profileResult.rows[0], virtualDevice: disk?.virtualDevice, image: launch.image, gpu_mode: launch.gpuMode, gpuBackend, memory_mb: launch.memoryMb, launchOptions, timeoutMs };
+    const proxy = await resolveEndpoint?.(client);
+    return { ...profileResult.rows[0], proxy, virtualDevice: disk?.virtualDevice, image: launch.image, gpu_mode: launch.gpuMode, gpuBackend, memory_mb: launch.memoryMb, launchOptions, timeoutMs };
   });
   await sessionLog(pool, hostId, id, 'session.reserved', uiMessage('ui.03ec908e4216') + profileId);
   try {
@@ -194,6 +200,7 @@ export async function createSession(
       profile: {
         id: profile.id, name: profile.name, image: profile.image,
         ...parseAndroidBoot(profile.launchOptions),
+        ...(profile.launchOptions.proxyOnly && { proxyOnly: true, ...(profile.proxy && { proxy: profile.proxy }) }),
         ...(profile.virtualDevice ? { virtualDevice: profile.virtualDevice } : {}),
         androidVersion: profile.android_version, deviceType: profile.device_type ?? null, ...launchDisplay(profile, profile.launchOptions.model, profile.launchOptions.display), cpu: profile.launchOptions.cpu,
         memoryMb: profile.launchOptions.memoryMb, guestMemoryMb: profile.launchOptions.guestMemoryMb, guestCores: profile.launchOptions.guestCores, diskGb: profile.launchOptions.diskGb, sdCardMb: profile.launchOptions.sdCardMb,
@@ -222,6 +229,10 @@ export function launchSession(
     'guestMemoryMb', 'guestCores', 'diskGb', 'sdCardMb', 'gpuMode', 'gpuBackend', 'emulatorParams'].map(key => [key, profile[key]])) : { kind: params.kind };
   const secrets = profile ? [...Object.values(profile.containerEnv as Record<string, string> || {}),
     String((profile.registryAuth as Record<string, unknown> | undefined)?.password || '')] : [];
+  if (profile?.proxyOnly) {
+    const endpoint = profile.proxy as Record<string, unknown> | undefined;
+    if (endpoint) secrets.push(...[endpoint.host, endpoint.username, endpoint.password].filter(v => typeof v === 'string'));
+  }
   const requestedLog = sessionLog(pool, hostId, id, 'session.start_requested', uiMessage('ui.8be4fa5ae2d0') + timeoutMs / 1000 + uiMessage('ui.882b30a2cad2') + redactLog(JSON.stringify(safeProfile), secrets))
 ;
   const start = (async () => {
@@ -243,13 +254,17 @@ export function launchSession(
   })();
   return start.then(async data => {
     await requestedLog;
+    if (profile?.proxyOnly && data.proxyOnly !== true) throw new ApiError(409, 'android_proxy_unavailable', uiMessage('androidProxy.unsupported'));
     const details = normalizeDeviceMetadata(data);
     const updated = await pool.query(
-      `UPDATE sessions SET state='running',container_id=$2,started_at=now(),last_activity_at=now(),startup_progress=$3,
+      `UPDATE sessions SET state='running',container_id=$2,started_at=now(),last_activity_at=now(),startup_progress=$3,network_enabled=COALESCE($6,network_enabled),
        capabilities=COALESCE($4::text[],capabilities),device_metadata=COALESCE($5::jsonb,device_metadata)
-       WHERE id=$1 AND state='starting' RETURNING id`, [id, data.containerId || null, { stage: 'ready', percent: 100, updatedAt: new Date().toISOString() }, details.capabilities ?? null, details.capabilities ? details : null],
+       WHERE id=$1 AND state='starting' RETURNING id`, [id, data.containerId || null, { stage: 'ready', percent: 100, updatedAt: new Date().toISOString() }, details.capabilities ?? null, details.capabilities ? details : null, profile?.proxyOnly ? data.networkEnabled === true : null],
     );
     if (updated.rowCount) {
+      if (profile?.proxyOnly && typeof data.networkEnabled === 'boolean') {
+        await pool.query("UPDATE sessions SET proxy_status_known=true WHERE id=$1 AND state='running'", [id]);
+      }
       await notifySessionReady(pool, id);
       await sessionLog(pool, hostId, id, 'session.running', uiMessage('ui.915a714de612') + String(data.containerId || '—'));
       hub.refreshStream(id, hostId);

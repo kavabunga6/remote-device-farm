@@ -20,12 +20,13 @@ type Props = {
   canReadEnvironment: boolean;
   nativeTouches: boolean;
   onShowTouchesChange: (enabled: boolean) => void;
+  onOpenProxy?: () => void;
   onOpenApps: () => void;
   onOpenAdb: () => void;
 };
 
 export function AndroidSessionTools({ tools, workspace, session, user, sessionConsole, uploading, chooseDeviceFiles,
-  canReadEnvironment, nativeTouches, onShowTouchesChange, onOpenApps, onOpenAdb }: Props) {
+  canReadEnvironment, nativeTouches, onShowTouchesChange, onOpenProxy, onOpenApps, onOpenAdb }: Props) {
   const { deskActive, activeWorkspaceMode, changeWorkspaceMode, consoleHeight, consoleResized, consoleHeightResized,
     resetConsoleSize } = workspace;
   const toolActive = tools.active;
@@ -46,7 +47,8 @@ export function AndroidSessionTools({ tools, workspace, session, user, sessionCo
       onOpenAdb={onOpenAdb} />)}
     {renderTool('logs', <LogcatPanel panelId="tool-panel-logs" sessionId={sessionId} active={toolActive('logs')} running={isRunning} />)}
     {renderTool('info', <DeviceInfoPanel snapshots={snapshots} panelId="tool-panel-info" sessionId={sessionId} active={toolActive('info')} running={isRunning} />)}
-    {renderTool('env', <EnvPanel panelId="tool-panel-env" sessionId={sessionId} active={toolActive('env')} running={canReadEnvironment} readForViewer={canReadEnvironment} onShowTouchesChange={onShowTouchesChange} nativeTouches={nativeTouches} />)}
+    {renderTool('env', <EnvPanel proxyOnly={session.launchOptions?.proxyOnly} onOpenProxy={onOpenProxy}
+      panelId="tool-panel-env" sessionId={sessionId} active={toolActive('env')} running={canReadEnvironment} readForViewer={canReadEnvironment} onShowTouchesChange={onShowTouchesChange} nativeTouches={nativeTouches} />)}
     {renderTool('traffic', <NetworkPanel sessionId={sessionId} active={toolActive('traffic')} running={isRunning} canExport={can(user, 'sessions.files')} onExpand={!deskActive && activeWorkspaceMode !== 'tools' ? () => changeWorkspaceMode('tools') : undefined} />)}
     {renderTool('webviews', <WebViewsPanel sessionId={sessionId} active={toolActive('webviews')} running={isRunning} />)}
     {renderTool('performance', <PerformancePanel key={sessionId} sessionId={sessionId}

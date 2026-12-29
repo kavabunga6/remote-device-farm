@@ -1,6 +1,6 @@
 import { t } from './i18n';
 import type { Host, Profile, SessionLaunchOptions } from './api';
-import { effectiveLaunchProfile, launchResourceError } from './launch-options';
+import { effectiveLaunchProfile, LAUNCH_RESOURCE_LIMITS, launchResourceError } from './launch-options';
 import { effectiveProfileMemory } from './profile-catalog';
 import { memoryLabel } from './profile-metadata';
 import { emulatorCpu } from './node-capacity';
@@ -40,8 +40,9 @@ export function profileLaunchIssues(profile: Profile | undefined, mode: LaunchMo
     t('ui.531013f899d7')));
   const effective = effectiveLaunchProfile(profile, options);
   const memory = effectiveProfileMemory(effective, mode);
-  if (!Number.isInteger(effective.cpu) || Number(effective.cpu) < 1 || Number(effective.cpu) > 16 ||
-      !Number.isInteger(memory) || Number(memory) < 1024 || Number(memory) > 65536) issues.push(issue('profile_resources_invalid',
+  const { cpu, memoryMb } = LAUNCH_RESOURCE_LIMITS;
+  if (!Number.isInteger(effective.cpu) || Number(effective.cpu) < cpu.min || Number(effective.cpu) > cpu.max ||
+      !Number.isInteger(memory) || Number(memory) < memoryMb.min || Number(memory) > memoryMb.max) issues.push(issue('profile_resources_invalid',
     t('ui.3fcee739ef45'),
     t('ui.9ab933f6d811')));
   const resourceError = launchResourceError(profile, options, true);
@@ -60,6 +61,11 @@ function architectureMatches(profile: Profile, host: Host): boolean {
 
 /** Compatibility and availability; occupied slots are handled separately so a valid request can queue. */
 export function hostLaunchIssues(profile: Profile | undefined, host: Host, mode: LaunchMode, privileged = false, options: SessionLaunchOptions = {}): LaunchIssue[] {
+  return issuesForHost(profile && effectiveLaunchProfile(profile, options), host, mode, privileged, options, emulatorCpu(host));
+}
+
+function issuesForHost(effective: Profile | undefined, host: Host, mode: LaunchMode, privileged: boolean,
+  options: SessionLaunchOptions, cpu: ReturnType<typeof emulatorCpu>): LaunchIssue[] {
   const issues: LaunchIssue[] = [];
   if (host.providers?.some(provider => provider.kind === 'emulator' && provider.status === 'unavailable')) {
     issues.push(nodeIssue(host, 'provider_unavailable', t('api.provider_unavailable'), t('providers.unavailableHint')));
@@ -76,16 +82,14 @@ export function hostLaunchIssues(profile: Profile | undefined, host: Host, mode:
   }
   if (host.status === 'online' && !host.disabled && host.maxSessions <= 0) issues.push(nodeIssue(host, 'host_no_capacity',
     t('ui.c9ea189dc21c'), t('ui.04657fbe0f52')));
-  if (profile && !architectureMatches(profile, host)) issues.push(nodeIssue(host, 'host_architecture',
-    t('copy.launch-readiness.b5b64f92', { p0: profile.abi, p1: host.architecture }),
+  if (effective && !architectureMatches(effective, host)) issues.push(nodeIssue(host, 'host_architecture',
+    t('copy.launch-readiness.b5b64f92', { p0: effective.abi, p1: host.architecture }),
     t('ui.532ef516e6e1')));
   if (mode === 'nvidia' && !hostGpuBackend(host)) issues.push(nodeIssue(host, 'host_gpu_unavailable',
     t('ui.b50c5958d488'),
     t('ui.ebc7be492d72')));
-  if (profile) {
-    const effective = effectiveLaunchProfile(profile, options);
+  if (effective) {
     const memory = effectiveProfileMemory(effective, mode);
-    const cpu = emulatorCpu(host);
     if (cpu && effective.cpu != null && effective.cpu > cpu.budget) {
       issues.push({ code: 'host_cpu_exceeded', message: t('api.host_cpu_exceeded', { p0: cpu.budget }), remedy: t('cpu.reduce') });
     } else if ((effective.cpu != null && effective.cpu > host.slotCpu) || (memory != null && memory > host.slotMemoryMb)) {
@@ -94,6 +98,8 @@ export function hostLaunchIssues(profile: Profile | undefined, host: Host, mode:
         t('ui.cd2862dea854')));
     }
   }
+  if (options.proxyOnly && !host.androidProxyOnly) issues.push(nodeIssue(host, 'android_proxy_unavailable',
+    t('androidProxy.unsupported'), t('androidProxy.upgrade')));
   if ((options.quickBoot || options.snapshots) && !host.androidSnapshots) issues.push(nodeIssue(host, 'snapshots_unavailable',
     t('boot.unavailable'), t('boot.upgrade')));
   if (options.display && host.androidCustomDisplay !== true) issues.push(nodeIssue(host, 'display_unavailable',
@@ -118,17 +124,19 @@ export function launchCpuLimit(readiness: LaunchReadiness, manualHost?: Host, me
       ['host_resources', 'host_cpu_exceeded', 'host_cpu_busy', 'slots_busy'].includes(issue.code)))
     .map(node => node.host);
   if (!candidates.length && readiness.host) candidates.push(readiness.host);
+  const { max } = LAUNCH_RESOURCE_LIMITS.cpu;
   return candidates.length ? Math.max(...candidates.map(host =>
-    Math.min(16, host.slotCpu, emulatorCpu(host)?.budget ?? 16))) : 16;
+    Math.min(max, host.slotCpu, emulatorCpu(host)?.budget ?? max))) : max;
 }
 
 export function launchReadiness(profile: Profile | undefined, hosts: Host[], mode: LaunchMode,
   hostId = '', privileged = false, options: SessionLaunchOptions = {}): LaunchReadiness {
   const profileIssues = profileLaunchIssues(profile, mode, options);
-  const requested = options.cpu ?? profile?.cpu ?? 0;
+  const effective = profile && effectiveLaunchProfile(profile, options);
+  const requested = effective?.cpu ?? 0;
   const evaluated = hosts.map(host => {
-    const issues = hostLaunchIssues(profile, host, mode, privileged, options);
     const cpu = emulatorCpu(host);
+    const issues = issuesForHost(effective, host, mode, privileged, options, cpu);
     const busy = cpu && requested > cpu.free
       ? { code: 'host_cpu_busy', message: t('api.host_cpu_busy', { p0: cpu.free }), remedy: t('ui.1f0e24903ccc') }
       : freeSlots(host) <= 0 ? busyIssue(host) : undefined;

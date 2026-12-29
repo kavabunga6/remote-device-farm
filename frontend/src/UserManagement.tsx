@@ -3,6 +3,7 @@ import { useAccess, roleLabel, type AccessRole } from './permissions';
 import { roleApi } from './roles-api';
 import { RoleAssignmentDialog } from './RoleAssignmentDialog';
 import { getLocale, localizeText, t } from './i18n';
+import { dateFormatter } from './localized-format';
 import { useEffect, useState } from 'react';
 import { api, type AdminUser } from './api';
 import { Icon } from './icons';
@@ -20,7 +21,7 @@ const userNameOrder = { compare: (left: string, right: string) => left.localeCom
 function registeredOn(value: string | undefined): string {
   if (!value) return t('ui.975ffdce6aa2');
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? t('ui.975ffdce6aa2') : new Intl.DateTimeFormat(getLocale(), { day: 'numeric', month: 'short', year: 'numeric' }).format(date);
+  return Number.isNaN(date.getTime()) ? t('ui.975ffdce6aa2') : dateFormatter('calendar').format(date);
 }
 
 export function UserManagement({ allowLocalUsers, onChanged }: { allowLocalUsers: boolean; onChanged?: () => void }) {

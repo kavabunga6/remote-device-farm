@@ -48,6 +48,9 @@ export function registerEnvRoutes(app: Express, context: ServerContext): void {
     const session = await ownedSession(req.params.id!, current(res), true);
     const op = req.body?.op;
     if (typeof op !== 'string' || !OPS.has(op)) throw new ApiError(400, 'invalid_env', uiMessage('ui.ee42296c3220', {}, 'en'));
+    if (op === 'proxy' && session.launchOptions?.proxyOnly) {
+      throw new ApiError(409, 'android_proxy_locked', uiMessage('androidProxy.locked'));
+    }
     const params = envParams(req.body?.params);
     activity.touch(session.id);
     const result = await agentCall(session, { op, params }, 45_000);

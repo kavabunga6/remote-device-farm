@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { emulatorSerial } from './emulator-identity.mjs';
 import assert from 'node:assert/strict';
 import { DockerClient, SD_CARD_LAUNCH_SCRIPT } from './docker.mjs';
 
@@ -12,14 +13,16 @@ test('emulator starts on its private management network without published ports'
     return {};
   };
   const created = await docker.createEmulator({ sessionId: 'session-1', agentId: 'host-1', selfContainerId: 'agent',
-    profile: { image: 'example/android:1', cpu: 2, memoryMb: 4096, guestMemoryMb: 2048, guestCores: 2, diskGb: 8, emulatorParams: '-no-snapshot' }, adbPublicKey: 'public-key' });
+    profile: { image: 'example/android:1', cpu: 2, memoryMb: 4096, guestMemoryMb: 2048, guestCores: 2, diskGb: 8, emulatorParams: '-no-snapshot',
+      dockerOptions: { farmFlags: ['android-serialno', 'partition-size', 'memory', 'cores', 'gpu'] } }, adbPublicKey: 'public-key' });
   assert.equal(created.containerId, 'container-1');
   const body = calls.find((call) => call.path.startsWith('/containers/create'))?.body;
   assert.equal(body.HostConfig.NetworkMode, 'rdf-m-session-1');
   assert.equal(body.HostConfig.Memory, 4096 * 1024 * 1024);
   assert.equal(body.HostConfig.MemorySwap, body.HostConfig.Memory);
   assert.ok(body.Env.includes('ADBKEY_PUB=public-key'));
-  assert.ok(body.Env.includes('EMULATOR_PARAMS=-no-snapshot -partition-size 8192 -memory 2048 -cores 2 -gpu swiftshader_indirect'));
+  assert.equal(created.androidSerial, emulatorSerial('session-1'));
+  assert.ok(body.Env.includes(`EMULATOR_PARAMS=-android-serialno ${created.androidSerial} -no-snapshot -partition-size 8192 -memory 2048 -cores 2 -gpu swiftshader_indirect`));
   assert.ok(!body.Env.some(value => value.startsWith('ADBKEY=')));
   assert.equal(body.HostConfig.PortBindings, undefined);
   assert.equal(body.HostConfig.Binds, undefined);

@@ -3,6 +3,8 @@ import { recoverDiskReaders } from './disk-reader.mjs';
 import { androidSnapshots } from './android-snapshots.mjs';
 import { diagnostic } from './diagnostics.mjs';
 import { PacketCapture } from './packet-capture.mjs';
+import { PROXY_ONLY, gatewayOperation, proxyNetwork, runningGateways } from './proxy-only/container.mjs';
+import { proxyError } from './proxy-only/policy.mjs';
 import { NetworkProxyContainer } from './network-proxy-container.mjs';
 import { inspectNetwork } from './network-inspector.mjs';
 import { ImageCache } from './image-cache.mjs';
@@ -135,6 +137,14 @@ export class AgentControl {
         const containerId = await this.runningContainerId(request.sessionId);
         return this.docker.performance.sample(containerId);
       }
+      case 'androidProxy': {
+        const deadline = Math.min(request.deadline, Date.now() + 27_000);
+        if (!Number.isSafeInteger(deadline) || deadline <= Date.now()) throw proxyError();
+        const timer = AbortSignal.timeout(Math.max(0, deadline - Date.now()));
+        const abort = signal ? AbortSignal.any([signal, timer]) : timer;
+        return this.withSessionLock(request.sessionId, () =>
+          this.androidProxy(request.sessionId, request.params, { signal: abort, deadline }));
+      }
       case 'setEgress': return this.withSessionLock(request.sessionId, () => this.setEgress(request.sessionId, request.enabled));
       case 'networkInspector': return this.withSessionLock(request.sessionId, () => this.networkInspector(request.sessionId, request.params));
       case 'cameraImage': return this.withSessionLock(request.sessionId, () => this.cameraImage(request.sessionId, request.params));
@@ -218,11 +228,19 @@ export class AgentControl {
 
   async inventory(sessionId, signal) {
     const containers = sessionId ? await this.sessionContainers(sessionId, signal) : await this.docker.listManaged(this.config.agentId, undefined, { signal });
+    let gateways;
+    if (!sessionId && containers.some(item => item.Labels?.[PROXY_ONLY])) {
+      gateways = await runningGateways(this.docker, this.config.agentId, signal).catch(() => new Map());
+      signal?.throwIfAborted();
+    }
     return containers.filter((item) => validSessionId(item.Labels?.['remote-device-farm.session']))
       .map((item) => ({
         sessionId: item.Labels['remote-device-farm.session'],
         containerId: item.Id,
         running: item.State === 'running',
+        ...(gateways && item.Labels[PROXY_ONLY] && {
+          proxyRunning: gateways.get(item.Labels[PROXY_ONLY]) === item.Labels['remote-device-farm.session'],
+        }),
       }));
   }
 
@@ -235,8 +253,8 @@ export class AgentControl {
     return recovery.run();
   }
 
-  async runningContainerId(sessionId, unavailable = () => agentMessage('agent.a14b4d584e08')) {
-    const containers = await this.sessionContainers(sessionId);
+  async runningContainerId(sessionId, unavailable = () => agentMessage('agent.a14b4d584e08'), signal) {
+    const containers = await this.sessionContainers(sessionId, signal);
     if (containers.length !== 1 || containers[0].State !== 'running') throw new Error(unavailable());
     return containers[0].Id;
   }
@@ -292,10 +310,11 @@ export class AgentControl {
     if (existing.length) {
       if (existing.length !== 1 || existing[0].State !== 'running') throw new Error(diagnostic('agent-control.4a4ef4befd'));
       const verified = await verifyRecovery(this, sessionId, existing[0].Id);
+      if (Boolean(verified.proxyOnly) !== Boolean(profile.proxyOnly)) throw proxyError();
       if (!sameDisk(verified.virtualDevice, profile.virtualDevice)) throw new Error('virtual_device_mount_mismatch');
       this.knownContainers.set(sessionId, { id: existing[0].Id, disk: Boolean(verified.virtualDevice) });
-      return { containerId: existing[0].Id, ...(profile.virtualDevice ? { existingDisk: true } : {}), name: 'rdf-' + sessionId,
-        networkEnabled: verified.networkEnabled };
+      return { containerId: existing[0].Id, reusedContainer: true, ...(profile.virtualDevice ? { existingDisk: true } : {}), name: 'rdf-' + sessionId,
+        ...(profile.proxyOnly && { proxyOnly: true }), networkEnabled: verified.networkEnabled };
     }
     if (this.imageCheckFlight) await this.imageCheckFlight.catch(error => { if(error.code === 'image_check_cleanup') throw error; });
     signal?.throwIfAborted();
@@ -316,14 +335,14 @@ export class AgentControl {
       report({ stage: 'creating' });
       const created = await this.docker.createEmulator({
         sessionId, agentId: this.config.agentId, selfContainerId: await this.ioContainerId(),
-        profile, adbPublicKey, nvidiaXorgModuleDir: this.config.nvidiaXorgModuleDir, driDevice: this.config.driDevice, onLog, signal,
+        profile, adbPublicKey, controlContainerId: this.config.selfContainerId, nvidiaXorgModuleDir: this.config.nvidiaXorgModuleDir, driDevice: this.config.driDevice, onLog, signal,
       });
       this.knownContainers.set(sessionId, { id: created.containerId, disk: Boolean(profile.virtualDevice) });
       if (signal?.aborted) {
         await this.stop(sessionId, onLog, false);
         signal.throwIfAborted();
       }
-      return { ...created, networkEnabled: true };
+      return { ...created, ...(profile.proxyOnly && { proxyOnly: true }), networkEnabled: !profile.proxyOnly || Boolean(profile.proxy) };
     });
   }
 
@@ -350,6 +369,29 @@ export class AgentControl {
     return { stopped: true, ...(known && { removedContainerId: known.id }) };
   }
 
+  async androidProxy(sessionId, params, { signal, deadline }) {
+    signal.throwIfAborted();
+    const id = await this.runningContainerId(sessionId, () => 'android_proxy_unavailable', signal);
+    signal.throwIfAborted();
+    const detail = await this.docker.inspect(id, { signal, timeoutMs: 5000 });
+    signal.throwIfAborted();
+    const labels = detail.Config?.Labels;
+    const networks = detail.NetworkSettings?.Networks;
+    const { agentId } = this.config;
+    const name = proxyNetwork(sessionId);
+    if (detail.Id !== id || !labels?.[PROXY_ONLY] || labels['remote-device-farm.agent'] !== agentId ||
+        labels['remote-device-farm.session'] !== sessionId || !networks?.[name] ||
+        !networks['rdf-m-' + sessionId] || Object.keys(networks).length !== 2) throw proxyError();
+    if (params.op === 'set') {
+      const bridge = await this.docker.inspectNetwork(name, { signal, timeoutMs: 5000 });
+      signal.throwIfAborted();
+      this.docker.validateNetwork(bridge, name, sessionId, agentId, 'proxy');
+      if (!bridge.Containers?.[id] || !bridge.Containers[labels[PROXY_ONLY]] ||
+          Object.keys(bridge.Containers).length !== 2) throw proxyError();
+    }
+    return gatewayOperation(this.docker, sessionId, agentId, labels[PROXY_ONLY], params, { signal, deadline });
+  }
+
   async setEgress(sessionId, enabled) {
     const containerId = await this.runningContainerId(sessionId, () => diagnostic('agent-control.a14b4d584e'));
     return this.docker.setEgress(containerId, sessionId, this.config.agentId, enabled);
@@ -357,6 +399,9 @@ export class AgentControl {
 
   async networkInspector(sessionId, params) {
     const containerId = await this.runningContainerId(sessionId);
+    if (params.op === 'start' && Object.hasOwn((await this.docker.inspect(containerId)).Config?.Labels ?? {}, PROXY_ONLY)) {
+      throw new Error('android_proxy_locked');
+    }
     return inspectNetwork(this.docker, containerId, sessionId, this.config.agentId, params, this.packets, this.networkProxy);
   }
 

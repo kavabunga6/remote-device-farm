@@ -24,7 +24,9 @@ The first pull can download several gigabytes. Use the catalog's download action
 
 ### Modem support with software rendering
 
-With `RDF_GPU=off` (SwiftShader), the launcher can load `modem-loopback.so` independently of NVIDIA and NVDEC. It does so when the only IPv6 address is `::1` on `lo`, the library is present and `LD_PRELOAD` is empty. This helps QEMU reach the virtual modem, preventing `radio-service.ranchu` from consuming a core on repeated connection attempts.
+The virtual modem works independently of NVDEC. In all three rendering modes (`RDF_GPU=off` for SwiftShader, `dri` and `nvidia`), the launcher loads `modem-loopback.so` when the only IPv6 address is `::1` on `lo`, the library is present and `LD_PRELOAD` is empty. This helps QEMU reach the virtual modem, preventing `radio-service.ranchu` from consuming a core on repeated connection attempts.
+
+If image validation reports `SIM=unconfirmed`, check the emulator log. If it says `unable to connect character device modem` for `::1`, look for `/usr/local/lib/rdf-vp9/modem-loopback.so` in the image. If the file is missing, rebuild the image with the current Image Kit. The status `SIM=unconfirmed` alone does not identify the cause. Some Android versions hide the phone number.
 
 The Android image contains the launcher. To pick up the fix, update the build agent, rebuild the image through the catalog and start a device with the new digest.
 

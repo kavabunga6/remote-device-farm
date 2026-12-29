@@ -111,6 +111,10 @@
     "ru": "Доступ только для просмотра.",
     "en": "View-only access."
   },
+  "agent.androidIdentityUnconfirmed": {
+    "ru": "Не удалось подтвердить значение {field} в Android. Проверьте раздел «Сведения».",
+    "en": "Could not verify {field} in Android. Check the Information tab."
+  },
   "agent.androidReady": {
     "ru": "ADB подключён; sys.boot_completed=1",
     "en": "ADB connected; sys.boot_completed=1"

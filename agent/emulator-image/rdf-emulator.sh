@@ -17,7 +17,8 @@
 #   RDF_SNAPSHOTS    1 to allow manual checkpoints independent of Quick Boot
 #   RDF_SNAPSHOT     explicitly restore a named manual checkpoint
 #   RDF_EXTRA_ARGS   extra emulator flags, already checked by the farm
-# Everything else (ports, AVD layout, rendering, ADB authentication) is fixed by this script.
+#   RDF_RADIO_ADB_PORT, RDF_RADIO_BT, RDF_RADIO_PHONE (phone only): agent-assigned test radios
+# Management ports, AVD layout, rendering and ADB authentication are fixed by this script.
 set -Eeuo pipefail
 
 SDK=${ANDROID_SDK_ROOT:-/opt/android}
@@ -93,6 +94,9 @@ source /usr/local/lib/rdf-snapshots.sh
 snapshot_readonly=/android-home/.rdf-snapshot-readonly
 read -r -a extra <<<"${RDF_EXTRA_ARGS:-}"
 parse_snapshot_options
+source /usr/local/lib/rdf-radios.sh
+configure_serial
+configure_radios "$device"
 
 # ---- ADB: trust only the farm key ----
 key=$(printf '%s' "${ADBKEY_PUB:-}" | awk '{print $1}')
@@ -157,6 +161,7 @@ hw.gpu.mode=$gpu_mode
 hw.sdCard=$([[ "$sdcard" == 0 ]] && echo no || echo yes)
 fastboot.forceColdBoot=${force_cold:-yes}
 EOF
+initialize_bluetooth "$avd_output/rdf.avd"
 if [[ "$sdcard" != 0 ]]; then
   rm -f "$sd_output"
   "$SDK/emulator/mksdcard" "${sdcard}M" "$sd_output"
@@ -174,7 +179,7 @@ if [[ "$sdcard" != 0 ]]; then sd_args=(-sdcard "$SDCARD"); fi
 # ---- Extra flags: the farm validated them; split on whitespace, never through a shell ----
 for flag in "${extra[@]}"; do
   if [[ "${RDF_PERSISTENCE:-}" == avd-v1 && "$flag" == -wipe-data ]]; then fail "wipe is disabled on persistent AVDs"; fi
-  case "$flag" in -gpu|-memory|-cores|-partition-size|-sdcard|-avd|-ports|-port|-grpc|-skip-adb-auth|-ramdisk|-append-userspace-opt|-qemu) fail "flag $flag is set by the farm" ;; esac
+  case "$flag" in -gpu|-memory|-cores|-partition-size|-sdcard|-avd|-ports|-port|-grpc|-skip-adb-auth|-ramdisk|-append-userspace-opt|-qemu|-phone-number|-wifi-mac-address) fail "flag $flag is set by the farm" ;; esac
 done
 
 # ---- Optional NVIDIA rendering: private Xorg on :99, never a host X socket ----
@@ -242,11 +247,12 @@ source /usr/local/lib/rdf-video.sh
 configure_video "$gpu" /usr/local/lib/rdf-vp9 /usr/lib/x86_64-linux-gnu /proc/net/if_inet6 "$SDK/emulator"
 emulator_args=(
   -avd rdf -no-window -no-boot-anim -no-metrics -no-direct-adb
-  -ports 5556,5557 -grpc 8555 -gpu "$gpu_mode" "${video_args[@]}"
+  -ports "5556,$adb_loopback_port" -grpc 8555 -gpu "$gpu_mode" "${video_args[@]}"
+  "${radio_args[@]}" "${serial_args[@]}"
   -memory "$ram" -cores "$cores" -partition-size "$data" "${sd_args[@]}"
   -append-userspace-opt androidboot.verifiedbootstate=orange
   -append-userspace-opt "androidboot.qemu.adb.pubkey=$key"
-  "${extra[@]}"
+  "${launch_extra[@]}"
 )
 if [[ "${RDF_PERSISTENCE:-}" == avd-v1 ]]; then prepare_snapshots; fi
 
@@ -255,8 +261,8 @@ if [[ "${RDF_PERSISTENCE:-}" == avd-v1 ]]; then prepare_snapshots; fi
 # a valid AUTH challenge it execs socat, so the same PID owns the transport.
 # ADB and gRPC split short messages across writes. Avoid waiting for the
 # delayed TCP acknowledgement of a header before forwarding the payload.
-/usr/local/bin/rdf-adb-auth-gate 5557 300 -- \
-  socat "TCP-LISTEN:5555,bind=$address,reuseaddr,fork,nodelay" TCP:127.0.0.1:5557,nodelay & pids+=($!)
+/usr/local/bin/rdf-adb-auth-gate "$adb_loopback_port" 300 -- \
+  socat "TCP-LISTEN:5555,bind=$address,reuseaddr,fork,nodelay" "TCP:127.0.0.1:$adb_loopback_port,nodelay" & pids+=($!)
 socat "TCP-LISTEN:8554,bind=$address,reuseaddr,fork,nodelay" TCP:127.0.0.1:8555,nodelay & pids+=($!)
 
 echo "rdf-emulator: $rel as $device ${width}x${height}@${density}, ${ram} MiB, ${cores} cores, GPU $gpu"

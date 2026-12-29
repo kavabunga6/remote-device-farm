@@ -2,9 +2,11 @@ import { diagnostic } from '../diagnostics.mjs';
 import { lockedRotation, usesMappedEncoder } from '../nvenc-rotation.mjs';
 import { NetworkInspector } from '../network-inspector.mjs';
 import { agentMessage } from '../messages.mjs';
-import { probeAndroid, androidCapabilities } from './android-capabilities.mjs';
+import { androidCapabilities } from './android-capabilities.mjs';
 import { diagnosticReporter } from '../session-diagnostics.mjs';
 import { DeviceProvider } from './base.mjs';
+import { EmulatorSetupJournal } from './emulator-setup-journal.mjs';
+import { initializeEmulator } from './emulator-setup.mjs';
 import { beginEmulatorReconnect, probeRecoveredEmulators, recoverEmulators } from './emulator-recovery.mjs';
 import { resolveGpuBackend } from '../docker-options.mjs';
 import { androidOps, checkedStreamMaxSize } from './android-ops.mjs';
@@ -26,7 +28,8 @@ export class EmulatorProvider extends DeviceProvider {
     this.policy = { revision: 0, slots: Math.min(config.slots, MAX_NODE_SLOTS), slotCpu: 16, slotMemoryMb: 65536 };
     this.recoveryDiagnostics = [];
     this.pendingDiskChanges = new Set();
-    this.shared = androidOps({ adb, streams, appTransfers });
+    this.setupJournal = new EmulatorSetupJournal(config.stateDir);
+    this.shared = androidOps({ adb, streams, appTransfers, emulator: true });
     this.envTools = envTools;
     this.inspector = new NetworkInspector(adb, control);
     this.performanceCapture = null;
@@ -55,7 +58,9 @@ export class EmulatorProvider extends DeviceProvider {
         await this.streams.captureRotatedDisplay(sessionId, s.serial);
         return this.adb.rotate(s.serial, p.orientation, { emulator: true });
       },
+      'android-proxy': (s, params, { sessionId, options }) => this.changeProxy(sessionId, s, params, options),
       network: async (s, p, { sessionId }) => {
+        if (s.proxyOnly) throw new Error('android_proxy_locked');
         if (typeof p.enabled !== 'boolean') throw new Error(agentMessage('agent.1fa0375b158e'));
         const result = await this.control.setEgress(sessionId, p.enabled);
         s.networkEnabled = result.enabled;
@@ -65,7 +70,10 @@ export class EmulatorProvider extends DeviceProvider {
         if (!session.virtualDevice || !session.containerId) throw new Error('snapshot_unavailable');
         return this.control.androidSnapshots(sessionId, session.containerId, session.virtualDevice, params);
       },
-      'network-inspector': (s, p, { sessionId }) => this.inspector.command(sessionId, s.serial, p),
+      'network-inspector': (s, p, { sessionId }) => {
+        if (s.proxyOnly && p.op === 'start') throw new Error('android_proxy_locked');
+        return this.inspector.command(sessionId, s.serial, p);
+      },
       'performance-container': (_s, _p, { sessionId }) => this.control.containerPerformance(sessionId),
       'performance-processes': (s) => this.capturePerformance(s, sampleAndroidProcesses),
       'performance-trace-open': (s, { traceId }, { sessionId }) => this.traceCapture.open(sessionId, traceId,
@@ -73,7 +81,10 @@ export class EmulatorProvider extends DeviceProvider {
       'performance-trace-read': (_s, { traceId, offset }, { sessionId }) => this.traceCapture.read(sessionId, traceId, offset),
       'performance-trace-release': (_s, { traceId }, { sessionId }) => { this.traceCapture.release(sessionId, traceId); },
       camera: (s, p, { sessionId }) => this.control.cameraImage(sessionId, p),
-      env: (s, p, ctx) => p.op === 'read' ? this.envTools.read(s.serial, ctx) : this.envTools.apply(s.serial, p.op, p.params, ctx),
+      env: (s, p, ctx) => {
+        if (s.proxyOnly && p.op === 'proxy') throw new Error('android_proxy_locked');
+        return p.op === 'read' ? this.envTools.read(s.serial, ctx) : this.envTools.apply(s.serial, p.op, p.params, ctx);
+      },
     };
   }
 
@@ -120,7 +131,7 @@ export class EmulatorProvider extends DeviceProvider {
     // the slot but can never count as a successful boot, even if the device was ready once.
     const preparing = entry.startupPending === true || entry.cleanupPending === true;
     return { ...(entry.details ?? androidCapabilities(this.capabilities, null)),
-      containerId: entry.containerId, networkEnabled: entry.networkEnabled,
+      containerId: entry.containerId, networkEnabled: entry.networkEnabled, ...(entry.proxyOnly && { proxyOnly: true }),
       ...(entry.virtualDevice && { virtualDevice: entry.virtualDevice }),
       ...(entry.recoveryPending && { recoveryPending: true }),
       preparing, bootReady: !preparing && entry.bootReady === true };
@@ -130,14 +141,58 @@ export class EmulatorProvider extends DeviceProvider {
 
   beginReconnect() { beginEmulatorReconnect(this.sessions); }
 
-  maintain(options) { return probeRecoveredEmulators(this, options); }
+  async changeProxy(sessionId, entry, params, options) {
+    if (!entry.proxyOnly) throw new Error('android_proxy_unavailable');
+    options?.signal?.throwIfAborted();
+    const revision = Symbol();
+    entry.proxyRevision = revision;
+    try {
+      const result = await this.control.androidProxy(sessionId, params, options);
+      if (entry.proxyRevision === revision) {
+        entry.networkEnabled = result.configured;
+        delete entry.proxyRetryAt;
+      }
+      return result;
+    } catch (error) {
+      // A lost response proves neither a successful clear nor a working route.
+      if (entry.proxyRevision === revision) {
+        entry.networkEnabled = null;
+        if (params.op === 'status') entry.proxyRetryAt = Date.now() + 15_000;
+        else delete entry.proxyRetryAt;
+      }
+      throw error;
+    } finally {
+      if (entry.proxyRevision === revision) delete entry.proxyRevision;
+    }
+  }
+
+  maintain(options) {
+    for (const [id, entry] of this.sessions) {
+      if (entry.proxyOnly && entry.networkEnabled == null && entry.proxyRunning !== false &&
+          !(entry.proxyRetryAt > Date.now()) && !entry.proxyRevision && !entry.cleanupPending && !entry.startupPending) {
+        void this.changeProxy(id, entry, { op: 'status' }).catch(() => {});
+      }
+    }
+    return probeRecoveredEmulators(this, options);
+  }
 
   async reconcile() {
     // Inventory can be older than a concurrent start. Only reconcile the
     // exact reservations that were already eligible when the scan began.
     const candidates = [...this.sessions].filter(([, e]) => !e.startupPending || e.recoveryPending || e.cleanupPending);
     if (!candidates.length) return [];
-    const running = new Set((await this.control.inventory()).filter(c => c.running).map(c => c.containerId));
+    const running = new Map((await this.control.inventory()).filter(c => c.running).map(c => [c.containerId, c]));
+    for (const [id, entry] of candidates) {
+      if (!entry.proxyOnly || this.sessions.get(id) !== entry || entry.cleanupPending) continue;
+      const item = running.get(entry.containerId);
+      if (item?.sessionId !== id || typeof item.proxyRunning !== 'boolean') continue;
+      entry.proxyRunning = item.proxyRunning;
+      if (!item.proxyRunning) {
+        // Invalidate a status request from before the helper stopped.
+        delete entry.proxyRevision;
+        entry.networkEnabled = null;
+      }
+    }
     return candidates.filter(([id, e]) => this.sessions.get(id) === e &&
       (e.cleanupPending || !running.has(e.containerId))).map(([id]) => id);
   }
@@ -188,6 +243,7 @@ export class EmulatorProvider extends DeviceProvider {
         const preparingAt = performance.now();
         const entry = { name: 'rdf-' + sessionId, serial: `rdf-${sessionId}:5555`,
           cpu: profile.cpu, memoryMb: profile.memoryMb, gpuBackend: profile.gpuBackend, streamMaxSize, startupPending: true };
+        if (profile.proxyOnly) entry.proxyOnly = true;
         if (profile.virtualDevice) {
           const { id, ownerId, imageDigest } = profile.virtualDevice;
           entry.virtualDevice = { id, ownerId, imageDigest };
@@ -195,6 +251,8 @@ export class EmulatorProvider extends DeviceProvider {
         this.sessions.set(sessionId, entry);
         try {
           const key = await this.adb.publicKey(); signal?.throwIfAborted();
+          if (!profile.virtualDevice?.requireExisting) await this.setupJournal.begin(sessionId);
+          signal?.throwIfAborted();
           const created = await this.control.start(sessionId, profile, key, report, { signal, onLog: emit });
           const bootingAt = performance.now();
           log('session.startup_timing', JSON.stringify({ phase: 'preparation', durationMs: Math.round(bootingAt - preparingAt) }));
@@ -218,7 +276,9 @@ export class EmulatorProvider extends DeviceProvider {
               .some(container => container.containerId === entry.containerId && container.running === true),
           });
           log('session.startup_timing', JSON.stringify({ phase: 'android_boot', durationMs: Math.round(performance.now() - bootingAt) }));
-          entry.details = await this.initializeAndroid(sessionId, entry, signal);
+          entry.details = await initializeEmulator(this.adb, this.capabilities, sessionId, entry, signal, log);
+          signal?.throwIfAborted();
+          await this.setupJournal.complete(sessionId);
           signal?.throwIfAborted();
           log('session.android_ready', agentMessage('agent.androidReady'));
           entry.bootReady = true;
@@ -228,37 +288,17 @@ export class EmulatorProvider extends DeviceProvider {
         } catch (error) {
           log('session.agent_start_failed', error.message, 'error');
           // Teardown finishes before releasing the reservation. A failed teardown keeps the session occupied.
-          try { await this.control.stop(sessionId, { onLog: emit, captureDiagnostics: !signal?.aborted }); this.sessions.delete(sessionId); }
+          try {
+            await this.control.stop(sessionId, { onLog: emit, captureDiagnostics: !signal?.aborted });
+            this.sessions.delete(sessionId);
+            await this.setupJournal.complete(sessionId).catch(() => {}); // Pruned on the next verified sweep.
+          }
           catch (cleanupError) { entry.startupPending = false; entry.cleanupPending = true; entry.cleanupFailures = cleanupError.code === 'container_removal_pending' ? 0 : 1;
             log('session.cleanup_failed', cleanupError.message, 'error');
             this.onCleanupFailure(sessionId, entry, cleanupError); }
           throw error;
         }
       });
-  }
-
-  async initializeAndroid(sessionId, { serial, existingDisk }, signal) {
-    signal?.throwIfAborted();
-    // These keys are independent of each other and of the read-only SDK probe.
-    // Never reapply defaults to a restored AVD.
-    const defaults = existingDisk ? [] : [['screen_off_timeout', '2147483647'], ['show_touches', '1']];
-    const settings = defaults.map(async ([setting, value]) => {
-      try {
-        const result = await this.adb.run(serial,
-          ['shell', 'settings', '--user', 'current', 'put', 'system', setting, value],
-          { timeoutMs: 5000, signal });
-        if (result.exitCode !== 0) throw new Error(agentMessage('agent.androidRejected', { p0: setting }));
-      } catch (error) {
-        signal?.throwIfAborted();
-        console.warn(diagnostic('emulator.51d8cb245f', { p0: setting, p1: sessionId, p2: error.message }));
-      }
-    });
-    // Drain every ADB call before handing the container to cleanup on cancellation.
-    const results = await Promise.allSettled([probeAndroid(this.adb, serial, this.capabilities, { signal }), ...settings]);
-    signal?.throwIfAborted();
-    const failure = results.find(result => result.status === 'rejected');
-    if (failure) throw failure.reason;
-    return results[0].value;
   }
 
   // Release only session resources. A virtual device keeps its disk until explicitly deleted.
@@ -276,6 +316,7 @@ export class EmulatorProvider extends DeviceProvider {
       throw new Error(agentMessage('agent.e7e47949c94a'));
     }
     this.sessions.delete(sessionId);
+    if (entry?.startupPending) await this.setupJournal.complete(sessionId).catch(() => {});
   }
 
   // The slot stays blocked (the entry remains) and is retried every heartbeat; tell admins once it persists.

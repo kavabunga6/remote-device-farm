@@ -15,9 +15,14 @@ import sys
 import time
 from uuid import uuid4
 
-from android_disk_archive import check_header, sync_dir
+from android_disk_archive import read_header, sync_dir
 
 PREFIX = 'remote-device-farm.'
+SERIAL = PREFIX + 'avd-identity'
+RADIOS = PREFIX + 'avd-radios'
+# Archive a closed set of modes, never a caller-controlled Docker label map.
+# Unmarked disks and v1 archives made before this extension use the legacy mode.
+AVD_MODES = {None: {}, 'identity-v1': {SERIAL: 'v1'}, 'radios-v1': {SERIAL: 'v1', RADIOS: 'v1'}}
 UUID = r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}'
 SHA = r'[a-f0-9]{64}'
 IMAGE = r'[A-Za-z0-9_./:\[\]-]+/rdf-emulator@sha256:' + SHA
@@ -104,10 +109,26 @@ def locked(args):
 
 
 def labels(identity):
-    return {PREFIX + key: value for key, value in {
+    base = {PREFIX + key: value for key, value in {
         'managed': 'true', 'agent': identity['agent'], 'role': 'avd-v1',
         'virtual-device': identity['disk'], 'owner': identity['owner'],
         'image-digest': identity['image'].split('@')[1]}.items()}
+    return {**base, **AVD_MODES[identity.get('avd')]}
+
+
+def volume_identity(identity, meta):
+    features = {key: meta[key] for key in (SERIAL, RADIOS) if key in meta}
+    for mode, flags in AVD_MODES.items():
+        if features == flags:
+            return dict(identity, avd=mode) if mode else identity
+    raise Refused('unsupported AVD volume labels')
+
+
+def archive_identity(stream, identity):
+    actual, _ = read_header(stream)
+    require(actual == identity or any(actual == dict(identity, avd=mode) for mode in AVD_MODES if mode),
+            'wrong saved session or unsupported AVD mode')
+    return actual
 
 
 def check_image(identity):
@@ -115,13 +136,19 @@ def check_image(identity):
     meta = image['Config'].get('Labels') or {}
     require(identity['image'] in image['RepoDigests'] and meta.get(PREFIX + 'persistence') == 'avd-v1'
             and meta.get(PREFIX + 'contract') == 'emulator-v1', 'incompatible local image')
+    if identity.get('avd') == 'radios-v1':
+        require(meta.get(RADIOS) == 'v1', 'image lacks required virtual radio support')
 
 
-def check_volume(name, expected, helper=''):
+def check_volume(name, expected, helper='', *, discover=False):
     volume = json.loads(docker('volume', 'inspect', name))[0]
+    meta = volume.get('Labels') or {}
     require(volume['Name'] == name and volume['Driver'] == volume['Scope'] == 'local' and not volume['Options']
-            and all((volume.get('Labels') or {}).get(k) == v for k, v in expected.items()), 'wrong volume or owner')
+            and all(meta.get(k) == v for k, v in expected.items()), 'wrong volume or owner')
+    if not discover:
+        require(all((k in meta) == (k in expected) for k in (SERIAL, RADIOS)), 'AVD mode changed')
     require(docker('ps', '-aq', '--no-trunc', '--filter', 'volume=' + name) == helper, 'volume busy')
+    return meta
 
 
 def create_volume(name, expected):
@@ -188,16 +215,18 @@ def operate(args):
     started = time.monotonic()
     check_path(args)
     with locked(args) as (identity, confirm):
-        check_image(identity)
-        expected = labels(identity)
         rehearsal = args.action == 'rehearse'
         name = 'rdf-rehearsal-' + uuid4().hex if rehearsal else 'rdf-avd-' + identity['disk']
         if args.action == 'backup':
-            check_volume(name, expected)
-            os.close(os.open(args.archive, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+            identity = volume_identity(identity, check_volume(name, labels(identity), discover=True))
         else:
             with gzip.open(args.archive, 'rb') as stream:
-                check_header(stream, identity)
+                identity = archive_identity(stream, identity)
+        check_image(identity)
+        expected = labels(identity)
+        if args.action == 'backup':
+            os.close(os.open(args.archive, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        else:
             create_volume(name, expected)
         try:
             with helper(args, name, expected, identity) as run:

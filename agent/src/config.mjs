@@ -1,3 +1,4 @@
+import { proxyOptions } from './proxy-only/policy.mjs';
 import { MAX_NODE_SLOTS } from './node-policy.mjs';
 import { agentIdentity, agentBrokerUrl } from './connection-config.mjs';
 import { hardwareModel, isAndroidDisplay } from './generated/android-hardware.mjs';
@@ -136,7 +137,7 @@ export function validateProfile(profile, allowedPrefixes = [], trustedPrefixes =
   return { image, cpu, memoryMb, guestMemoryMb, guestCores, diskGb,
     ...(form ? { form } : {}), ...(model ? { model: model.id, density: model.density } : {}),
     ...(profile.customDisplay ? { customDisplay: true, density: profile.density } : {}),
-    ...(virtualDevice ? { virtualDevice } : {}), ...snapshotOptions(profile),
+    ...(virtualDevice ? { virtualDevice } : {}), ...snapshotOptions(profile), ...proxyOptions(profile),
     ...(sdCardMb === null ? {} : { sdCardMb }), emulatorParams: checkedParams, containerEnv, dockerOptions, gpuMode,
     gpuBackend: gpuMode === 'nvidia' ? gpuBackend : null, deviceType, resolution, ...(registryAuth ? { registryAuth } : {}) };
 }

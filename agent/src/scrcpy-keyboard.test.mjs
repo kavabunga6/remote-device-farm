@@ -46,7 +46,7 @@ test('live typing preserves every UTF-8 code point in one acknowledged paste and
       const ack = receipt(msg);
       const split = 1 + rand() % 8;
       socket.emit('data', ack.subarray(0, split));
-      assert.equal(stream.pastePending, true);
+      assert.equal(stream.control.pastePending, true);
       socket.emit('data', ack.subarray(split));
       assert.equal(msg[9], 1);
       assert.equal(msg.readUInt32BE(10), Buffer.byteLength(text));
@@ -81,7 +81,7 @@ test('a late, malformed, missing or rejected receipt cannot acknowledge another 
     if (reason === 'disconnect') socket.destroy();
     await failed;
     assert.equal(socket.destroyed, true);
-    assert.equal(stream.controlReader.waiting.length, 0);
+    assert.equal(stream.control.controlReader.waiting.length, 0);
     socket.emit('data', ack);
     assert.throws(() => stream.input(params));
     assert.equal(writes.length, 2);

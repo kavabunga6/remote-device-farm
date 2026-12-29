@@ -1,4 +1,10 @@
 import test from 'node:test';
+import { mkdtemp, readdir, rmdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { EmulatorSetupJournal } from './providers/emulator-setup-journal.mjs';
+import { IDENTITY_LABEL, SETUP_LABEL, emulatorSerial } from './emulator-identity.mjs';
+import { RADIO_LABEL, RADIO_VERSION } from './emulator-radios.mjs';
 import assert from 'node:assert/strict';
 import { stopWriter } from './virtual-disk.mjs';
 import { AgentControl } from './agent-control.mjs';
@@ -144,13 +150,17 @@ test('node actions pass explicit deletion and compatibility checks through both 
 
 test('a saved tablet keeps its custom screen and disk across agent restart', async () => {
   const docker = engine(375);
+  docker.image.Config.Labels[RADIO_LABEL] = RADIO_VERSION;
   let disk;
   for (const [sessionId, existing] of [['session1', false], ['session2', true]]) {
     const agent = control(docker);
     const request = start(sessionId, existing);
     delete request.profile.model;
     Object.assign(request.profile, { customDisplay: true, form: 'tablet', resolution: '1152x768', density: 375 });
-    await agent.handle(validateControlRequest(request));
+    const created = await agent.handle(validateControlRequest(request));
+    assert.equal(created.androidSerial, emulatorSerial(virtualDevice.id));
+    assert.equal(created.firstBoot, !existing);
+    assert.ok(docker.writer.Config.Env.some(x => x.startsWith('RDF_EXTRA_ARGS=-android-serialno ' + created.androidSerial + ' ')));
     if (existing) assert.equal(docker.disk, disk);
     else disk = docker.disk;
     for (const value of ['RDF_DEVICE=tablet', 'RDF_SCREEN=1152x768', 'RDF_DENSITY=375', 'RDF_REQUIRE_EXISTING=' + Number(existing)]) {
@@ -177,6 +187,8 @@ test('reject racing starts and deletes, tolerate a lost response and refuse to r
   docker.loseCreate = false;
   const [first, second, remove] = await Promise.allSettled([agent.handle(start('session2')), agent.handle(start('session3')), agent.handle(deletion)]);
   assert.equal(first.status, 'fulfilled');
+  assert.equal(first.value.existingDisk, true);
+  assert.equal(first.value.firstBoot, true); // Allocation succeeded, but Android never ran.
   for (const result of [second, remove]) assert.match(result.reason.message, /disk_busy/);
   const stop = { op: 'stop', sessionId: 'session2' };
   docker.stuck = true;
@@ -399,4 +411,151 @@ test('reject invalid flags, names and launch combinations before storage or emul
   assert.throws(() => validateProfile({ ...run.profile, snapshot: 'one' }, [], [repository]));
   assert.throws(() => validateProfile({ ...run.profile, emulatorParams: '-snapshot rdf_fake' }, [], [repository]));
   assert.throws(() => validateProfile({ ...run.profile, containerEnv: { RDF_SNAPSHOT: 'attack' } }, [], [repository]));
+});
+
+test('conflicting image defaults are rejected before creating a disk or a writer', async () => {
+  const docker = engine();
+  docker.image.Config.Labels[RADIO_LABEL] = RADIO_VERSION;
+  docker.image.Config.Env = ['RDF_RADIO_ADB_PORT=5555'];
+  await assert.rejects(control(docker).handle(start('first')), /invalid_emulator_id/);
+  assert.equal(docker.disk, undefined);
+  assert.equal(docker.writer, undefined);
+});
+
+test('radio identity is attached to a new disk even if the first writer fails, never to an older volume', async () => {
+  for (const legacy of [false, true]) {
+    const docker = engine();
+    docker.image.Config.Labels[RADIO_LABEL] = RADIO_VERSION;
+    docker.loseCreate = true;
+    await assert.rejects(control(docker).handle(validateControlRequest(start('initial-session'))), /connection lost/);
+    assert.equal(docker.writer, undefined);
+    assert.equal(docker.disk.Labels[RADIO_LABEL], RADIO_VERSION);
+    if (legacy) delete docker.disk.Labels[RADIO_LABEL];
+    docker.loseCreate = false;
+    let previous;
+    for (let i = 0; i < 4; i++) {
+      const agent = control(docker), id = 'radio-session-' + i;
+      const result = await agent.handle(validateControlRequest(start(id, i > 0)));
+      assert.equal(result.firstBoot, i === 0);
+      const current = docker.writer.Config.Env.filter(value => value.startsWith('RDF_RADIO_'));
+      assert.equal(current.length, legacy ? 0 : 3);
+      assert.equal(result.androidSerial, emulatorSerial(virtualDevice.id));
+      if (previous) assert.deepEqual(current, previous);
+      previous = current;
+      await agent.handle({ op: 'stop', sessionId: id });
+    }
+    docker.disk.Labels[RADIO_LABEL] = 'future';
+    await assert.rejects(control(docker).handle(start('future-version', true)), /virtual_device_volume_mismatch/);
+    docker.disk.Labels[RADIO_LABEL] = RADIO_VERSION;
+    delete docker.disk.Labels[IDENTITY_LABEL];
+    await assert.rejects(control(docker).handle(start('partial-disk', true)), /virtual_device_volume_mismatch/);
+    assert.equal(docker.writer, undefined);
+  }
+});
+
+test('existing pre-upgrade AVDs retain their original CLI and unfamiliar identity labels never start a writer', async () => {
+  const docker = engine(), agent = control(docker);
+  const first = await agent.handle(start('session1'));
+  assert.equal(first.androidSerial, undefined);
+  assert.ok(!Object.hasOwn(docker.disk.Labels, IDENTITY_LABEL));
+  assert.ok(!Object.hasOwn(docker.disk.Labels, RADIO_LABEL));
+  await agent.handle({ op: 'stop', sessionId: 'session1' });
+  assert.equal((await agent.handle(start('saved-disk', true))).firstBoot, false);
+  await agent.handle({ op: 'stop', sessionId: 'saved-disk' });
+  docker.disk.Labels[SETUP_LABEL] = 'future';
+  await assert.rejects(agent.handle(start('unknown-setup')), /virtual_device_volume_mismatch/);
+  delete docker.disk.Labels[SETUP_LABEL];
+  const old = await agent.handle(start('session2', false));
+  assert.equal(old.firstBoot, false);
+  assert.equal(old.androidSerial, undefined);
+  assert.ok(docker.writer.Config.Env.includes('RDF_EXTRA_ARGS=-adb-path /bin/false'));
+  await agent.handle({ op: 'stop', sessionId: 'session2' });
+  docker.disk.Labels[IDENTITY_LABEL] = 'v1';
+  const marked = await agent.handle(start('session-marked', true));
+  assert.equal(marked.androidSerial, emulatorSerial(virtualDevice.id));
+  assert.ok(docker.writer.Config.Env.includes('RDF_EXTRA_ARGS=-android-serialno ' + marked.androidSerial + ' -adb-path /bin/false'));
+  assert.ok(!docker.writer.Config.Env.some(x => x.startsWith('RDF_RADIO_')));
+  await agent.handle({ op: 'stop', sessionId: 'session-marked' });
+  docker.disk.Labels[IDENTITY_LABEL] = 'future';
+  await assert.rejects(agent.handle(start('session3', true)), /virtual_device_volume_mismatch/);
+  assert.equal(docker.writer, undefined);
+});
+
+test('recovery resumes only interrupted first boots, including a preallocated disk, without losing a later rename', async t => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'rdf-setup-'));
+  const journal = new EmulatorSetupJournal(stateDir);
+  t.after(async () => {
+    await journal.recover([]);
+    await rmdir(journal.dir);
+    await rmdir(stateDir);
+  });
+  const expected = emulatorSerial(virtualDevice.id);
+  for (const stage of ['allocated', 'booting', 'setting', 'ready', 'restored', 'legacy', 'unrelated']) {
+    const docker = engine(), agent = control(docker);
+    if (stage !== 'legacy') docker.image.Config.Labels[RADIO_LABEL] = RADIO_VERSION;
+    const id = 'session-' + stage;
+    const wasSaved = stage === 'restored' || stage === 'legacy';
+    if (wasSaved) {
+      await agent.handle(start('session-prior'));
+      await agent.handle({ op: 'stop', sessionId: 'session-prior' });
+      if (stage === 'legacy') delete docker.disk.Labels[IDENTITY_LABEL];
+    }
+    await journal.begin('abandoned-session');
+    if (stage !== 'unrelated') await journal.begin(id);
+    if (stage === 'allocated') {
+      docker.loseCreate = true;
+      await assert.rejects(agent.handle(start('session-failed')), /connection lost/);
+      docker.loseCreate = false;
+    }
+    await agent.handle(start(id, wasSaved));
+    if (stage === 'ready') await journal.complete(id);
+    const interrupted = ['allocated', 'booting', 'setting'].includes(stage);
+    const writes = [];
+    let name = interrupted ? stage === 'setting' ? expected : 'initial' : 'custom';
+    let booted = stage !== 'booting';
+    async function recover() {
+      const afterRestart = control(docker);
+      const provider = new EmulatorProvider({
+        config: { ...config, stateDir }, streams: {}, appTransfers: {},
+        control: {
+          recover: () => afterRestart.recover(),
+          inventory: ({ sessionId }) => afterRestart.inventory(sessionId),
+        },
+        adb: {
+          connect: async () => {},
+          run: async (_target, args) => {
+            if (args[2] === 'sys.boot_completed') return { exitCode: 0, stdout: booted ? '1' : '0' };
+            if (args[1] === 'getprop') return { exitCode: 0, stdout: '[ro.serialno]: [' + expected + ']' };
+            if (args[4] === 'put') {
+              writes.push(args[6]);
+              if (args[6] === 'device_name') name = args[7];
+            }
+            return { exitCode: 0, stdout: name };
+          },
+        },
+      });
+      provider.inspector.command = async () => {};
+      await provider.recover();
+      const entry = provider.sessions.get(id);
+      assert.equal(entry.androidSerial, stage === 'legacy' ? undefined : expected);
+      if (!booted) {
+        assert.equal(entry.bootReady, false);
+        assert.equal(writes.length, 0);
+        assert.equal((await readdir(journal.dir)).length, 1);
+        booted = true;
+        await provider.maintain();
+      }
+      assert.equal(entry.bootReady, true);
+      assert.deepEqual(await readdir(journal.dir), []);
+    }
+    await recover();
+    assert.equal(name, interrupted ? expected : 'custom', stage);
+    assert.equal(writes.length, interrupted ? 3 : 0, stage);
+    name = 'renamed';
+    writes.length = 0;
+    await recover();
+    assert.equal(name, 'renamed');
+    assert.equal(writes.length, 0);
+    await agent.handle({ op: 'stop', sessionId: id });
+  }
 });

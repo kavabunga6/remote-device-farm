@@ -62,7 +62,7 @@ test('capture uses the existing display probe before launching scrcpy, even on a
       let probes = 0;
       const stream = factory.createScrcpyStream({ ...options, maxFps, serverPath: fileURLToPath(import.meta.url),
         adb: { connect: async () => {}, run: async (_, cmd) => {
-          if (cmd[0] === 'shell') {
+          if (cmd[0] === 'shell' && cmd[1] !== 'rm') {
             probes++;
             return { exitCode: 0, stdout: 'Display id 0: DisplayInfo{display, ' + info + '}' };
           }

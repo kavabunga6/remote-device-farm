@@ -2,6 +2,8 @@
 
 Use `scripts/android-disk.py` to archive a stopped AVD and its SD card. The archive is bound to the owner, saved session, most recent launch request, disk, node, profile, launch settings and exact Android image. Pair it with a [server backup](server.md#backups-and-migration) taken at the same point in time.
 
+The archive records which settings the agent used for the [serial number and virtual radios](../guides/sessions.md). Restoring the disk preserves those settings. Older archives without this information keep their original behavior. If the archive and image are incompatible, verify that you restored the pinned image and are using current backup tools. Do not add volume labels manually.
+
 ## Requirements
 
 - A trusted Linux operator needs Docker access, Python 3.10 or later and two files from the same revision, `scripts/android-disk.py` and `scripts/android_disk_archive.py`. Treat Docker access as administrator access to the node. Farm users do not need it.

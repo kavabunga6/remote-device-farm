@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { getLocale, t } from './i18n';
+import { dateLabel } from './localized-format';
 import { imagesApi, type BuildJob } from './images-api';
 import { Icon } from './icons';
 import { activeBuild } from './build-jobs';
@@ -65,7 +66,7 @@ function BuildLog({ job, builderId }: { job: BuildJob; builderId: string }) {
   return <div className="catalog-build-log-body">
     <div className="catalog-build-log-meta">
       <span>{t('build.logTail', { count: snapshot.log?.length ?? 0 })}</span>
-      {job.startedAt && Number.isFinite(Date.parse(job.startedAt)) && <span>{t('networkInspector.started')}: <time dateTime={job.startedAt}>{new Intl.DateTimeFormat(getLocale(), { dateStyle: 'short', timeStyle: 'medium' }).format(new Date(job.startedAt))}</time></span>}
+      {job.startedAt && Number.isFinite(Date.parse(job.startedAt)) && <span>{t('networkInspector.started')}: <time dateTime={job.startedAt}>{dateLabel(job.startedAt, 'precise')}</time></span>}
     </div>
     {failed && <div className="catalog-build-log-failure" role="alert"><span>{t('build.logUnavailable')}</span><button type="button" className="button outline small" onClick={() => setRetry(value => value + 1)}><Icon name="refresh" size={15}/>{t('ui.5189135a6110')}</button></div>}
     {text ? <pre ref={pre} tabIndex={0} dir="ltr" aria-label={t('build.log')} onScroll={event => {

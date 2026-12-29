@@ -11,7 +11,7 @@ prepare_persistent_avd() {
   AVD_HOME="$persistent_dir/avd"
   export ANDROID_AVD_HOME="$AVD_HOME"
   SDCARD="$persistent_dir/sdcard.img"
-  avd_layout="$rel $device ${width}x${height}@$density $data $sdcard $ram $cores"
+  avd_layout="$rel $device ${width}x${height}@$density $data $sdcard $ram $cores${radio_binding:-}"
 
   # Check the real volume filesystem, which may differ from the agent's root.
   # Keep a 1 GiB floor when resuming an existing disk. Before the first boot,

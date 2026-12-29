@@ -1,6 +1,8 @@
 import { diagnostic } from './diagnostics.mjs';
 import { mobileForm } from './generated/android-hardware.mjs';
 import { CONTRACT_ADB_OPTIONS, CONTRACT_NVIDIA_ENV } from './docker-emulator-config.mjs';
+import { assignEmulatorIdentity } from './emulator-identity.mjs';
+import { configureEmulatorRadios, supportsEmulatorRadios, validateRadioEnvironment } from './emulator-radios.mjs';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -94,6 +96,11 @@ export class EmulatorImageValidator {
         Memory: memoryMb * 1048576, MemorySwap: memoryMb * 1048576, NanoCpus: (resources?.cpu??4)*1e9,
         ShmSize: 256 * 1048576, PidsLimit: 2048, CapDrop: ['ALL'], SecurityOpt: ['no-new-privileges:true'], AutoRemove: false },
     };
+    if (supportsEmulatorRadios(metadata)) {
+      validateRadioEnvironment(body, metadata);
+      const serial = assignEmulatorIdentity(body, identity, {}, true);
+      configureEmulatorRadios(body, metadata, serial);
+    }
     if(screen)body.Env.push('RDF_SCREEN='+screen);
     if (mode === 'nvidia') {
       body.HostConfig.Runtime = 'nvidia';
@@ -119,6 +126,10 @@ export class EmulatorImageValidator {
       if (waited?.StatusCode !== 0) imageCheckResult(output); // Preserve the concrete failure, never accept a marker from an exited checker.
       if (waited?.StatusCode !== 0) throw new Error(diagnostic('emulator-image-validation.b5fac0a247', { p0: waited?.StatusCode }));
       const result = imageCheckResult(output);
+      if (supportsEmulatorRadios(metadata)) {
+        const report = output.match(/^RDF_RADIOS Wi-Fi=(?:un)?confirmed Bluetooth=(?:un)?confirmed SIM=(?:(?:un)?confirmed|omitted)$/m);
+        onLine(report?.[0] ?? 'RDF_RADIOS unconfirmed');
+      }
       return { ...result, imageId: metadata.Id, device, mode, checkedAt: new Date().toISOString() };
     } finally {
       try {

@@ -39,8 +39,11 @@ export function wantsSnapshots(options: AndroidBoot) {
   return Boolean(options.quickBoot || options.snapshots);
 }
 
-export function assertBootCompatible(options: AndroidBoot & { privileged?: boolean; emulatorParams?: string }) {
+export function assertBootCompatible(options: AndroidBoot & { proxyOnly?: boolean; privileged?: boolean; emulatorParams?: string }) {
   if (!wantsSnapshots(options)) return;
+  // Existing images bind Quick Boot and snapshots to the emulator command
+  // line. The isolated bridge (including its DNS address) is new on each run.
+  if (options.proxyOnly) throw new ApiError(400, 'invalid_launch_options', uiMessage('androidProxy.conflict'));
   if (options.privileged || options.emulatorParams?.split(/\s+/).some(flag =>
     ['-no-snapshot', '-no-snapshot-save', '-no-snapshot-load', '-wipe-data', '-change-language', '-change-country'].includes(flag))) {
     throw new ApiError(400, 'invalid_launch_options', uiMessage('boot.conflict'));
@@ -62,7 +65,7 @@ export function savedBoot(stored: Record<string, unknown>, input: Record<string,
   const { quickBoot, snapshotGpuMode, ...options } = stored;
   if ((choice.quickBoot && quickBoot !== true) || (choice.snapshot && options.snapshots !== true)) incompatibleBoot();
   const enabled = quickBoot === true || options.snapshots === true;
-  if (enabled && (!persistent || (snapshotGpuMode !== 'software' && snapshotGpuMode !== 'nvidia'))) incompatibleBoot();
+  if (enabled && (options.proxyOnly || !persistent || (snapshotGpuMode !== 'software' && snapshotGpuMode !== 'nvidia'))) incompatibleBoot();
   const gpuMode = snapshotGpuMode === 'software' || snapshotGpuMode === 'nvidia' ? snapshotGpuMode : undefined;
   return { options: { ...options, ...choice }, gpuMode, choice } as const;
 }

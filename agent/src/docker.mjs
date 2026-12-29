@@ -10,6 +10,10 @@ import { runEmuConsole, validateEmuConsoleArgs } from './emu-console.mjs';
 import { FrameStore, verifyFrameMount } from './frame-store.mjs';
 import { DockerTransport } from './docker-transport.mjs';
 import { emulatorConfig, SD_CARD_LAUNCH_SCRIPT } from './docker-emulator-config.mjs';
+import { assignEmulatorIdentity, markEmulatorBoot } from './emulator-identity.mjs';
+import { configureEmulatorRadios, supportsEmulatorRadios, validateRadioEnvironment } from './emulator-radios.mjs';
+import { startGateway, configureProtectedEmulator } from './proxy-only/container.mjs';
+import { proxyError } from './proxy-only/policy.mjs';
 import * as networkOps from './docker-networks.mjs';
 
 export { contractEnv, EMULATOR_CONTRACT, CONTRACT_ADB_OPTIONS, SD_CARD_LAUNCH_SCRIPT } from './docker-emulator-config.mjs';
@@ -69,8 +73,8 @@ export class DockerClient extends DockerTransport {
     return Boolean(info?.Runtimes?.nvidia);
   }
 
-  async inspectNetwork(name) {
-    return this.request('GET', `/networks/${encodeURIComponent(name)}`);
+  async inspectNetwork(name, options) {
+    return this.request('GET', `/networks/${encodeURIComponent(name)}`, undefined, options);
   }
 
   ensureNetwork(name, sessionId, agentId, purpose) {
@@ -99,7 +103,15 @@ export class DockerClient extends DockerTransport {
     const name = `rdf-${sessionId}`;
     const { body, image, contract } = await emulatorConfig(this, input);
     signal?.throwIfAborted();
+    if (profile.proxyOnly && (!contract || profile.privileged)) throw proxyError();
+    validateRadioEnvironment(body, image);
     const disk = profile.virtualDevice ? await prepareDisk(this, agentId, profile, image, body) : null;
+    // Older launchers forward -android-serialno straight to the SDK. Only
+    // retain it for a disk that was already initialized with that argument.
+    const androidSerial = contract && !supportsEmulatorRadios(image) && !disk?.hasIdentity
+      ? undefined : assignEmulatorIdentity(body, sessionId, profile, contract, disk);
+    if (contract) configureEmulatorRadios(body, image, androidSerial, disk);
+    const firstBoot = markEmulatorBoot(body, profile, disk, androidSerial);
     // Temporary AVDs live outside the writable layer so Docker can retire the
     // container snapshot without walking guest data. Persistent disks mount /rdf-data.
     if (contract && !disk) {
@@ -121,6 +133,11 @@ export class DockerClient extends DockerTransport {
       }
       body.HostConfig.NetworkMode = networks.management;
       body.NetworkingConfig.EndpointsConfig = { [networks.management]: { Aliases: [name] } };
+      if (profile.proxyOnly) {
+        const gateway = await startGateway(this, sessionId, agentId, input.controlContainerId, networks.egress, profile.proxy);
+        configureProtectedEmulator(body, gateway);
+        signal?.throwIfAborted();
+      }
       created = await this.request('POST', `/containers/create?name=${encodeURIComponent(containerName)}`, body);
       // Never interrupt a mutating Docker call. Its response is needed for rollback.
       if (frame || disk) {
@@ -131,7 +148,13 @@ export class DockerClient extends DockerTransport {
       signal?.throwIfAborted();
       await this.request('POST', `/containers/${encodeURIComponent(created.Id)}/start`);
       signal?.throwIfAborted();
-      await this.request('POST', `/networks/${encodeURIComponent(networks.egress)}/connect`, { Container: created.Id });
+      if (!profile.proxyOnly) {
+        await this.request('POST', `/networks/${encodeURIComponent(networks.egress)}/connect`, { Container: created.Id });
+      } else {
+        const detail = await this.inspect(created.Id, { signal });
+        const actual = Object.keys(detail.NetworkSettings?.Networks ?? {}).sort();
+        if (actual.length !== 2 || actual.join() !== Object.keys(body.NetworkingConfig.EndpointsConfig).sort().join()) throw proxyError();
+      }
     } catch (error) {
       // The create request can succeed in Docker while its HTTP response is
       // lost. Resolve by the deterministic name and verify labels before
@@ -141,7 +164,7 @@ export class DockerClient extends DockerTransport {
       await this.removeSessionNetworks(sessionId, agentId, selfContainerId).catch(() => {});
       throw error;
     }
-    return { containerId: created.Id, name, ...(frame ? { frameMapped: true } : {}), ...(disk ? { existingDisk: disk.existing } : {}) };
+    return { containerId: created.Id, name, firstBoot, ...(androidSerial && { androidSerial }), ...(frame ? { frameMapped: true } : {}), ...(disk ? { existingDisk: disk.existing } : {}) };
   }
 
   // Create the per-session FAT image before running the original image's full command.

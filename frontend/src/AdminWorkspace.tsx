@@ -1,5 +1,6 @@
 import { useAccess } from './permissions';
-import { getLocale, t } from './i18n';
+import { t } from './i18n';
+import { dateLabel } from './localized-format';
 import { lazy, useState } from 'react';
 import { PageBoundary } from './FeatureBoundary';
 import type { DeviceSession, Host, Profile } from './api';
@@ -17,7 +18,6 @@ const ServerSettings = lazy(() => import('./ServerSettings').then(module => ({ d
 const AdminOps = lazy(() => import('./AdminOps').then(module => ({ default: module.AdminOps })));
 const AdminJournal = lazy(() => import('./AdminJournal').then(module => ({ default: module.AdminJournal })));
 
-const dateLabel = (date: string) => new Intl.DateTimeFormat(getLocale(), { dateStyle: 'short', timeStyle: 'short' }).format(new Date(date));
 
 type Props = {
   section: AdminSection;
@@ -44,7 +44,7 @@ function Sessions({ hosts, profiles, sessions, onOpen, onKill }: Pick<Props, 'ho
         <td data-label={t('ui.dba20ab53801')}><div className="table-device"><span className="table-device-icon"><Icon name="phone" size={18} /></span><div><strong>{session.status === 'stopped' ? profileName(session) : <a className="card-primary-action" href={'#/session/' + encodeURIComponent(session.id)} onClick={event => { if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); onOpen(session.id); } }} aria-label={t('session.openIdentified', { p0: profileName(session), p1: session.id.slice(0, 8) })}>{profileName(session)}</a>}</strong><small>#{session.id.slice(0, 8)}</small></div></div></td>
         <td data-label={t('ui.e26fad285382')}>{session.ownerName || session.ownerId || '—'}</td>
         <td data-label={t('ui.e77a383ee52d')}>{hostName(session)}</td>
-        <td data-label={t('ui.0a39fbc65169')}>{dateLabel(session.createdAt)}</td>
+        <td data-label={t('ui.0a39fbc65169')}>{dateLabel(session.createdAt, 'compact')}</td>
         <td data-label={t('ui.225077c6d479')}><SessionStatusBadge status={session.status} recovering={session.recovering} /></td>
         <td data-label={t('ui.cad123465b9e')}><div className="row-actions">{session.status === 'error' && <a className="text-button card-secondary-action" href={'#/admin/journal?tab=logs&host=' + encodeURIComponent(session.hostId)}>{t('ui.0eaba72ab999')}</a>}{can('sessions.manageAll') && <button className="text-button danger-text card-secondary-action" type="button" onClick={() => onKill(session.id)} disabled={session.status === 'stopped'}>{t('ui.0444e74d7ca8')}</button>}</div></td>
       </tr>)}

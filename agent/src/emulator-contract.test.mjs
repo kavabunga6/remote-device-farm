@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { emulatorSerial } from './emulator-identity.mjs';
+import { emulatorRadios, RADIO_LABEL, RADIO_VERSION } from './emulator-radios.mjs';
 import assert from 'node:assert/strict';
 import { DockerClient, contractEnv } from './docker.mjs';
 import { ANDROID_HARDWARE } from './generated/android-hardware.mjs';
@@ -6,6 +8,7 @@ import { validateProfile } from './config.mjs';
 import { validateControlRequest } from './control-ipc.mjs';
 
 const CONTRACT = { Labels: { 'remote-device-farm.contract': 'emulator-v1' }, Env: ['PATH=/usr/bin'] };
+const CURRENT = { ...CONTRACT, Labels: { ...CONTRACT.Labels, [RADIO_LABEL]: RADIO_VERSION } };
 
 async function create(profile, imageConfig = CONTRACT, extra = {}) {
   const docker = new DockerClient('/unused');
@@ -22,11 +25,27 @@ async function create(profile, imageConfig = CONTRACT, extra = {}) {
   return calls.find((call) => call.path.startsWith('/containers/create')).body;
 }
 
+test('rebuilt images get per-AVD radios, with a simulated line only for phones and no exposed loopback listener', async () => {
+  for (const form of ['phone', 'tablet', 'tv', 'automotive', 'wear', 'desktop']) {
+    const body = await create({ form, deviceType: form }, CURRENT);
+    const { adbPort, bluetooth, phone } = emulatorRadios(emulatorSerial('s'));
+    assert.ok(body.Env.includes('RDF_RADIO_ADB_PORT=' + adbPort));
+    assert.ok(body.Env.includes('RDF_RADIO_BT=' + bluetooth));
+    assert.deepEqual(body.Env.filter(value => value.startsWith('RDF_RADIO_PHONE=')),
+      form === 'phone' ? ['RDF_RADIO_PHONE=' + phone] : []);
+    assert.deepEqual(body.ExposedPorts, { '5555/tcp': {}, '8554/tcp': {} });
+    assert.equal(body.HostConfig.PortBindings, undefined);
+  }
+  const old = await create({});
+  assert.ok(!old.Env.some(value => value.startsWith('RDF_RADIO_')));
+  assert.ok(old.Env.includes('RDF_EXTRA_ARGS=-adb-path /bin/false'));
+});
+
 test('a contract image gets only RDF_* variables, no farm flags and no entrypoint override', async () => {
   const body = await create({ emulatorParams: '-no-audio', sdCardMb: 2048,
-    dockerOptions: { entrypoint: ['/x'], command: ['y'], emulatorParamsEnv: 'EXTRA_FLAGS' } });
+    dockerOptions: { entrypoint: ['/x'], command: ['y'], emulatorParamsEnv: 'EXTRA_FLAGS' } }, CURRENT);
   for (const value of ['ADBKEY_PUB=KEY', 'RDF_RAM_MB=4096', 'RDF_CORES=2', 'RDF_DATA_MB=8192', 'RDF_SDCARD_MB=2048', 'RDF_DEVICE=phone',
-    'RDF_GPU=off', 'RDF_EXTRA_ARGS=-no-audio -adb-path /bin/false', 'NVIDIA_VISIBLE_DEVICES=void']) assert.ok(body.Env.includes(value), value + ' in ' + body.Env.join('|'));
+    'RDF_GPU=off', `RDF_EXTRA_ARGS=-android-serialno ${emulatorSerial('s')} -no-audio -adb-path /bin/false`, 'NVIDIA_VISIBLE_DEVICES=void']) assert.ok(body.Env.includes(value), value + ' in ' + body.Env.join('|'));
   assert.ok(!body.Env.some((value) => /^(EMULATOR_PARAMS|AVD_CONFIG|EXTRA_FLAGS|RDF_SD_CARD_MB)=/.test(value)), body.Env.join('|'));
   assert.equal(body.Entrypoint, undefined);
   assert.equal(body.Cmd, undefined);
@@ -132,6 +151,7 @@ test('GPU on a contract image uses the node backend and the NVIDIA runtime', asy
 test('images without the label keep the legacy launch path', async () => {
   const body = await create({}, { Env: [] });
   assert.ok(body.Env.some((value) => value.startsWith('EMULATOR_PARAMS=')));
+  assert.ok(!body.Env.some(value => value.includes('-android-serialno')));
   assert.ok(!body.Env.some((value) => value.startsWith('RDF_')));
 });
 
@@ -145,8 +165,8 @@ test('profiles carry device type and resolution to the agent, validated', () => 
 
 
 test('farm headless launches disable SDK helper ADB without injecting any private key', async () => {
-  const body = await create({});
-  assert(body.Env.includes('RDF_EXTRA_ARGS=-adb-path /bin/false'));
+  const body = await create({}, CURRENT);
+  assert(body.Env.includes(`RDF_EXTRA_ARGS=-android-serialno ${emulatorSerial('s')} -adb-path /bin/false`));
   assert(!body.Env.some(value => /PRIVATE.*KEY|BEGIN.*PRIVATE KEY/.test(value)));
   const generic = await create({}, { Env: [] });
   assert(!generic.Env.some(value => value.includes('-adb-path')), 'Other image entrypoints retain their declared launch behavior');

@@ -1,5 +1,7 @@
 import { agentMessage } from '../messages.mjs';
 import { sameDisk } from '../virtual-disk.mjs';
+import { initializeEmulator } from './emulator-setup.mjs';
+import { diagnosticReporter } from '../session-diagnostics.mjs';
 import { probeAndroid } from './android-capabilities.mjs';
 
 const RECOVERING = { startupPending: true, recoveryPending: true, bootReady: false };
@@ -11,9 +13,10 @@ export async function recoverEmulators(provider) {
   };
   // Control has already verified the disk, image and networks during agent startup.
   const entries = await provider.control.recover({ onLog });
+  const pending = await provider.setupJournal.recover(entries);
   for (const entry of entries) {
     provider.sessions.set(entry.sessionId, {
-      ...entry, ...RECOVERING, serial: `${entry.name}:5555`, inspectorRecovery: true, captureDisplay: true,
+      ...entry, ...RECOVERING, setupPending: pending.has(entry.sessionId), serial: `${entry.name}:5555`, inspectorRecovery: true, captureDisplay: true,
     });
   }
   await provider.maintain({ onLog });
@@ -52,7 +55,7 @@ async function probe(provider, sessionId, entry, reconnectSignal, onLog) {
   if (entry.revalidate) {
     const proof = await control.verifyRecovery(sessionId, entry.containerId, { signal: reconnectSignal });
     reconnectSignal.throwIfAborted();
-    if (proof.containerId !== entry.containerId || !sameDisk(proof.virtualDevice, entry.virtualDevice)) return;
+    if (Boolean(proof.proxyOnly) !== Boolean(entry.proxyOnly) || proof.containerId !== entry.containerId || !sameDisk(proof.virtualDevice, entry.virtualDevice)) return;
     entry.networkEnabled = proof.networkEnabled;
   }
 
@@ -63,7 +66,16 @@ async function probe(provider, sessionId, entry, reconnectSignal, onLog) {
   signal.throwIfAborted();
   if (sessions.get(sessionId) !== entry || result.exitCode !== 0 || String(result.stdout).trim() !== '1') return;
 
-  entry.details = await probeAndroid(adb, entry.serial, provider.capabilities, { signal });
+  if (entry.setupPending) {
+    const log = diagnosticReporter(event => onLog?.({ sessionId, ...event }));
+    entry.details = await initializeEmulator(adb, provider.capabilities, sessionId, entry, signal, log);
+    signal.throwIfAborted();
+    if (sessions.get(sessionId) !== entry || entry.cleanupPending) return;
+    await provider.setupJournal.complete(sessionId);
+    entry.setupPending = false;
+  } else {
+    entry.details = await probeAndroid(adb, entry.serial, provider.capabilities, { signal });
+  }
   signal.throwIfAborted();
   if (entry.inspectorRecovery) {
     await inspector.command(sessionId, entry.serial, { op: 'stop', reason: 'recovery' }).catch(() => {});

@@ -21,10 +21,10 @@ export type DispatcherDeps = {
   config: Pick<Config, 'queueTtlMinutes' | 'maxSessionsPerUser'> & Partial<Config>;
   policy: LifecyclePolicy;
   // Injected in tests.
-  create?: (user: { id: string; role: string }, input: { hostId: string; profileId: string; launchOptions?: LaunchOptions; gpuMode?: GpuMode; adbKeyId?: string | null; leaseTtlSeconds?: number; label?: string | null; sessionId: string; virtualDeviceId?: string; saveOnStop?: boolean }) => Promise<string>;
+  create?: (user: { id: string; role: string }, input: { hostId: string; profileId: string; queuedProxy?: string; launchOptions?: LaunchOptions; gpuMode?: GpuMode; adbKeyId?: string | null; leaseTtlSeconds?: number; label?: string | null; sessionId: string; virtualDeviceId?: string; saveOnStop?: boolean }) => Promise<string>;
 };
 
-type WaitingEntry = { id: string; saveOnStop?: boolean; virtualDeviceId?: string; userId: string; role: string; username: string; profileId: string; launchOptions?: LaunchOptions; gpuMode?: GpuMode; adbKeyId?: string | null; leaseTtlSeconds?: number; hostId: string | null; label: string | null };
+type WaitingEntry = { id: string; saveOnStop?: boolean; virtualDeviceId?: string; userId: string; role: string; username: string; profileId: string; queuedProxy?: string; launchOptions?: LaunchOptions; gpuMode?: GpuMode; adbKeyId?: string | null; leaseTtlSeconds?: number; hostId: string | null; label: string | null };
 
 // Number of earlier waiting entries that compete for the same slots, plus one.
 // Slots belong to hosts, so entries compete when either accepts any host or both name the same host.
@@ -68,7 +68,7 @@ export async function assignWaiting(
         const code = error instanceof ApiError ? error.code : '';
         if (code === 'no_free_slots') starved.add(hostId);
         else if (code === 'session_limit') { overLimit.add(entry.userId); break; }
-        else if ((code === 'snapshot_unavailable' && entry.hostId) || code === 'virtual_device_conflict' || code === 'storage_out_of_range' || code === 'resources_out_of_range' || code === 'invalid_launch_options' || code === 'profile_not_found' || code === 'profile_image_not_ready' || code === 'adb_key_not_found' || code === 'unsupported_profile_image' || (error instanceof ApiError && error.status === 403)) { decision = { kind: 'cancel', code: code || 'queue_not_allowed' }; break; }
+        else if ((['snapshot_unavailable', 'android_proxy_unavailable'].includes(code) && entry.hostId) || code === 'android_proxy_missing' || code === 'invalid_android_proxy' || code === 'virtual_device_conflict' || code === 'storage_out_of_range' || code === 'resources_out_of_range' || code === 'invalid_launch_options' || code === 'profile_not_found' || code === 'profile_image_not_ready' || code === 'adb_key_not_found' || code === 'unsupported_profile_image' || (error instanceof ApiError && error.status === 403)) { decision = { kind: 'cancel', code: code || 'queue_not_allowed' }; break; }
         // agent_offline, host_unavailable, profile_too_large, gpu_unavailable: try the next host.
       }
     }
@@ -143,6 +143,7 @@ type QueueCursor = { id: string; created: string };
 function waitingEntry(row: Record<string, unknown>): WaitingEntry {
   return {
     id: String(row.id), userId: String(row.user_id), role: String(row.role), username: String(row.username),
+    ...(row.android_proxy_secret != null && { queuedProxy: String(row.android_proxy_secret) }),
     ...(row.save_on_stop ? { saveOnStop: true } : {}),
     ...(row.virtual_device_id ? { virtualDeviceId: String(row.virtual_device_id) } : {}),
     profileId: String(row.profile_id), hostId: row.host_id ? String(row.host_id) : null,
@@ -189,6 +190,7 @@ async function createQueuedSession(pool: Pool, create: NonNullable<DispatcherDep
   try {
     return await create({ id: entry.userId, role: entry.role },
       { hostId, profileId: entry.profileId, launchOptions: entry.launchOptions, gpuMode: entry.gpuMode, adbKeyId: entry.adbKeyId, leaseTtlSeconds: entry.leaseTtlSeconds, label: entry.label, sessionId: entry.id,
+        ...(entry.queuedProxy !== undefined && { queuedProxy: entry.queuedProxy }),
         ...(entry.saveOnStop ? { saveOnStop: true } : {}), ...(entry.virtualDeviceId ? { virtualDeviceId: entry.virtualDeviceId } : {}) });
   } catch (error) {
     // A synchronous error after the session transaction committed must not free this claim.

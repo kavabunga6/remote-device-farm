@@ -119,7 +119,7 @@ test('failed graceful stop escalates once; failed kill retains the lease until a
   await until(() => f.commands.length === 2);
   assert.deepEqual(f.commands.map(c => c.action), ['stop', 'kill']);
   await f.reply(f.commands[1]!, false);
-  await until(() => !(f.hub as unknown as { cancellationInFlight: Set<string> }).cancellationInFlight.has(ID));
+  await until(() => !(f.hub as unknown as { cleanup: { has(id: string): boolean } }).cleanup.has(ID));
   assert.equal((await f.row()).state, 'stopping'); assert.equal(await f.slot(), ID);
   await f.announce(f.hub, 'heartbeat', []);
   await until(() => f.commands.length === 3);

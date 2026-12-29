@@ -4,15 +4,16 @@ import type { LaunchDraft } from './launch-options';
 
 type BootFeature = 'quickBoot' | 'snapshots';
 
-export function LaunchBootOptions({ draft, busy, conflict, unavailable, manualAllowed, onChange }: {
+export function LaunchBootOptions({ draft, busy, conflict, proxyOnly, unavailable, manualAllowed, onChange }: {
   draft: LaunchDraft;
   busy: boolean;
   conflict: boolean;
+  proxyOnly: boolean;
   unavailable: boolean;
   manualAllowed: boolean;
   onChange: (key: BootFeature, enabled: boolean) => void;
 }) {
-  const hint = conflict ? t('boot.conflict') : unavailable ? t('boot.unavailable') : '';
+  const hint = proxyOnly ? t('androidProxy.conflict') : conflict ? t('boot.conflict') : unavailable ? t('boot.unavailable') : '';
   return <details className="create-setting-group create-boot-section create-disclosure">
     <summary>{t('boot.title')}<Icon name="arrowDown" size={16}/></summary>
     <div className="create-settings-section">

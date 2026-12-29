@@ -1,6 +1,6 @@
 import { t } from './i18n';
 import { SessionVideoPacer } from './session-video-pacer';
-import { decodeBase64, h264Codec, joinBytes, type StreamMessage } from './session-media';
+import { decodeBase64, h264Codec, joinBytes, mediaErrorText, type StreamMessage } from './session-media';
 type VideoOwner = {
   closed(): boolean;
   canvas(): HTMLCanvasElement | null;
@@ -11,7 +11,6 @@ type VideoOwner = {
   fail(message: string, unsupported?: boolean): void;
   requestKeyframe(): void;
 };
-const errorText = (error: unknown) => error instanceof Error ? error.message : t('ui.b9f61453dd3f');
 const VIDEO_DECODE_STALL_MS = 1500;
 const KEYFRAME_REQUEST_INTERVAL_MS = 1000;
 
@@ -99,7 +98,7 @@ export class SessionVideo {
       if (retryDefault) this.owner.requestKeyframe();
     } catch (error) {
       if (preferSoftware) this.configure(message, true);
-      else this.owner.fail(t('ui.c1302697e98f', { p0: errorText(error) }), true);
+      else this.owner.fail(t('ui.c1302697e98f', { p0: mediaErrorText(error) }), true);
     }
   }
   private render(frame: VideoFrame, decoder: VideoDecoder): void {
@@ -119,7 +118,7 @@ export class SessionVideo {
       if (!context) { this.owner.fail(t('ui.6afd1f9a6d5d'), true); return; }
       context.drawImage(frame, 0, 0, width, height);
       this.owner.frame('video', width, height, this.config?.codec === 'vp8' ? 'native' : this.pacer ? 'nvenc' : 'scrcpy');
-    } catch (error) { this.owner.fail(t('copy.session-video.3f00f5e6', { p0: errorText(error) })); }
+    } catch (error) { this.owner.fail(t('copy.session-video.3f00f5e6', { p0: mediaErrorText(error) })); }
     finally { frame.close(); }
   }
   private decode(message: StreamMessage, bytes?: Uint8Array<ArrayBuffer>): void {
@@ -148,6 +147,6 @@ export class SessionVideo {
       this.decoder.decode(new EncodedVideoChunk({ type: message.keyframe ? 'key' : 'delta', timestamp: message.timestamp ?? 0,
         data: message.keyframe && this.configBytes ? joinBytes(this.configBytes, packet) : packet }));
       this.waitingForKeyframe = false;
-    } catch (error) { this.owner.fail(t('ui.400595b4a03f', { p0: errorText(error) })); }
+    } catch (error) { this.owner.fail(t('ui.400595b4a03f', { p0: mediaErrorText(error) })); }
   }
 }

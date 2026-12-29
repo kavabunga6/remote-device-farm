@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, type DeviceSession, type User } from './api';
 import { getLocale, t } from './i18n';
+import { dateLabel } from './localized-format';
 import { Icon } from './icons';
 import { can } from './permissions';
 import { useNotifications } from './notifications';
@@ -32,12 +33,6 @@ export type SessionHeadingProps = Omit<SessionControls, 'onChange'> & {
   metadataNote?: ReactNode;
   modes?: ReactNode;
 };
-
-function timeLabel(value: string | undefined): string {
-  if (!value) return '—';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '—' : new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(date);
-}
 
 function SlowStartNotice({ deadline }: { deadline: number }) {
   const [visible, setVisible] = useState(true);
@@ -96,11 +91,11 @@ export function SessionHeading({ user, session, sessionId, profileName, shared, 
   }, [sessionId, deskActive]);
   const metadata = <details ref={sessionMetadataRef} className="session-metadata">
               <summary className="session-badge" aria-label={t('ui.a1ea04f1a70b')} title={t('ui.a1ea04f1a70b')}><Icon name="info" size={16} /><span>{t('ui.a1ea04f1a70b')}</span><Icon name="chevronDown" size={16} /></summary>
-              <div className="session-metadata-body"><dl><div><dt>{t('ui.e77a383ee52d')}</dt><dd>{session?.hostName || '—'}</dd></div><div><dt>{t('ui.f7aa03484689')}</dt><dd>#{sessionId.slice(0, 8)}</dd></div><div><dt>{t('ui.0a39fbc65169')}</dt><dd>{timeLabel(session?.createdAt)}</dd></div>
+              <div className="session-metadata-body"><dl><div><dt>{t('ui.e77a383ee52d')}</dt><dd>{session?.hostName || '—'}</dd></div><div><dt>{t('ui.f7aa03484689')}</dt><dd>#{sessionId.slice(0, 8)}</dd></div><div><dt>{t('ui.0a39fbc65169')}</dt><dd>{dateLabel(session?.createdAt)}</dd></div>
                 {metadataRows}
               </dl>
               {metadataNote}
-              {session?.adminAccess && session.ownerId === user.id && <p><TranslatedText message="copy.SessionView.f633173d" values={{ p0: session.adminAccess.username, p1: timeLabel(session.adminAccess.at) }} /></p>}</div>
+              {session?.adminAccess && session.ownerId === user.id && <p><TranslatedText message="copy.SessionView.f633173d" values={{ p0: session.adminAccess.username, p1: dateLabel(session.adminAccess.at) }} /></p>}</div>
             </details>;
   const rename = onChange && session && can(user, 'sessions.control') && session.ownerId === user.id
     ? () => { setLabelDraft(session.label || ''); setRenaming(true); } : null;

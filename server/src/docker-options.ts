@@ -7,7 +7,7 @@ const SYSCTLS = new Set(['net.core.somaxconn', 'net.ipv4.tcp_syncookies', 'net.i
 const TMPFS_PATH = /^\/(?:tmp|run|var\/tmp|dev\/shm)(?:\/[A-Za-z0-9._-]{1,64}){0,3}$/;
 const KEYS = ['shmSizeMb', 'ulimits', 'tmpfs', 'sysctls', 'command', 'entrypoint', 'emulatorParamsEnv', 'adbKeyEnv', 'farmFlags'] as const;
 // Flags managed by the farm, except graphics which is selected at launch.
-export const FARM_FLAGS = ['partition-size', 'memory', 'cores', 'gpu', 'sdcard'] as const;
+export const FARM_FLAGS = ['partition-size', 'memory', 'cores', 'gpu', 'sdcard', 'android-serialno'] as const;
 export const DEFAULT_EMULATOR_PARAMS_ENV = 'EMULATOR_PARAMS';
 export const DEFAULT_ADB_KEY_ENV = 'ADBKEY_PUB';
 

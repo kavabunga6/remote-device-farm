@@ -38,6 +38,9 @@ export function registerDeviceDebugRoutes(app: Express, context: ServerContext):
     if (feature === 'network-inspector' && session.deviceKind && session.deviceKind !== 'emulator')
       throw new ApiError(422, 'unsupported_device', uiMessage('networkInspector.unavailable'));
     const params = req.method === 'GET' ? { op: feature === 'webviews' ? 'list' : 'status' } : req.body;
+    if (feature === 'network-inspector' && session.launchOptions?.proxyOnly && params?.op === 'start') {
+      throw new ApiError(409, 'android_proxy_locked', uiMessage('androidProxy.locked'));
+    }
     const allowed = feature === 'webviews' ? ['document', 'evaluate'] : ['start', 'stop', 'clear', 'pcap'];
     if (req.method !== 'GET' && (!params || !allowed.includes(params.op) || JSON.stringify(params).length > 20000))
       throw new ApiError(400, 'invalid_debug_command', uiMessage(feature === 'webviews' ? 'webviews.failed' : 'networkInspector.failed'));

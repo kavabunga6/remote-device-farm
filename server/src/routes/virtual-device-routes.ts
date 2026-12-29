@@ -56,6 +56,7 @@ async function devices(context: ServerContext, user: User, id?: string) {
     id: row.id, name: row.name, profileId: row.profile_id, profileName: row.profile_name, androidVersion: row.android_version,
     hostId: row.active_host ?? row.host_id, persistent: Boolean(row.pinned_image) && row.disk_mode !== 'temporary',
     ...storageFields(context, user, row),
+    ...(row.launch_options.proxyOnly === true && { proxyOnly: true }),
     ...(row.pinned_image && row.launch_options.quickBoot === true ? { quickBoot: true } : {}),
     ...(row.pinned_image && row.launch_options.snapshots === true ? { snapshots: true } : {}),
     diskMode: diskMode(row.disk_mode), model: row.launch_options.model ?? null, display: row.launch_options.display,
@@ -86,7 +87,7 @@ export function registerVirtualDeviceRoutes(app: Express, context: ServerContext
     const { user } = current(res);
     assertPermission(user, 'sessions.view');
     const id = deviceId(req);
-    const body = deviceCommand(req, ['saveOnStop', 'expectedRequestId', 'quickBoot', 'snapshot']);
+    const body = deviceCommand(req, ['saveOnStop', 'expectedRequestId', 'quickBoot', 'snapshot', 'proxy']);
     const requestId = await startDevice(context, user, id, requestKey(req),
       saveOnStop(body.saveOnStop), body.expectedRequestId, body);
     queue?.trigger();

@@ -239,7 +239,7 @@ async function command(message, options) {
     case 'start': return start(sessionId, params, options);
     case 'stop':
     case 'kill': return stop(sessionId, options);
-    default: return registry.execute(message.action, sessionId, params);
+    default: return registry.execute(message.action, sessionId, params, options);
   }
 }
 
@@ -262,6 +262,14 @@ async function dispatchInput(message) {
 async function handleCommand(message) {
   const id = message.id;
   if (typeof id !== 'string' || id.length > 128) return;
+  // A legacy agent must see an unknown action, never an ordinary start
+  // with an option its profile parser could silently discard.
+  if (message.action === 'start-proxy-only') {
+    if (message.params?.profile?.proxyOnly !== true || (message.params.kind ?? 'emulator') !== 'emulator') {
+      return send({ type: 'result', id, ok: false, error: 'android_proxy_unavailable' });
+    }
+    message = { ...message, action: 'start' };
+  }
   const startup = message.action === 'start' ? new AbortController() : null;
   if (startup) {
     if (startups.has(message.sessionId)) { send({ type: 'result', id, ok: false, error: diagnostic('agent-control.60d7a872e9') }); return; }
@@ -270,6 +278,12 @@ async function handleCommand(message) {
   if (['stop', 'kill'].includes(message.action)) startups.get(message.sessionId)?.abort(new Error(agentMessage('agent.1af461dcc07c')));
   const options = startup ? { signal: AbortSignal.any([startup.signal, AbortSignal.timeout(60 * 60_000)]), onProgress: progressReporter(progress =>
     send({ type: 'startup-progress', requestId: id, sessionId: message.sessionId, progress })) } : {};
+  // Start the budget before dispatch so a waiter on either session lock
+  // cannot connect a previously rejected proxy after the broker times out.
+  if (message.action === 'android-proxy') {
+    options.deadline = Date.now() + 28_000;
+    options.signal = AbortSignal.timeout(28_000);
+  }
   if (['start', 'stop', 'kill'].includes(message.action)) options.onLog = event => send({ type: 'session-log', requestId: id, sessionId: message.sessionId, event });
   try {
     const data = message.action === 'input' ? await dispatchInput(message) : await dispatchCommand(message, {

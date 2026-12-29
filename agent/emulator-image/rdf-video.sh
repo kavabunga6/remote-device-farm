@@ -31,28 +31,25 @@ configure_emulator_preload() {
 }
 
 configure_video() {
-  local mode=$1 lib=$2 driver=$3 ipv6=$4 sdk=$5 tested=0
+  local mode=$1 lib=$2 driver=$3 ipv6=$4 sdk=$5 x11=0
+  local decoder=${ANDROID_EMU_MEDIA_DECODER_CUDA_VPX-0}
   emulator_env=()
   video_args=()
-  # SwiftShader still uses the QEMU modem, independently of NVDEC and X11.
-  if [[ $mode == off ]]; then
-    configure_emulator_preload "$lib" "$ipv6" 0
-    return 0
+  case "$mode" in off|dri|nvidia) ;; *) return 0 ;; esac
+  if [[ $mode == nvidia && -r $lib/libnvcuvid.so && -r $driver/libnvcuvid.so.1 &&
+        ( $decoder == 1 || ( ${VP9_PLAYBACK-} == nvdec-gles && ! -v ANDROID_EMU_MEDIA_DECODER_CUDA_VPX ) ) ]]; then
+    # Never switch a saved disk or an untested SDK to a different graphics API.
+    if fresh_video_boot && [[ -z ${LD_PRELOAD-} && -r $lib/x11-threads.so && -r $sdk/source.properties ]] &&
+       grep -Eq '^Pkg\.Revision[[:space:]]*=[[:space:]]*37\.2\.12[[:space:]]*$' "$sdk/source.properties"; then
+      x11=1
+      if [[ ${VP9_PLAYBACK-} == nvdec-gles ]]; then
+        decoder=1
+        emulator_env+=(ANDROID_EMU_MEDIA_DECODER_CUDA_VPX=1)
+        video_args=(-feature -Vulkan)
+      fi
+    fi
+    if [[ $decoder == 1 ]]; then emulator_env+=("LD_LIBRARY_PATH=$lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"); fi
   fi
-  [[ ${ANDROID_EMU_MEDIA_DECODER_CUDA_VPX-0} == 1 || ${VP9_PLAYBACK-} == nvdec-gles ]] || return 0
-  [[ $mode == nvidia && -r $lib/libnvcuvid.so && -r $driver/libnvcuvid.so.1 ]] || return 0
-  # The compatibility profile changes the guest graphics API. Never apply
-  # that change implicitly, to a saved disk or to an untested SDK.
-  if fresh_video_boot && [[ -z ${LD_PRELOAD-} && -r $lib/x11-threads.so && -r $sdk/source.properties ]] &&
-     grep -Eq '^Pkg\.Revision[[:space:]]*=[[:space:]]*37\.2\.12[[:space:]]*$' "$sdk/source.properties"; then
-    tested=1
-  fi
-  if [[ ${VP9_PLAYBACK-} == nvdec-gles && $tested == 1 && ${ANDROID_EMU_MEDIA_DECODER_CUDA_VPX-1} == 1 ]]; then
-    emulator_env+=(ANDROID_EMU_MEDIA_DECODER_CUDA_VPX=1)
-    video_args=(-feature -Vulkan)
-  elif [[ ${ANDROID_EMU_MEDIA_DECODER_CUDA_VPX-0} != 1 ]]; then
-    return 0
-  fi
-  emulator_env+=("LD_LIBRARY_PATH=$lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}")
-  configure_emulator_preload "$lib" "$ipv6" "$tested"
+  # QEMU connects to the modem even when hardware decoding is disabled.
+  configure_emulator_preload "$lib" "$ipv6" "$x11"
 }

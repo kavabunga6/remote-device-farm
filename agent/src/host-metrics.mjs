@@ -259,6 +259,7 @@ export class HostMetricsCollector {
       androidHardwareModels: true,
       androidCustomDisplay: true,
       androidDiskUsage: info?.androidDiskUsage === true,
+      androidProxyOnly: info?.androidProxyOnly === true,
       androidSnapshots: info?.androidSnapshots === true,
       nvidiaGpuAvailable: Boolean(info?.nvidiaRuntime),
       driGpuAvailable: Boolean(info?.driGpu),

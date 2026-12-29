@@ -304,6 +304,10 @@ Give parallel jobs separate state files and isolated ADB environments. The CLI l
 
 See the recipes for [GitHub Actions](../ci/github-actions.md), [GitLab CI](../ci/gitlab-ci.md), [Maestro](../ci/maestro.md), [Appium](../ci/appium.md), [Jenkins](../ci/jenkins.md) and [TeamCity](../ci/teamcity.md).
 
+## Proxy-only networking
+
+Pass `launchOptions.proxyOnly: true` to start offline, or `launchOptions.proxy` to select an HTTP or SOCKS5 proxy. The [emulator proxy guide](../guides/emulator-proxy.md) covers authentication, presets and changing or clearing the route in a running session.
+
 ## Select a device by its properties
 
 To let the server choose a profile, send a `profile` object instead of `profileId`. The server considers enabled profiles available to your account, preferring recommended profiles and then the newest API.

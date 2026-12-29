@@ -7,6 +7,7 @@ import { ApiError } from './http-common.js';
 import { resolveStorage, type StorageRequest } from './storage.js';
 
 export type LaunchOptions = AndroidBoot & {
+  proxyOnly?: true;
   model?: HardwareModelId;
   display?: AndroidDisplay;
   streamMaxSize?: number;
@@ -51,8 +52,12 @@ export function parseLaunchOptions(value: unknown): LaunchOptions {
   if (value === undefined) return {};
   if (!value || typeof value !== 'object' || Array.isArray(value)) invalid('launchOptions must be an object');
   const input = value as Record<string, unknown>;
-  if (Object.keys(input).some(key => !['cpu', 'memoryMb', 'guestCores', 'guestMemoryMb', 'diskGb', 'sdCardMb', 'emulatorParams', 'privileged', 'model', 'display', 'streamMaxSize', 'quickBoot', 'snapshots', 'snapshot'].includes(key))) invalid('Unknown launch option; Docker host arguments are not supported');
+  if (Object.keys(input).some(key => !['cpu', 'memoryMb', 'guestCores', 'guestMemoryMb', 'diskGb', 'sdCardMb', 'emulatorParams', 'privileged', 'model', 'display', 'streamMaxSize', 'proxyOnly', 'quickBoot', 'snapshots', 'snapshot'].includes(key))) invalid('Unknown launch option; Docker host arguments are not supported');
   const result: LaunchOptions = parseAndroidBoot(input);
+  if (input.proxyOnly !== undefined) {
+    if (typeof input.proxyOnly !== 'boolean' || (input.proxyOnly && input.privileged)) invalid(uiMessage('androidProxy.invalid'));
+    if (input.proxyOnly) result.proxyOnly = true;
+  }
   if (input.streamMaxSize !== undefined) {
     if (typeof input.streamMaxSize !== 'number' || ![0, 720, 960, 1280, 1600, 1920, 2400].includes(input.streamMaxSize)) {
       invalid('streamMaxSize must be one of 0, 720, 960, 1280, 1600, 1920, 2400');
@@ -107,6 +112,9 @@ export function assertLaunchOptionsAccess(options: LaunchOptions, user: { role: 
   }
 }
 export function assertHostLaunchOptions(options: LaunchOptions, metrics: Record<string, unknown>): void {
+  if (options.proxyOnly && metrics.androidProxyOnly !== true) {
+    throw new ApiError(409, 'android_proxy_unavailable', uiMessage('androidProxy.unsupported'));
+  }
   if (wantsSnapshots(options) && metrics.androidSnapshots !== true) incompatibleBoot();
   if (options.display && metrics.androidCustomDisplay !== true) {
     throw new ApiError(409, 'display_unavailable', uiMessage('display.unsupported', {}, 'en'));

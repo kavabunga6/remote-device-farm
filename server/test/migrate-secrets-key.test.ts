@@ -4,6 +4,7 @@ import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import type { Pool } from 'pg';
 import { SecretBox } from '../src/secrets.js';
+import { proxyForQueue } from '../src/android-proxy.js';
 import { migrateSecretsKey } from '../src/migrate-secrets-key.js';
 import { initializeRegistry } from '../src/registry.js';
 
@@ -26,13 +27,27 @@ test('offline key migration preserves profile and registry secrets and removes t
     await db.query('INSERT INTO app_secrets VALUES ($1,$2)', ['profile-env-key', oldKey.toString('base64')]);
     await db.query('INSERT INTO profiles VALUES ($1,$2)', ['one', { TOKEN: oldBox.seal('sensitive-profile-value') }]);
     await db.query('UPDATE registry_settings SET external_password=$1', [oldBox.seal('sensitive-registry-value')]);
+    await db.exec(`CREATE TABLE android_proxy_presets (id text PRIMARY KEY, endpoint text);
+      CREATE TABLE queue_entries (id text PRIMARY KEY, android_proxy_secret text);
+      CREATE TABLE outbound_proxy_settings (id boolean PRIMARY KEY, password text);`);
+    await db.query("INSERT INTO android_proxy_presets VALUES ('a',$1)", [oldBox.seal('preset')]);
+    await db.query("INSERT INTO queue_entries VALUES ('b',$1)", [oldBox.seal('queued')]);
+    await db.query("INSERT INTO outbound_proxy_settings VALUES (true,$1)", [oldBox.seal('outbound')]);
+    const choice = { protocol: 'http' as const, host: '8.8.8.8', port: 3128, username: 'test', password: 'unit-test' };
+    const previous = await proxyForQueue({ pool, config: {} }, choice, 'retry');
     assert.deepEqual(await migrateSecretsKey(pool, nextKey), { profiles: 1, registry: 1 });
     const nextBox = new SecretBox(createHash('sha256').update(nextKey).digest());
     const row = (await db.query<{ container_env: Record<string, string> }>('SELECT container_env FROM profiles')).rows[0]!;
     assert.equal(nextBox.open(row.container_env.TOKEN!), 'sensitive-profile-value');
     const registry = (await db.query<{ external_password: string }>('SELECT external_password FROM registry_settings')).rows[0]!;
     assert.equal(nextBox.open(registry.external_password), 'sensitive-registry-value');
-    assert.equal((await db.query('SELECT * FROM app_secrets')).rows.length, 0);
+    const proxies = await db.query<{ payload: string }>(`SELECT endpoint AS payload FROM android_proxy_presets
+      UNION ALL SELECT android_proxy_secret FROM queue_entries UNION ALL SELECT password FROM outbound_proxy_settings`);
+    assert.deepEqual(proxies.rows.map(row => nextBox.open(row.payload)).sort(), ['outbound', 'preset', 'queued']);
+    assert.deepEqual((await db.query('SELECT name FROM app_secrets')).rows, [{ name: 'android-proxy-request-key' }]);
+    const fresh = await proxyForQueue({ pool: { ...pool } as Pool, config: { secretsKey: nextKey } }, choice, 'retry');
+    assert.ok(previous?.fingerprint);
+    assert.equal(fresh?.fingerprint, previous.fingerprint);
     assert.throws(() => oldBox.open(row.container_env.TOKEN!));
   } finally { await db.close(); }
 });

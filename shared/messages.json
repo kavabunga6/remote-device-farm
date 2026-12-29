@@ -1,4 +1,104 @@
 {
+  "androidProxy.add": {
+    "ru": "Добавить прокси",
+    "en": "Add proxy"
+  },
+  "androidProxy.title": {
+    "ru": "Прокси эмулятора",
+    "en": "Emulator proxy"
+  },
+  "androidProxy.only": {
+    "ru": "Только через прокси",
+    "en": "Proxy only"
+  },
+  "androidProxy.offline": {
+    "ru": "Без интернета",
+    "en": "Offline"
+  },
+  "androidProxy.configured": {
+    "ru": "Настроен прокси {protocol}",
+    "en": "{protocol} proxy configured"
+  },
+  "androidProxy.manual": {
+    "ru": "Ввести вручную",
+    "en": "Enter manually"
+  },
+  "androidProxy.protocol": {
+    "ru": "Протокол",
+    "en": "Protocol"
+  },
+  "androidProxy.host": {
+    "ru": "Публичный IPv4",
+    "en": "Public IPv4"
+  },
+  "androidProxy.auth": {
+    "ru": "Прокси требует авторизации",
+    "en": "Proxy requires authentication"
+  },
+  "androidProxy.authHelp": {
+    "ru": "HTTP и SOCKS5 передают логин и пароль до прокси без шифрования. Используйте доверенную сеть.",
+    "en": "HTTP and SOCKS5 send the username and password to the proxy without encryption. Use a trusted network."
+  },
+  "androidProxy.changeHelp": {
+    "ru": "При смене или сбросе прокси текущие соединения закроются. Прямой выход в интернет всегда запрещён.",
+    "en": "Changing or clearing the proxy closes existing connections. Direct internet access is always blocked."
+  },
+  "androidProxy.help": {
+    "ru": "Без прокси интернет будет отключён. Задать или сменить прокси можно в панели устройства. Доступен только TCP. После перезапуска сохранённого устройства прокси нужно выбрать заново.",
+    "en": "Internet access stays off until you choose a proxy. You can change it in the device panel. Only TCP is supported. Choose a proxy again after restarting a saved device."
+  },
+  "androidProxy.clear": {
+    "ru": "Сбросить прокси",
+    "en": "Clear proxy"
+  },
+  "androidProxy.adminHelp": {
+    "ru": "Пользователи фермы могут выбирать эти прокси по имени. Реквизиты скрыты. Удаление из списка не отключит уже работающие сессии.",
+    "en": "Farm users can select these proxies by name. Credentials stay hidden. Removing a proxy from the list does not disconnect running sessions."
+  },
+  "androidProxy.presets": {
+    "ru": "Прокси для эмуляторов",
+    "en": "Emulator proxies"
+  },
+  "androidProxy.remove": {
+    "ru": "Удалить прокси «{name}»",
+    "en": "Remove proxy “{name}”"
+  },
+  "androidProxy.listError": {
+    "ru": "Не удалось загрузить список прокси.",
+    "en": "Could not load the proxy list."
+  },
+  "androidProxy.unsupported": {
+    "ru": "Узел не поддерживает изоляцию сети эмулятора.",
+    "en": "This node does not support isolated emulator networking."
+  },
+  "androidProxy.upgrade": {
+    "ru": "Обновите агент или выберите другой узел.",
+    "en": "Update the agent or select another node."
+  },
+  "androidProxy.conflict": {
+    "ru": "Для режима «Только через прокси» отключите привилегированный режим, Quick Boot и снимки состояния. Данные на диске можно сохранить.",
+    "en": "To use Proxy only, turn off privileged mode, Quick Boot and snapshots. You can still save the disk data."
+  },
+  "androidProxy.invalid": {
+    "ru": "Проверьте публичный IPv4, порт от 1 до 65535 и данные для входа. Для авторизации нужны и логин, и пароль.",
+    "en": "Check the public IPv4 address, port (1–65535) and credentials. Authentication requires both a username and a password."
+  },
+  "androidProxy.unconfirmed": {
+    "ru": "Узел не подтвердил состояние прокси. Повторите проверку перед продолжением.",
+    "en": "The node did not confirm the proxy status. Check again before continuing."
+  },
+  "androidProxy.duplicate": {
+    "ru": "Прокси с таким именем уже есть.",
+    "en": "This proxy name is already in use."
+  },
+  "androidProxy.missing": {
+    "ru": "Этот прокси больше недоступен. Выберите другой.",
+    "en": "This proxy is no longer available. Choose another."
+  },
+  "androidProxy.locked": {
+    "ru": "Менять прокси можно только в работающей сессии с режимом «Только через прокси».",
+    "en": "You can change the proxy only in a running session started in proxy only mode."
+  },
   "launch.diskSizeInvalid": {
     "ru": "Укажите размер раздела данных целым числом от {min} до {max} ГБ.",
     "en": "Enter a whole number from {min} to {max} GB for the data partition."
@@ -9544,8 +9644,8 @@
     "en": "Device HTTP proxy"
   },
   "ui.3363378664d9": {
-    "ru": "Для приложений, использующих системный прокси Android. Подключение без логина и пароля.",
-    "en": "For apps using Android's system proxy. No username or password."
+    "ru": "Эта настройка действует только для приложений, которые используют системный HTTP-прокси Android без авторизации. Для SOCKS5, входа по паролю и блокировки прямого доступа включите «Только через прокси» при запуске.",
+    "en": "This setting applies only to apps that use the Android system HTTP proxy without authentication. For SOCKS5, password authentication and blocking direct connections, select Proxy only at launch."
   },
   "ui.cc4ab66b2806": {
     "ru": "Прокси включён",
@@ -12582,6 +12682,14 @@
   "agent.containerStarted": {
     "ru": "Контейнер запущен: {p0}",
     "en": "Container started: {p0}"
+  },
+  "deviceInfo.androidName": {
+    "ru": "Имя в Android",
+    "en": "Android device name"
+  },
+  "agent.androidIdentityUnconfirmed": {
+    "ru": "Не удалось подтвердить значение {field} в Android. Проверьте раздел «Сведения».",
+    "en": "Could not verify {field} in Android. Check the Information tab."
   },
   "agent.androidRejected": {
     "ru": "Android отклонил настройку {p0}",
@@ -15766,5 +15874,13 @@
   "profiles.registryNoMatch": {
     "ru": "Совпадений нет. Можно использовать свой адрес.",
     "en": "No matches. You can use your own image reference."
+  },
+  "display.summary": {
+    "ru": "{resolution} · {dpi} DPI",
+    "en": "{resolution} · {dpi} DPI"
+  },
+  "display.densityValue": {
+    "ru": "{dpi} dpi",
+    "en": "{dpi} dpi"
   }
 }

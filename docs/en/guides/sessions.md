@@ -25,6 +25,28 @@ The farm uses NVIDIA/CUDA or DRI according to the node's capabilities. You do no
 
 Click **Another like this** on a session card and review the settings before starting. The new session gets a fresh Android installation. To keep apps and data, [save the session](virtual-phones.md) instead.
 
+## Tell instances of the same image apart
+
+The farm assigns each new emulator an Android device name. On current farm images, it also assigns a test serial number starting with `RDF`. The agent checks these values during startup and logs `session.android_identity_unconfirmed` if it cannot verify them. Open the **Information** tab to see the name and serial reported by Android. The session label in the farm is independent of the Android name. For automation, use the session ID and its current ADB endpoint.
+
+Restarting a saved disk preserves its serial and any changes you made to the device name in Android. Older images may reuse serial numbers. For third-party images without Image Kit, the agent passes `android-serialno` only if you explicitly include it in `farmFlags`. Verify that your SDK supports the flag first. Keep the other flags that the agent needs to pass in the same list.
+
+### Virtual device settings without root
+
+For each new disk, the agent also chooses a Wi-Fi address prefix, a locally administered Bluetooth address and, on phones, a simulated phone number. Update the agent and rebuild the image in the [catalog](build-android.md) or with the latest [Image Kit](image-kit.md). Compatible images carry the `remote-device-farm.avd-radios=v1` label. The agent reuses these values when restarting a saved session or restoring a snapshot. Older disks retain their original settings.
+
+Look for `RDF_RADIOS` in the image validation log. The agent reports `confirmed` when Android returns the expected value and `unconfirmed` when it cannot verify a match. For example, Android might hide the phone number or still be loading the SIM. Profiles without a phone number show `SIM=omitted`.
+
+| Setting | How to check it |
+| --- | --- |
+| Wi-Fi | Look for the adapter address in `adb shell dumpsys wifi`. Some builds hide it. The address used for a connection may differ because Android can [randomize it for each network](https://source.android.com/docs/core/connect/wifi-mac-randomization-behavior). The farm still provides the external ADB endpoint. |
+| Bluetooth | On supported builds, `adb shell settings get secure bluetooth_address` returns the address that Android sees. Some versions of Netsim ignore the configured AVD address. |
+| SIM number | On a phone that supports a simulated SIM, check the number in the SIM settings. This test number cannot receive calls or messages from a mobile network. |
+
+Wi-Fi prefixes and phone numbers come from finite ranges, so duplicates are possible. Use the session ID for automation. A blank field in Android means the value could not be verified on that build.
+
+The [virtual modem](https://android.googlesource.com/device/google/cuttlefish/+/refs/heads/emu-main-dev/host/commands/modem_simulator/misc_service.cpp#160) supplies the IMEI independently of the phone number. The system image determines the model and [Android build fingerprint](https://developer.android.com/reference/android/os/Build#FINGERPRINT). To compare independent installations, read [ANDROID_ID](https://developer.android.com/reference/android/provider/Settings.Secure#ANDROID_ID) in the same signed application build on separate fresh disks. Apps and services can use their own criteria to identify devices.
+
 ## Install an app and control the screen
 
 Click the upload button on the toolbar or drag a file onto the device screen. The farm installs APKs automatically and puts other files in `/sdcard/Download`. You can transfer one file of up to **50 MiB** at a time this way.
@@ -211,5 +233,7 @@ Administrators can open the affected profile or node settings in a new tab. Retu
 Select **Russian** or **English** in the interface settings or on the sign-in page. The browser remembers this choice. You can switch during a session. Device output, profile names and user-entered text stay in their original language.
 
 ## Set a device proxy
+
+For SOCKS5, password authentication or protection against direct access, enable [Proxy only](emulator-proxy.md) at launch.
 
 Open **Environment → Network → Device HTTP proxy**. The current proxy or its disabled state appears separately from the editable fields. Enter a host and port and click **Set proxy**. Use **Disable proxy** to turn it off. This setting configures Android's system HTTP proxy without credentials. Individual apps may ignore it.
