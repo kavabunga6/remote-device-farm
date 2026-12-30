@@ -61,14 +61,18 @@ function fixture() {
 
 function mounted(mount) {
   return { HostConfig: { Mounts: [structuredClone(mount)] },
-    Mounts: [{ Type: 'volume', Destination: '/rdf-frame', RW: true, Name: pool }] };
+    Mounts: [{ Type: 'volume', Destination: '/tmp/rdf-frame', RW: true, Name: pool }] };
 }
 
 test('capture pool is opt-in and its path and size agree with the native helper', async () => {
   assert.equal(new DockerClient('/unused').frames, null);
   const native = await readFile(new URL('../nvenc/frame-file.h', import.meta.url), 'utf8');
   assert.match(native, /frameCapacity = 2400u \* 2400 \* 4;/);
-  assert.match(native, /file:\/\/\/rdf-frame"/);
+  const valid = fixture();
+  const mount = await valid.store.prepare(sid, 'io');
+  assert.equal(mount.Target, '/tmp/rdf-frame');
+  assert.ok(native.includes('frameUri = "file://' + mount.Target + '"'));
+  await valid.store.remove(sid, 'node');
   assert.equal(FRAME_CAPACITY, 2400 * 2400 * 4);
   const { store, files } = fixture();
   for (const id of [null, 17, [sid], '', '../' + sid, sid + '/', sid.toUpperCase(), sid.slice(1), sid + '\n']) {
@@ -76,6 +80,20 @@ test('capture pool is opt-in and its path and size agree with the native helper'
     await store.remove(id, 'node');
   }
   assert.equal(files.size, 0);
+});
+
+test('conflicting tmpfs directories fall back before allocation and unrelated paths still map', async () => {
+  for (const prefix of ['/tmp/', '/tmp/./']) {
+    for (const suffix of ['', '/child', '/.', '/child/dir', '-other', '.tmp']) {
+      const { store, files } = fixture();
+      const path = prefix + 'rdf-frame' + suffix;
+      const frame = await store.prepare(sid, 'io', undefined, { '/tmp': 'rw', [path]: 'rw' });
+      const collision = !suffix || suffix.startsWith('/');
+      assert.equal(!!frame, !collision, path);
+      assert.equal(files.size, collision ? 0 : 1);
+      await store.remove(sid, 'node');
+    }
+  }
 });
 
 test('missing, old, writable or untrusted mounts cannot select shared capture', async () => {
@@ -143,7 +161,7 @@ test('randomized reservations, stops and retries never release a live or adjacen
     const op = rand(5);
     if (!expected.has(id) && op < 3) {
       const mount = await store.prepare(id, 'io');
-      assert.deepEqual(mount, { Type: 'volume', Source: pool, Target: '/rdf-frame',
+      assert.deepEqual(mount, { Type: 'volume', Source: pool, Target: '/tmp/rdf-frame',
         VolumeOptions: { NoCopy: true, Subpath: fileName(id) } });
       verifyFrameMount(mounted(mount), mount);
       expected.add(id);
@@ -172,6 +190,9 @@ test('an ignored subpath or a second exposure aborts before Docker start and cle
   for (const mutate of [null,
     detail => { delete detail.HostConfig.Mounts[0].VolumeOptions.Subpath; },
     detail => { detail.HostConfig.Mounts[0].VolumeOptions.Subpath = 'other'; },
+    detail => { detail.HostConfig.Mounts[0].Target = '/rdf-frame'; },
+    detail => { detail.Mounts[0].Destination = '/rdf-frame'; },
+    detail => { detail.Mounts.push({ Name: 'other', Destination: '/tmp/rdf-frame' }); },
     detail => { detail.Mounts.push({ Name: pool, Destination: '/all' }); },
     detail => { detail.Mounts[0].RW = false; },
   ]) {
@@ -187,7 +208,7 @@ test('an ignored subpath or a second exposure aborts before Docker start and cle
       return {};
     };
     docker.inspect = async () => {
-      const detail = mounted(body.HostConfig.Mounts.find(m => m.Target === '/rdf-frame'));
+      const detail = mounted(body.HostConfig.Mounts.find(m => m.Target === '/tmp/rdf-frame'));
       mutate?.(detail);
       return detail;
     };

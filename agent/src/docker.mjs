@@ -128,7 +128,7 @@ export class DockerClient extends DockerTransport {
       const networks = await this.ensureSessionNetworks(sessionId, agentId, selfContainerId);
       signal?.throwIfAborted();
       if (this.frames && contract && profile.gpuBackend === 'cuda' && !disk?.existing) {
-        frame = await this.frames.prepare(sessionId, selfContainerId, signal);
+        frame = await this.frames.prepare(sessionId, selfContainerId, signal, body.HostConfig.Tmpfs);
         if (frame) (body.HostConfig.Mounts ??= []).push(frame);
         signal?.throwIfAborted();
       }

@@ -20,6 +20,14 @@ fresh_video_boot() {
      ${initialize_avd-} == yes && ${force_cold-} == yes ]]
 }
 
+compatible_video_sdk() {
+  local revision='37\.2\.12'
+  # On 37.3.10 only opt in to the combined NVDEC/GLES path. Preserve the
+  # existing behavior of a raw CUDA decoder override without VP9_PLAYBACK.
+  if [[ ${VP9_PLAYBACK-} == nvdec-gles ]]; then revision='37\.(2\.12|3\.10)'; fi
+  grep -Eq "^Pkg\\.Revision[[:space:]]*=[[:space:]]*$revision[[:space:]]*$" "$1/source.properties"
+}
+
 configure_emulator_preload() {
   local lib=$1 ipv6=$2 x11=$3 preload=
   [[ -z ${LD_PRELOAD-} ]] || return 0
@@ -40,7 +48,7 @@ configure_video() {
         ( $decoder == 1 || ( ${VP9_PLAYBACK-} == nvdec-gles && ! -v ANDROID_EMU_MEDIA_DECODER_CUDA_VPX ) ) ]]; then
     # Never switch a saved disk or an untested SDK to a different graphics API.
     if fresh_video_boot && [[ -z ${LD_PRELOAD-} && -r $lib/x11-threads.so && -r $sdk/source.properties ]] &&
-       grep -Eq '^Pkg\.Revision[[:space:]]*=[[:space:]]*37\.2\.12[[:space:]]*$' "$sdk/source.properties"; then
+       compatible_video_sdk "$sdk"; then
       x11=1
       if [[ ${VP9_PLAYBACK-} == nvdec-gles ]]; then
         decoder=1

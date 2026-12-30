@@ -64,7 +64,9 @@
 
 ### Проверка совместимости
 
-**Версия Android и версия эмулятора различаются.** API 36.1 задаёт гостевую систему. Режим `nvdec-gles` проверяет версию программы Android Emulator в `/opt/android/emulator/source.properties`. Автоматическое включение разрешено для **37.2.12**. Новая сборка того же API может скачать другую версию эмулятора. Сохраните digest проверенного образа перед обновлением.
+**Версия Android и версия эмулятора различаются.** API 36.1 задаёт гостевую систему. При повторной сборке того же API может измениться версия Android Emulator. Сохраните digest проверенного образа перед обновлением.
+
+В новых образах скрипт запуска разрешает режим `nvdec-gles` только для Android Emulator **37.2.12** и **37.3.10**. Он читает версию из `/opt/android/emulator/source.properties`. Если в образе с 37.3.10 остался старый скрипт, пересоберите образ с обновлённым Image Kit. Изменение профиля не обновляет скрипт внутри образа.
 
 Загрузите проверяемый образ из доверенного источника на Linux-сборщик. В переменной `IMAGE` укажите полный адрес своей сборки с `@sha256:…`. Команда запускает только оболочку без сети, GPU и подключённых дисков сессий.
 
@@ -73,13 +75,13 @@ docker run --rm --pull=never --network none --read-only --cap-drop=ALL \
   --security-opt=no-new-privileges -e NVIDIA_VISIBLE_DEVICES=void \
   --entrypoint /bin/sh "${IMAGE:?Укажите адрес доверенного образа с digest}" -ec '
   grep "^Pkg[.]Revision" /opt/android/emulator/source.properties
-  grep -Eq "^Pkg[.]Revision[[:space:]]*=[[:space:]]*37[.]2[.]12[[:space:]]*$" /opt/android/emulator/source.properties
+  grep -Eq "^Pkg[.]Revision[[:space:]]*=[[:space:]]*37\.(2[.]12|3[.]10)[[:space:]]*$" /opt/android/emulator/source.properties
   test -x /usr/local/bin/rdf-emulator
   test -r /usr/local/lib/rdf-video.sh
   for lib in libnvcuvid.so x11-threads.so modem-loopback.so; do
     test -s "/usr/local/lib/rdf-vp9/$lib"
   done
-  echo "Android Emulator 37.2.12, файлы адаптера VP9 найдены"
+  echo "Версия Android Emulator подходит, файлы адаптера VP9 найдены"
 '
 ```
 

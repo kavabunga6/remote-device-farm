@@ -45,6 +45,6 @@ docker run --rm --network none --read-only --cap-drop ALL \
 
 В профиле с образом из внешнего реестра доступны временные сессии. Для сохранения диска нужен включённый встроенный реестр с образом `<адрес>/rdf-emulator@sha256:…`, совместимый агент и пустые переменные контейнера в профиле. У встроенного реестра право публикации получает сборщик. Токен пользователя фермы для `docker push` не подходит.
 
-Ускорение графики выбирается на узле. Для VP9 нужен узел NVIDIA и Android Emulator 37.2.12 с этой версией в `emulator/source.properties`. Временный профиль с `VP9_PLAYBACK=nvdec-gles` включает NVDEC и OpenGL ES при холодном старте. При этом Vulkan отключён. Кодирование экрана через NVENC включается в агенте отдельно. По умолчанию используется scrcpy.
+Ускорение графики выбирается на узле. Для VP9 нужен узел NVIDIA с Android Emulator 37.2.12 или 37.3.10. Проверьте установленную версию в `emulator/source.properties`. Временный профиль с `VP9_PLAYBACK=nvdec-gles` включает NVDEC и OpenGL ES при холодном старте. При этом Vulkan отключён. Кодирование экрана через NVENC включается в агенте отдельно. По умолчанию используется scrcpy.
 
 [Инструкция по образам](https://github.com/kavabunga6/remote-device-farm/blob/main/docs/guides/image-kit.md) · [Настройка NVIDIA](https://github.com/kavabunga6/remote-device-farm/blob/main/docs/guides/nvenc.md)

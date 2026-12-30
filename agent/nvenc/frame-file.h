@@ -15,7 +15,7 @@ using Pixels = std::unique_ptr<AVBufferRef, FreePixels>;
 // The emulator initially borrows a square (request bounds), even if the
 // returned display is smaller. This is not a limit on accepted image area.
 constexpr size_t frameCapacity = 2400u * 2400 * 4;
-constexpr std::string_view frameUri = "file:///rdf-frame";
+constexpr std::string_view frameUri = "file:///tmp/rdf-frame";
 
 enum class Snapshot { ok, changed, failed };
 

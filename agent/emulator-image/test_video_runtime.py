@@ -63,21 +63,27 @@ class VideoRuntime(unittest.TestCase):
                                  ('lib', 'parser', 'missing'), ('driver', 'absent'),
                                  [*networks, 'unknown'], ('yes', 'no')))
             cases = [(*row, 'absent', 'temporary') for row in cases]
-            for sdk, revision in [('tested', '37.2.12'), ('other', '37.2.120'), ('old', '37.2.11')]:
+            revisions = {'tested': '37.2.12', 'current': '37.3.10', 'other': '37.2.120', 'old': '37.2.11',
+                         'before': '37.3.9', 'after': '37.3.11', 'longer': '37.3.100', 'preview': '37.3.10-rc1',
+                         'wrong_minor': '37.2.10', 'wrong_patch': '37.3.12', 'invalid': '37x3x10'}
+            for sdk, revision in revisions.items():
                 (root / sdk).mkdir()
                 (root / sdk / 'source.properties').write_bytes(f'Pkg.Revision={revision}\n'.encode())
             cases += list(product(('nvidia', 'dri'), ('1', '0'), ('lib', 'missing'), ('driver', 'absent'),
-                                  ('lo', 'dual'), ('no', 'yes'), ('tested', 'other', 'old', 'absent'),
+                                  ('lo', 'dual'), ('no', 'yes'), ('tested', 'current', 'other', 'old', 'absent'),
                                   ('temporary', 'avd-v1')))
             cases = [(*row, 'default') for row in cases]
             cases += list(product(('nvidia', 'off'), ('unset', '1', '0', 'true'),
                                   ('lib', 'parser', 'missing'), ('driver', 'absent'), ('lo', 'dual'),
-                                  ('no', 'yes'), ('tested', 'other', 'absent'), ('temporary', 'avd-v1'),
+                                  ('no', 'yes'), ('tested', 'current', 'other', 'absent'), ('temporary', 'avd-v1'),
                                   ('nvdec-gles', 'NVDEC-GLES', 'nvdec-gles,-verbose')))
+            # A nearby or malformed version must fail even when every other check succeeds.
+            cases += list(product(('nvidia',), ('unset', '1'), ('lib',), ('driver',), ('lo',), ('no',),
+                                  revisions, ('temporary',), ('nvdec-gles',)))
             # First start from the panel, interrupted creation, re-open and optional snapshots.
             boots = [':'.join(row) for row in product(('avd-v1',), ('yes', 'no'), ('0', '1'), ('0', '1'), ('0', '1'))]
             cases += list(product(('nvidia', 'off'), ('unset', '1', '0'), ('lib', 'parser'), ('driver',),
-                                  ('lo',), ('no', 'yes'), ('tested', 'old'), boots, ('nvdec-gles',)))
+                                  ('lo',), ('no', 'yes'), ('tested', 'current', 'old'), boots, ('nvdec-gles',)))
             # The modem must also work without any decoder libraries or GPU on a saved device.
             cases += list(product(('off', 'nvidia', 'dri'), ('unset',), ('modem',), ('absent',), [*networks, 'unknown'],
                                   ('no', 'yes'), ('absent',), ['temporary', *boots], ('default',)))
@@ -90,7 +96,7 @@ class VideoRuntime(unittest.TestCase):
                 mode, opt, lib, driver, net, preload, sdk, state, playback = row
                 expected = []
                 fresh = state in ('temporary', 'avd-v1:yes:0:0:0')
-                compatible = (mode == 'nvidia' and sdk == 'tested' and fresh
+                compatible = (mode == 'nvidia' and sdk in ('tested', 'current') and fresh
                               and lib == 'lib' and driver == 'driver' and preload == 'no'
                               and playback == 'nvdec-gles' and opt in ('unset', '1'))
                 if compatible:
@@ -100,7 +106,7 @@ class VideoRuntime(unittest.TestCase):
                     shims.append(f'{lib}/modem-loopback.so')
                 if mode == 'nvidia' and (opt == '1' or compatible) and lib in ('lib', 'parser') and driver == 'driver':
                     expected.append(f'LD_LIBRARY_PATH={lib}:/existing')
-                    if lib == 'lib' and preload == 'no' and sdk == 'tested' and fresh:
+                    if lib == 'lib' and preload == 'no' and (sdk == 'tested' or compatible) and fresh:
                         shims.append('lib/x11-threads.so')
                 if shims:
                     expected.append('LD_PRELOAD=' + ':'.join(shims))

@@ -45,6 +45,6 @@ Verify every new digest on an isolated Linux/KVM node. The emulator's ADB servic
 
 An external registry image can run temporary sessions. Saving a disk requires the active built-in registry with an image pinned as `<registry>/rdf-emulator@sha256:…`, a compatible agent and no container environment overrides in the profile. The built-in registry grants publishing rights to the farm builder. A user's API token cannot authorize `docker push`.
 
-Configure graphics acceleration on the node. For VP9, use an NVIDIA node and Android Emulator 37.2.12 with that revision in `emulator/source.properties`. A temporary profile with `VP9_PLAYBACK=nvdec-gles` selects NVDEC and OpenGL ES on a fresh cold boot with snapshots off. This disables Vulkan. Configure NVENC screen encoding separately on the agent. The default stream uses scrcpy.
+Configure graphics acceleration on the node. For VP9, use an NVIDIA node with Android Emulator 37.2.12 or 37.3.10. Check the installed revision in `emulator/source.properties`. A temporary profile with `VP9_PLAYBACK=nvdec-gles` selects NVDEC and OpenGL ES on a fresh cold boot with snapshots off. This disables Vulkan. Configure NVENC screen encoding separately on the agent. The default stream uses scrcpy.
 
 [Image Kit guide](https://github.com/kavabunga6/remote-device-farm/blob/main/docs/en/guides/image-kit.md) · [NVIDIA setup](https://github.com/kavabunga6/remote-device-farm/blob/main/docs/en/guides/nvenc.md)

@@ -64,7 +64,9 @@ For a third-party image with a different launcher, consider [deriving from a com
 
 ### Compatibility checks
 
-**The Android API level and emulator version describe different components.** API 36.1 identifies the guest system. The `nvdec-gles` launcher reads the Android Emulator software version from `/opt/android/emulator/source.properties`. Automatic activation is permitted for **37.2.12**. A new build of the same API can fetch a different emulator version. Record the verified image digest before upgrading.
+**The Android API level and emulator version describe different components.** API 36.1 identifies the guest system. A new build of the same API can fetch a different emulator version. Record the verified image digest before upgrading.
+
+In new images, the launcher allows `nvdec-gles` only with Android Emulator **37.2.12** or **37.3.10**. It reads the version from `/opt/android/emulator/source.properties`. If your 37.3.10 image still uses the older launcher, rebuild it with the updated Image Kit. Changing the profile cannot update the launcher inside the image.
 
 Pull the image from a trusted source onto a Linux builder. Set `IMAGE` to its complete reference including `@sha256:…`. This command runs only a shell, with no network, GPU or session disks.
 
@@ -73,13 +75,13 @@ docker run --rm --pull=never --network none --read-only --cap-drop=ALL \
   --security-opt=no-new-privileges -e NVIDIA_VISIBLE_DEVICES=void \
   --entrypoint /bin/sh "${IMAGE:?Set IMAGE to a trusted image reference pinned by digest}" -ec '
   grep "^Pkg[.]Revision" /opt/android/emulator/source.properties
-  grep -Eq "^Pkg[.]Revision[[:space:]]*=[[:space:]]*37[.]2[.]12[[:space:]]*$" /opt/android/emulator/source.properties
+  grep -Eq "^Pkg[.]Revision[[:space:]]*=[[:space:]]*37\.(2[.]12|3[.]10)[[:space:]]*$" /opt/android/emulator/source.properties
   test -x /usr/local/bin/rdf-emulator
   test -r /usr/local/lib/rdf-video.sh
   for lib in libnvcuvid.so x11-threads.so modem-loopback.so; do
     test -s "/usr/local/lib/rdf-vp9/$lib"
   done
-  echo "Android Emulator 37.2.12 and VP9 adapter files found"
+  echo "Eligible Android Emulator version and VP9 adapter files found"
 '
 ```
 

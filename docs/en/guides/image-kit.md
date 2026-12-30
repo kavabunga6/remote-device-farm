@@ -28,7 +28,7 @@ The system disk can also be `system.img.qcow2`. A source may contain several And
 - The result uses the farm's launcher and environment. It leaves out the vendor's entry point, home directory and services. If your application relies on those, review the [custom launcher contract](../emulator-images.md) or [extend a farm image](nvenc.md#custom-images-and-hardware-decoding).
 - Some Android 12 builds (API 31) also need the original platform SELinux policy in CIL format for the ramdisk. The general importer does not extract it. For supported builds, use the [HQarroum adapter](../../../deploy/hqarroum-emulator/README.md). Keep a profile disabled if ADB verification fails.
 - This recipe requires the SDK layout above. Physical devices, partition dumps, ISO files and existing user AVDs need a different workflow.
-- For VP9 on NVIDIA, check that the original `emulator/source.properties` reports `Pkg.Revision=37.2.12`. Missing metadata or a different version prevents automatic activation of `nvdec-gles`.
+- For VP9 on NVIDIA, check `Pkg.Revision` in the original `emulator/source.properties` file. The updated Image Kit accepts `37.2.12` and `37.3.10`. Missing metadata or a different version prevents activation of `nvdec-gles`.
 
 ## 2. Build the kit once
 
@@ -108,7 +108,7 @@ python3 -B deploy/emulator/verify-runtime.py \
 | --- | --- | --- |
 | Software rendering | Leave GPU acceleration off | Confirm the device starts with SwiftShader |
 | Hardware rendering | Turn on **GPU acceleration** on a compatible NVIDIA or DRI node | Check the selected mode and startup log |
-| Decode VP9 inside Android | Use NVIDIA, Android Emulator 37.2.12 and `VP9_PLAYBACK=nvdec-gles` in a dedicated test profile | Start fresh with Quick Boot and snapshots off. Check the player's codec and the `dec` counter. This mode disables Vulkan |
+| Decode VP9 inside Android | Use NVIDIA with Android Emulator 37.2.12 or 37.3.10 and set `VP9_PLAYBACK=nvdec-gles` in a dedicated test profile | Start fresh with Quick Boot and snapshots off. Check the player's codec and the `dec` counter. This mode disables Vulkan |
 | Stream with scrcpy | Leave the agent defaults in place | Check the label above the screen and observe motion |
 | Encode the screen stream with NVENC | Configure both agent components on the node per the [NVENC setup guide](nvenc.md#installation) | Check the mode above the screen and the `enc` counter during motion |
 

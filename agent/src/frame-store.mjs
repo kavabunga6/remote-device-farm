@@ -1,9 +1,12 @@
 import { constants } from 'node:fs';
 import * as fs from 'node:fs/promises';
+import { posix } from 'node:path';
 import { diagnostic } from './diagnostics.mjs';
 
 const ROOT = '/run/rdf-frames';
-const TARGET = '/rdf-frame';
+// Emulator 37.3.10 restricts file-backed screenshots to selected directories.
+// Only the session's file is mounted here. The pool stays outside the guest.
+const TARGET = '/tmp/rdf-frame';
 const LABEL = 'remote-device-farm.frames';
 const TMPFS_MAGIC = 0x01021994;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -80,10 +83,16 @@ export class FrameStore {
     this.files = files;
   }
 
-  async prepare(sessionId, ioId, signal) {
+  async prepare(sessionId, ioId, signal, tmpfs = {}) {
     const name = frameName(sessionId);
     if (!name) return null;
     signal?.throwIfAborted();
+    // A profile may already use this path as a directory. Keep its mount
+    // and use scrcpy instead of trying to mount a file over it.
+    for (const path of Object.keys(tmpfs)) {
+      const target = posix.normalize(path);
+      if (target === TARGET || target.startsWith(TARGET + '/')) return null;
+    }
     try {
       const options = deadline(signal);
       const pool = await poolName(this.docker, this.controlId, this.files, options);

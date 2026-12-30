@@ -175,9 +175,11 @@ void resolutionLimits() {
     }
     for (auto bound : {standard, full}) {
         auto request = screenshotRequest(bound);
-        assert(request.size() == 36 && request[4] == 31 && request[13] == 50 && request[14] == 21);
-        assert(request[15] == 8 && request[16] == 1 && request[17] == 18 && request[18] == 17);
-        assert(std::string(request.begin() + 19, request.end()) == "file:///rdf-frame");
+        constexpr std::string_view expected = "file:///tmp/rdf-frame";
+        assert(request.size() == 19 + expected.size() && request[4] == request.size() - 5);
+        assert(request[13] == 50 && request[14] == 4 + expected.size());
+        assert(request[15] == 8 && request[16] == 1 && request[17] == 18 && request[18] == expected.size());
+        assert(std::string(request.begin() + 19, request.end()) == expected);
         assert(bound.maxMessage() == 4096);
     }
     for (auto bounds : {standard, full}) {

@@ -18,7 +18,7 @@ Use this mode when testing VP9 playback in Chrome. For ordinary app testing you 
 
 ### Verify VP9 on NVIDIA
 
-If Chrome stops despite a full buffer, check the video codec. For VP9 in Android Emulator 37.2.12, the image includes [an adapter that matches frames to Android requests](../emulator-images.md#why-vp9-could-freeze). The emulator process loads the adapter. The node supplies the NVIDIA driver.
+If Chrome stops despite a full buffer, check the video codec. For VP9, the image includes [an adapter that matches frames to Android requests](../emulator-images.md#why-vp9-could-freeze). The updated launcher lets you enable it with Android Emulator 37.2.12 or 37.3.10. The node supplies the NVIDIA driver.
 
 1. Choose a [verified build with the adapter](../emulator-images.md#compatibility-checks). The Android API level and the version of the emulator program are separate.
 2. Create a test profile. In **Device profiles**, add `VP9_PLAYBACK` with the value `nvdec-gles` to the container environment variables. Keep the existing variables. A profile that sets this value supports temporary sessions only.
@@ -76,6 +76,8 @@ The file survives viewer reconnects and lasts until the container is removed. It
 ## Installation
 
 The NVENC Compose override configures both agent processes. The `agent` container gets `AGENT_EMULATOR_STREAM=nvenc` and the `rdf-nvenc` binary. The `agent-control` container gets `AGENT_NVENC_MMAP=1` and reserves a separate file for each eligible session.
+
+**When upgrading to Android Emulator 37.3.10**, rebuild and update `agent-control` and the NVENC version of `agent` together. The emulator rejects the old `/rdf-frame` path with `Rejected shared memory handle`, causing the agent to fall back to scrcpy. The updated `agent-control` mounts the session file at `/tmp/rdf-frame` inside the device container, and `rdf-nvenc` requests that same path. This change requires no files or configuration changes on the host. Check capture in a new session after upgrading.
 
 Build both components from the same trusted revision. You need Linux with NVIDIA Container Toolkit, available H.264 NVENC and CUDA, Docker Engine with [VolumeOptions.Subpath in API 1.45](https://docs.docker.com/reference/api/engine/version-history/), Compose with `!reset` support and an emulator with [ImageTransport.MMAP](https://github.com/google/android-emulator-webrtc/blob/master/proto/emulator_controller.proto). Check single-file mounts on your Docker version. If Docker cannot confirm isolation, the agent aborts that mount before any process starts in the container.
 
