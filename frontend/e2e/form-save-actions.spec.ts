@@ -124,7 +124,7 @@ test('profile save accepts normalized response and hidden account sections relea
 });
 
 test('retention policy uses same floating save and preserves native input validation', async ({ page }) => {
-  await page.setViewportSize({ width: 1000, height: 650 }); await fixture(page, { scale: 1.5 });
+  await page.setViewportSize({ width: 1024, height: 650 }); await fixture(page, { scale: 1.5 });
   let policy = { registryEnabled: true, registryKeep: 3, registryDays: 30, cacheEnabled: true, cacheDays: 30, cacheMaxGb: 0, intervalHours: 24 }, writes = 0;
   await page.route('**/api/admin/image-management/**', route => {
     const path = new URL(route.request().url()).pathname;

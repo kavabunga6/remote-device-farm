@@ -79,7 +79,7 @@ jobs:
 
   publish-wiki:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'kavabunga6/remote-device-farm'
-    needs: [wiki, docs-and-scripts, ci-packages, appium-dependencies, verify, media-transports]
+    needs: [wiki, docs-and-scripts, ci-packages, appium-dependencies, verify, browser-ui, media-transports]
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     concurrency:
@@ -281,11 +281,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y adb
           echo "RDF_STOCK_ADB=$(command -v adb)" >> "$GITHUB_ENV"
-      - name: Install full Chrome with H264 for UI tests
+      - name: Prepare Chrome for API integration tests
         if: matrix.component == 'frontend'
-        run: |
-          npx playwright install --with-deps chrome
-          sudo apt-get install -y ffmpeg
+        run: bash ../scripts/prepare-browser-tests.sh api
       - name: Install server dependencies for API integration tests
         if: matrix.component == 'frontend'
         run: npm --prefix ../server ci
@@ -373,16 +371,47 @@ jobs:
         env:
           PLAYWRIGHT_CHANNEL: chrome
         run: npm run e2e:api
-      - name: Run browser UI tests
-        env:
-          PLAYWRIGHT_CHANNEL: chrome
-        if: matrix.component == 'frontend'
-        run: npm run e2e
       - name: Retain frontend failure diagnostics
         if: failure() && matrix.component == 'frontend'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: frontend-test-traces-${{ github.run_attempt }}
+          path: frontend/test-results/
+          retention-days: 7
+
+  # Each runner owns a fresh Vite mock. Keep one worker per mock because tests
+  # modify users, devices and sessions in the server process.
+  browser-ui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7]
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      PLAYWRIGHT_CHANNEL: chrome
+      RDF_E2E_VIEWPORTS: desktop
+      SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - name: Prepare browser and tools for this shard
+        run: bash ../scripts/prepare-browser-tests.sh "$SHARD"
+      - name: Run browser UI tests
+        run: npm run e2e -- --shard="$SHARD"
+      - name: Retain browser failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: frontend-ui-traces-${{ matrix.shard }}-${{ github.run_attempt }}
           path: frontend/test-results/
           retention-days: 7
 
@@ -392,6 +421,7 @@ jobs:
     timeout-minutes: 25
     env:
       PLAYWRIGHT_CHANNEL: chrome
+      RDF_E2E_VIEWPORTS: desktop
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -403,12 +433,9 @@ jobs:
             frontend/package-lock.json
       - run: npm ci --prefix agent
       - run: npm ci --prefix frontend
-      - name: Install full Chrome and media libraries
+      - name: Prepare Chrome and media tools
         working-directory: frontend
-        run: |
-          npx playwright install --with-deps chrome
-          sudo apt-get install -y ffmpeg
-          for tool in ffmpeg ffprobe; do command -v "$tool"; done
+        run: bash ../scripts/prepare-browser-tests.sh media
       - name: Verify werift is installed
         working-directory: agent
         run: node --input-type=module -e "await import('werift')"

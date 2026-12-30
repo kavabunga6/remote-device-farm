@@ -100,6 +100,9 @@ test('administrator changes the farm default and the profile can explicitly over
   await page.route('**/api/admin/profiles/device-qa', route => { patch = route.request().postDataJSON(); return route.fulfill({ json: { profile: { ...profiles[0], ...patch } } }); });
   await editor.getByRole('button', { name: 'Сохранить', exact: true }).click();
   await expect.poll(() => patch?.allowLaunchOverrides).toBe(false);
+  // Saving triggers a background /api/me refresh. Let route.fetch() finish
+  // reading its response before Playwright disposes the request context.
+  await page.unrouteAll({ behavior: 'wait' });
 });
 
 for (const [width, height, theme, scale] of [

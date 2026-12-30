@@ -139,6 +139,8 @@ The `e2e:api` suite runs Vite and the server with the real routes, authenticatio
 
 Both processes listen on `127.0.0.1`. The UI uses port `5192` by default. If another process already owns it, set `API_UI_PORT` to a free port. The suite always starts its own server. Use `npm --prefix frontend run e2e` to test against the demo API.
 
+In GitHub Actions, the `browser-ui` jobs split the desktop suite by file. Each job runs its own server and a single Playwright worker because the tests modify data in the demo API. To reproduce the third of seven shards locally, check out the same revision, set the environment variable `PLAYWRIGHT_CHANNEL=chrome` and run `npm --prefix frontend run e2e -- --shard=3/7`. The `verify (frontend)` job runs `e2e:api` once.
+
 The capture tests require Chrome and the `ffmpeg` and `ffprobe` commands on `PATH`. They check pixels in the downloaded PNG and WebM files. Set `CAPTURE_CPU_THROTTLE=4` to simulate a fourfold CPU slowdown during recording.
 
 See [verification coverage](verification.md) for the separate checks that require a real agent, a live device, PostgreSQL under load or an external OIDC or LDAP provider.
