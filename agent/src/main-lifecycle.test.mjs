@@ -14,6 +14,7 @@ const connectionCode = source.slice(source.indexOf('function connect() {'), sour
 function fixture() {
   const sockets = [], intervals = new Set(), reconnects = [], hellos = [], graceTimers = new Set(), stopped = [], released = [], appiumClosed = [];
   const resent = [], welcomeTimers = new Set(), traceReleased = [], tunnelsClosed = [], recoveries = [];
+  const commandSignals = [];
   class FakeWebSocket extends EventEmitter {
     static OPEN = 1;
     constructor() { super(); this.readyState = 0; sockets.push(this); }
@@ -21,7 +22,8 @@ function fixture() {
     close() { this.readyState = 3; this.emit('close'); }
   }
   const context = vm.createContext({
-    diagnostic, relayMedia: new Map(), VIDEO_PROTOCOL: 'rdf.video.v1',
+    AbortController, diagnostic, relayMedia: new Map(), VIDEO_PROTOCOL: 'rdf.video.v1',
+    handleCommand: (_, signal) => commandSignals.push(signal),
     WebSocket: FakeWebSocket, config: { brokerUrl: 'ws://unused', token: 'unused', agentId: 'test' },
     console: { log() {}, warn() {} }, resendAlerts() { resent.push(true); }, watchBrokerSocket() {},
     announce: () => new Promise(resolve => hellos.push(resolve)),
@@ -36,10 +38,30 @@ function fixture() {
   });
   vm.runInContext('let socket, heartbeatTimer, streamDisconnectTimer; let reconnectDelayMs = 1000; let closing = false;\n' + connectionCode, context);
   return { sockets, intervals, resent, welcomeTimers, reconnects, hellos, graceTimers, stopped, released, appiumClosed, traceReleased, tunnelsClosed, recoveries, connect: () => vm.runInContext('connect()', context),
-    shutdown: () => vm.runInContext('shutdown()', context) };
+    commandSignals, shutdown: () => vm.runInContext('shutdown()', context) };
 }
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
+
+test('cache commands are cancelled only by the broker connection that received them', () => {
+  const broker = fixture();
+  const command = JSON.stringify({ type: 'command', action: 'image-cache-remove' });
+  broker.connect();
+  for (let i = 0; i < 4; i++) {
+    const socket = broker.sockets[i];
+    socket.open();
+    socket.emit('message', command);
+    assert.equal(broker.commandSignals.length, i, 'ignore commands before welcome');
+    socket.emit('message', JSON.stringify({ type: 'welcome', hostId: 'test' }));
+    socket.emit('message', command);
+    assert.equal(broker.commandSignals.length, i + 1);
+    assert.equal(broker.commandSignals[i].aborted, false);
+    assert.ok(broker.commandSignals.slice(0, i).every(signal => signal.aborted));
+    socket.close();
+    assert.equal(broker.commandSignals[i].aborted, true);
+    if (i < 3) broker.reconnects.shift()();
+  }
+});
 
 test('hello completing after disconnect cannot install a heartbeat interval', async () => {
   const broker = fixture();
