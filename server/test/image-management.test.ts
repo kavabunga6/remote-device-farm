@@ -1,3 +1,4 @@
+import { CACHE_CLEANUP_RPC_MS, CACHE_CLEANUP_TIMEOUT_MS, CACHE_LIST_RPC_MS } from '../../shared/image-cleanup-timeouts.mjs';
 import { cleanAgentMetrics } from '../src/agent-report.js';
 import { ImageBuildWorker } from '../src/image-build-worker.js';
 import assert from 'node:assert/strict';
@@ -427,6 +428,88 @@ test('cache deletion reaches only the selected node and preserves protected serv
   } finally { await f.close(); }
 });
 
+function cacheItems(ids: string[]) {
+  return ids.map(id => ({ id, tags: [], digests: [repo + '@' + id], sizeBytes: 2 * 1024 ** 4, package: null,
+    firstSeenAt: '2026-01-01T00:00:00Z', lastUsedAt: null, containers: [], blockers: [] }));
+}
+
+test('cache jobs checkpoint each reply and never replay uncertain commands', async () => {
+  const f = await fixture();
+  try {
+    const ids = [B, C];
+    const input = { scope: 'cache', action: 'delete', hostId: 'node', ids };
+    const replies = [
+      { removed: [], failed: [C] }, { removed: [], failed: [] }, { removed: [C, C], failed: [] },
+      { removed: [C], failed: [C] }, { removed: [A], failed: [] }, {}, null, { removed: [C], failed: [] },
+    ];
+    const sent: string[] = [];
+    let index = 0;
+    Object.assign(f.hub, { command: async (_host: string, _session: string, action: string, params: any, timeout: number) => {
+      if (action === 'image-cache') {
+        assert.equal(timeout, CACHE_LIST_RPC_MS);
+        return { items: cacheItems(ids) };
+      }
+      assert.equal(action, 'image-cache-remove');
+      assert.equal(params.ids.length, 1);
+      const [id] = params.ids;
+      assert.ok(params.timeoutMs > 0 && params.timeoutMs <= CACHE_CLEANUP_TIMEOUT_MS);
+      assert.equal(timeout - params.timeoutMs, CACHE_CLEANUP_RPC_MS - CACHE_CLEANUP_TIMEOUT_MS);
+      sent.push(id);
+      if (id === B) return { removed: [B], failed: [] };
+      const reply = replies[index];
+      if (!reply) throw new Error('connection lost');
+      return reply;
+    } });
+    for (; index < replies.length; index++) {
+      const plan = await f.manager.preview(input);
+      const { id } = await f.manager.enqueue({ ...input, token: plan.token }, null);
+      await f.manager.poll();
+      await f.manager.poll();
+      const tracked = (await f.manager.jobs()).find(row => row.id === id);
+      const success = index === replies.length - 1;
+      assert.equal(tracked.state, success ? 'done' : 'failed');
+      assert.equal(tracked.errorCode, index === 0 ? 'partial' : success ? null : 'cleanup_failed');
+      assert.deepEqual(tracked.result, { removed: success ? ids : [B], failed: index === 0 ? [C] : [] });
+      assert.deepEqual(sent.splice(0), ids);
+    }
+  } finally { await f.close(); }
+});
+
+test('slow cache removal leaves the farm available and rechecks profiles added mid-batch', async () => {
+  const f = await fixture();
+  const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  try {
+    const ids = [B, C], sent: string[] = [];
+    Object.assign(f.hub, { command: async (_host: string, _session: string, action: string, params: any) => {
+      if (action === 'emulator-jobs') return { jobs: [] };
+      if (action === 'image-cache') return { items: cacheItems(ids) };
+      sent.push(...params.ids);
+      entered.resolve();
+      await finish.promise;
+      return { removed: params.ids, failed: [] };
+    } });
+    const input = { scope: 'cache', action: 'delete', hostId: 'node', ids };
+    const registry = { scope: 'registry', action: 'gc' };
+    const gc = await f.manager.preview(registry);
+    const plan = await f.manager.preview(input);
+    const { id } = await f.manager.enqueue({ ...input, token: plan.token }, null);
+    await Promise.race([entered.promise, f.manager.poll()]);
+    assert.deepEqual(sent, [B]);
+    await assert.rejects(f.manager.enqueue({ ...registry, token: gc.token }, null),
+      (error: unknown) => error instanceof ApiError && error.code === 'busy');
+    await f.profile('new-protection', repo + '@' + C);
+    finish.resolve();
+    await f.manager.poll();
+    const [tracked] = await f.manager.jobs();
+    assert.equal(tracked.id, id);
+    assert.deepEqual(tracked.result, { removed: [B], failed: [C] });
+    assert.equal(tracked.errorCode, 'partial');
+    assert.deepEqual(sent, [B]);
+    await f.manager.enqueue({ ...registry, token: gc.token }, null);
+    await f.manager.poll();
+    assert.equal(f.submissions.length, 1);
+  } finally { finish.resolve(); await f.manager.stop(); await f.close(); }
+});
 
 test('immutable references through an old registry hostname remain associated and cannot bypass removal', async () => {
   const f = await fixture(); try {

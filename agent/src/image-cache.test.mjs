@@ -199,16 +199,17 @@ test('cancel returns promptly but a pending Docker delete still excludes builds 
   };
   const pending = control.removeCachedImages([id], [], abort.signal);
   const options = await entered.promise;
+  const settled = control.cacheCleanup.done;
   abort.abort(new Error('cancelled'));
   await assert.rejects(pending, /cancelled/);
   try {
     assert.equal(options.signal, undefined);
-    assert.ok(options.timeoutMs > 0 && options.timeoutMs <= 10000);
+    assert.ok(options.timeoutMs > 23 * 60 * 60_000 && options.timeoutMs <= 24 * 60 * 60_000);
     await assert.rejects(control.prewarmImage('unset', null), /image_cache_busy/);
     await assert.rejects(control.handle({ op: 'emulatorBuild' }), /image_cache_busy/);
     await assert.rejects(control.removeCachedImages([id], []), /image_cache_busy/);
   } finally { release.resolve(); }
-  await control.startQueue;
+  await settled;
   assert.equal(deletes, 1);
   assert.equal(control.cacheCleanup, false);
 });

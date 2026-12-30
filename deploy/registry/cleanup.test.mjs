@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { runCleanup } from './cleanup.mjs';
+import { EventEmitter } from 'node:events';
+import { runCleanup, runGc } from './cleanup.mjs';
 const digest = 'sha256:' + 'a'.repeat(64);
 function fixture(fail = false) {
   const calls = [], job = { digests: [digest], deleted: [] };
@@ -23,4 +24,28 @@ test('GC failure still restarts Distribution and preserves confirmed deletions',
 test('a shared registry or retained index rejects the job before any manifest deletion', async () => {
   const f = fixture(); f.args.inventory = async () => ({ repositories: ['rdf-emulator', 'other'], items: [{ digest, children: [] }] });
   await assert.rejects(runCleanup(f.args), /Shared registry/); assert.ok(!f.calls.includes('delete')); assert.ok(!f.calls.includes('stop'));
+});
+
+test('layer collection waits for large stores and bounds the child lifetime at one day', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const day = 24 * 60 * 60_000;
+  for (const elapsed of [30 * 60_000, day - 1, day]) {
+    const child = new EventEmitter(), signals = [];
+    child.kill = signal => { signals.push(signal); child.emit('exit', null, signal); };
+    const result = runGc((command, args) => {
+      assert.equal(command, 'registry');
+      assert.deepEqual(args, ['garbage-collect', '/etc/docker/registry/config.yml']);
+      return child;
+    });
+    t.mock.timers.tick(elapsed);
+    if (elapsed < day) {
+      child.emit('exit', 0);
+      await result;
+      t.mock.timers.tick(day);
+      assert.deepEqual(signals, []);
+    } else {
+      await assert.rejects(result, /GC failed/);
+      assert.deepEqual(signals, ['SIGKILL']);
+    }
+  }
 });

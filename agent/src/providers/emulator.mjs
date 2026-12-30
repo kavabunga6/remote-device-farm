@@ -118,8 +118,10 @@ export class EmulatorProvider extends DeviceProvider {
       'emulator-catalog': (params) => this.control.emulatorCatalog(params?.refresh === true, params?.proxy),
       'emulator-build': (params) => this.control.emulatorBuild(params?.packages, params?.target, params?.proxy),
       'emulator-cancel': (params) => this.control.emulatorCancel(params?.jobId),
-      'image-cache': params=>this.control.imageCache(params?.protectedRefs ?? []),
-      'image-cache-remove': params=>this.control.imageCacheRemove(params?.ids,params?.protectedRefs ?? []),
+      'image-cache': params => this.control.imageCache(params?.protectedRefs ?? []),
+      // Legacy brokers disconnect the request after one minute without closing the link.
+      'image-cache-remove': (params, { signal } = {}) => this.control.imageCacheRemove(params?.ids, params?.protectedRefs ?? [],
+        { signal, timeoutMs: params?.timeoutMs === undefined ? 50_000 : params.timeoutMs }),
       'image-prewarm': (params) => this.control.prewarmImage(params?.image, params?.auth ?? null),
       'emulator-jobs': (params) => this.control.emulatorJobs(params?.acknowledged ?? [], params?.jobId),
     };

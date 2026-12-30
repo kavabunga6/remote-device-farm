@@ -7,6 +7,31 @@ const {withRequestDeadline,RequestTimeoutError}=modules.find(module=>module.with
 const {createPollingTask}=modules.find(module=>module.createPollingTask);
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no});return {promise,resolve,reject};};
 
+test('only cache listing, preview and submission get the longer inventory deadline', async t => {
+  const built = await build({ entryPoints: ['src/image-management-api.ts'], bundle: true, write: false,
+    platform: 'node', format: 'esm', logLevel: 'silent' });
+  const { imageManagementApi: api } = await import('data:text/javascript;base64,' + Buffer.from(built.outputFiles[0].contents).toString('base64'));
+  const { CACHE_LIST_HTTP_MS } = await import('../shared/image-cleanup-timeouts.mjs');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', (_url, { signal }) => {
+    requests.push(signal);
+    return new Promise(() => {});
+  });
+  const plan = { scope: 'cache', hostId: 'node', action: 'delete' };
+  const registry = { scope: 'registry', action: 'gc' };
+  const calls = [api.cache('node'), api.preview(plan), api.enqueue(plan), api.jobs(), api.preview(registry), api.enqueue(registry)];
+  const failures = Promise.all(calls.map(call => assert.rejects(call, error => error.status === 408)));
+  await Promise.resolve();
+  t.mock.timers.tick(120_000);
+  assert.deepEqual(requests.map(signal => signal.aborted), [false, false, false, true, true, true]);
+  t.mock.timers.tick(CACHE_LIST_HTTP_MS - 120_001);
+  assert.ok(requests.slice(0, 3).every(signal => !signal.aborted));
+  t.mock.timers.tick(1);
+  await failures;
+  assert.ok(requests.every(signal => signal.aborted));
+});
+
 test('a stalled fetch or response body has a deadline even when its adapter ignores abort',async context=>{
  context.mock.timers.enable({apis:['setTimeout']});
  let signal;

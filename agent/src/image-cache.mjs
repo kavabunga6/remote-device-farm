@@ -1,6 +1,12 @@
+import { CACHE_CLEANUP_TIMEOUT_MS, CACHE_LIST_DOCKER_MS } from './generated/image-cleanup-timeouts.mjs';
 import { diagnostic } from './diagnostics.mjs';
 import { mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
+
+const CLEANUP_INVENTORY_MS = 15 * 60_000;
+const CACHE_IMAGES_PATH = '/images/json?all=false&filters=' + encodeURIComponent(JSON.stringify({
+  label: ['remote-device-farm.contract=emulator-v1'],
+}));
 const ID = /^sha256:[a-f0-9]{64}$/;
 const owned = image => image.Labels?.['remote-device-farm.contract'] === 'emulator-v1';
 
@@ -68,15 +74,17 @@ export class ImageCache {
       }
     } catch { this.usageError = true; console.error(diagnostic('image-cache.a38fac58e7')); }
   }
-  async list(protectedRefs = [], signal) {
+  async list(protectedRefs = [], signal, timeoutMs = CACHE_LIST_DOCKER_MS) {
     signal?.throwIfAborted();
     if (this.usageError) throw new Error('image_cache_tracking_failed');
     // A concurrent pull can add or touch an image while Docker is listing containers.
     // Prune only records still identical to those seen at the start of this request.
     const previous = new Map(Object.entries(this.usage));
-    const images = await this.docker.request('GET', '/images/json?all=false', undefined, { signal, timeoutMs: 10000 });
+    // Limit Docker's work on shared hosts. Recheck ownership locally and
+    // include *all* containers, including stopped ones owned by other services.
+    const images = await this.docker.request('GET', CACHE_IMAGES_PATH, undefined, { signal, timeoutMs });
     signal?.throwIfAborted();
-    const containers = await this.docker.request('GET', '/containers/json?all=true', undefined, { signal, timeoutMs: 10000 });
+    const containers = await this.docker.request('GET', '/containers/json?all=true', undefined, { signal, timeoutMs });
     signal?.throwIfAborted();
     if (this.usageError) throw new Error('image_cache_tracking_failed');
     const containersByImage = indexContainers(containers);
@@ -106,10 +114,10 @@ export class ImageCache {
     this.flush();
     return { items };
   }
-  async remove(ids, protectedRefs, signal) {
+  async remove(ids, protectedRefs, signal, expiresAt = performance.now() + CACHE_CLEANUP_TIMEOUT_MS) {
     signal?.throwIfAborted();
     if (!Array.isArray(ids) || !ids.length || ids.length > 100 || ids.some(id => !ID.test(id)) || new Set(ids).size !== ids.length) throw new Error(diagnostic('image-cache.0e64ed813d'));
-    const before = await this.list(protectedRefs, signal);
+    const before = await this.list(protectedRefs, signal, CLEANUP_INVENTORY_MS);
     const safe = new Set(before.items.filter(item => !item.blockers.length).map(item => item.id));
     if (ids.some(id => !safe.has(id))) throw new Error(diagnostic('image-cache.5e6d239db2'));
     const removed = [], failed = [];
@@ -118,23 +126,36 @@ export class ImageCache {
       // Recheck every image immediately before deletion. Docker is the final guard
       // against containers created by another local administrator.
       try {
-        const fresh = (await this.list(protectedRefs, signal)).items.find(item => item.id === id);
+        const fresh = (await this.list(protectedRefs, signal, CLEANUP_INVENTORY_MS)).items.find(item => item.id === id);
         if (!fresh || fresh.blockers.length) { failed.push(id); continue; }
         for (const ref of [...fresh.tags, ...fresh.digests, id]) {
           signal?.throwIfAborted();
           try {
             // Cancelling HTTP cannot undo an issued DELETE. Wait for its bounded
             // reply before allowing another pull, and never issue the next one after abort.
-            await this.docker.request('DELETE', '/images/' + encodeURIComponent(ref) + '?force=false&noprune=true', undefined, { timeoutMs: 10000 });
+            const timeoutMs = Math.ceil(expiresAt - performance.now());
+            if (timeoutMs <= 0) throw new Error('image_cache_timeout');
+            await this.docker.request('DELETE', '/images/' + encodeURIComponent(ref) + '?force=false&noprune=true', undefined, { timeoutMs });
           } catch (error) {
-            if (!/^No such image(?::|$)|^Docker API HTTP 404$/i.test(error.message)) throw error;
+            if (error.statusCode !== 404 && !/^No such image(?::|$)|^Docker API HTTP 404$/i.test(error.message)) throw error;
+            // Removing the last tag may already have removed the image. A 404
+            // on its final ID needs a fresh inventory to confirm that outcome.
+            if (ref === id && (await this.list(protectedRefs, signal, CLEANUP_INVENTORY_MS)).items.some(item => item.id === id)) throw error;
           }
         }
         delete this.usage[id];
         this.dirty = true;
         this.flush();
         removed.push(id);
-      } catch { failed.push(id); }
+      } catch (error) {
+        // A conflict is local to this image. A transport failure leaves the
+        // outcome unknown, so stop without replaying or starting another DELETE.
+        if (error.statusCode !== 409 || signal?.aborted) {
+          failed.push(...ids.slice(index));
+          break;
+        }
+        failed.push(id);
+      }
     }
     return { removed, failed };
   }

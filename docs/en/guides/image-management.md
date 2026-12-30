@@ -19,6 +19,8 @@ Here you can see every version of `rdf-emulator`, including untagged ones. Each 
 
 During maintenance the farm pauses new sessions, publication and downloads. Running devices continue to work. The supervisor lets existing HTTP requests finish, deletes the selected manifests, stops Distribution, runs garbage collection and starts Distribution again. It avoids `--delete-untagged` because profiles and indexes can depend on untagged versions.
 
+The registry allows up to 24 hours for garbage collection. Schedule a maintenance window if the registry holds terabytes of layers. You can close the panel and check **Cleanup history** later.
+
 The farm recognizes references pinned by digest in `rdf-emulator` even when they use an old registry address or a mirror. Renaming a server preserves both protections and links to profiles.
 
 ### Recover a removed build
@@ -43,6 +45,10 @@ Under **Usage**, expand the reasons for protection. Resolve each relevant depend
 - **Linked profile.** Check the references in the row. Even a disabled profile can keep an image. Move that profile to a different version or delete the profile if it is obsolete.
 - **Saved device.** A stopped session may still need the exact build. Preserve the data first. Only the owner can delete the device under **My sessions**.
 - **Session, queue entry, transfer, build or container.** Finish the relevant operation and wait for normal cleanup. Removing a local copy affects only the node. Removing a publication affects the registry.
+
+The farm allows up to 24 hours to remove the selected copies from a node. Before each removal, the server checks whether any profiles or sessions now depend on the image. While Docker removes an image, the node rejects new launches. Other nodes remain available. Wait for cache cleanup to finish before starting registry maintenance.
+
+The server saves the result for each processed image. If the connection drops, Docker may finish a deletion already in progress. The agent stops sending further requests. Refresh **Node caches** before confirming another cleanup and select only the remaining copies.
 
 The agent records usage times in `cache-usage.json` in the existing build state volume. For images pulled before an upgrade, the first detection after that upgrade starts the timer. The Docker creation date is irrelevant here.
 

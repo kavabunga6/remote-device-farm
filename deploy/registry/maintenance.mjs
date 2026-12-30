@@ -1,4 +1,4 @@
-import { runCleanup } from './cleanup.mjs';
+import { runCleanup, runGc } from './cleanup.mjs';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
@@ -32,15 +32,6 @@ async function waitReady() {
     await delay(100);
   }
   throw new Error('Registry failed to restart');
-}
-function runGc() {
-  return new Promise((resolve, reject) => {
-    // Untagged published manifests are legitimate. Never pass --delete-untagged.
-    const child = spawn('registry', ['garbage-collect', '/etc/docker/registry/config.yml'], { stdio: ['ignore', 'inherit', 'inherit'] });
-    const timeout = setTimeout(() => child.kill('SIGKILL'), 30 * 60_000);
-    child.once('error', error => { clearTimeout(timeout); reject(error); });
-    child.once('exit', code => { clearTimeout(timeout); code === 0 ? resolve() : reject(new Error('GC failed')); });
-  });
 }
 async function clean() {
   maintenance = true;

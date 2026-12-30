@@ -4,8 +4,8 @@ import { diagnostic } from './diagnostics.mjs';
 // the ordinary periodic heartbeat continues to refresh that information.
 const STORAGE_NODE_ACTIONS = new Set(['virtual-device-status', 'virtual-device-usage', 'virtual-device-delete', 'emulator-catalog-status', 'emulator-catalog', 'emulator-build', 'emulator-cancel', 'emulator-jobs', 'image-prewarm', 'image-cache','image-cache-remove']);
 
-export async function dispatchNodeAction(action, params, { registry, announce }) {
-  const result = await registry.nodeAction(action, params);
+export async function dispatchNodeAction(action, params, { registry, announce, signal }) {
+  const result = await registry.nodeAction(action, params, { signal });
   if (!STORAGE_NODE_ACTIONS.has(action)) await announce('heartbeat');
   return result;
 }

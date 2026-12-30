@@ -1,3 +1,6 @@
+import { CACHE_LIST_RPC_MS } from '../../shared/image-cleanup-timeouts.mjs';
+import { transaction } from './db.js';
+import { removeCacheBatch } from './image-cache-cleanup.js';
 import { activeImageBuilds, imageJobHosts } from './image-job-hosts.js';
 import { rollbackImage, readRollbacks } from './image-rollback.js';
 import { randomUUID } from 'node:crypto';
@@ -17,6 +20,7 @@ export type { CacheImage } from './image-inventory.js';
 type Job = { id: string; scope: 'registry' | 'cache'; host_id: string | null; actor_id: string | null; automatic: boolean; state: string; stage: string; payload: Plan; result: unknown; error_code: string | null };
 export type Plan = { scope: 'registry' | 'cache'; action: 'delete' | 'retention' | 'gc'; hostId?: string; digests?: string[]; ids?: string[]; removeProfiles?: boolean; token: string; items: Array<ManagedImage | CacheImage>; blocked: boolean };
 const fail = (code: string, status = 409) => new ApiError(status, code, uiMessage('images.error.' + code));
+
 export class ImageManagement {
   private flight: Promise<void> | null = null; private timer?: ReturnType<typeof setTimeout>; private stopped = true;
   private navigationSnapshot?: { source: string; value?: number; at: number };
@@ -102,7 +106,7 @@ export class ImageManagement {
     const host = (await db.query('SELECT id,coalesce(display_name,name) AS name FROM hosts WHERE id=$1 AND removed_at IS NULL', [hostId])).rows[0];
     if (!host) throw fail('not_found', 404); if (!this.hub.hasAgent(hostId)) throw fail('offline');
     const refs = await this.uses(db);
-    const reply = await this.hub.command(hostId, hostId, 'image-cache', { protectedRefs: [...new Set(refs.map(ref => ref.image))] }, 60000).catch(() => null);
+    const reply = await this.hub.command(hostId, hostId, 'image-cache', { protectedRefs: [...new Set(refs.map(ref => ref.image))] }, CACHE_LIST_RPC_MS).catch(() => null);
     if (!Array.isArray(reply?.items) || reply.items.length > 10000) throw fail('unavailable', 503);
     const items = reply.items as CacheImage[];
     if (items.some(item => !validDigest(item.id) || !Number.isSafeInteger(item.sizeBytes) || item.sizeBytes < 0
@@ -174,7 +178,15 @@ export class ImageManagement {
     if (plan.action !== 'gc' && !(plan.digests?.length || plan.ids?.length)) throw fail('empty');
     const id = randomUUID();
     try {
-      await this.pool.query('INSERT INTO image_cleanup_jobs(id,scope,host_id,actor_id,automatic,payload) VALUES($1,$2,$3,$4,$5,$6)', [id, plan.scope, plan.hostId ?? null, actorId, automatic, JSON.stringify(plan)]);
+      await transaction(this.pool, async client => {
+        // A queued registry job blocks launches farm-wide. Serialize admission
+        // only for these short inserts, never for the duration of a deletion.
+        await client.query('SELECT id FROM image_cleanup_policy WHERE id FOR UPDATE');
+        if (plan.scope === 'registry' && (await client.query(
+          "SELECT 1 FROM image_cleanup_jobs WHERE scope='cache' AND state IN ('queued','running') LIMIT 1")).rowCount) throw fail('busy');
+        await client.query('INSERT INTO image_cleanup_jobs(id,scope,host_id,actor_id,automatic,payload) VALUES($1,$2,$3,$4,$5,$6)',
+          [id, plan.scope, plan.hostId ?? null, actorId, automatic, JSON.stringify(plan)]);
+      });
     } catch (error) { if ((error as { code?: string }).code === '23505') throw fail('busy'); throw error; }
     await recordAuditEvent(this.pool, { action: 'images.cleanup_requested', actor: actorId ? { id: actorId } as any : null, targetType: 'image_cleanup', targetId: id }).catch(() => { });
     await recordServiceLog(this.pool, { service: 'server', severity: 'info', code: 'image_cleanup.requested', hostId: plan.hostId, message: JSON.stringify({ jobId: id, scope: plan.scope, action: plan.action }) }).catch(() => { });
@@ -188,7 +200,7 @@ export class ImageManagement {
       const acquired = (await client.query('SELECT pg_try_advisory_lock(649736219) AS acquired')).rows[0]?.acquired;
       if (!acquired) return;
       try {
-        const job = (await client.query<Job>("SELECT * FROM image_cleanup_jobs WHERE state IN ('queued','running') ORDER BY created_at LIMIT 1")).rows[0];
+        const job = (await client.query<Job>("SELECT * FROM image_cleanup_jobs WHERE state IN ('queued','running') ORDER BY (scope='registry') DESC, created_at LIMIT 1")).rows[0];
         if (job) await this.execute(client, job); else await this.schedule();
       } finally { await client.query('SELECT pg_advisory_unlock(649736219)'); }
     } finally { client.release(); }
@@ -222,12 +234,14 @@ export class ImageManagement {
           await this.registry.submit(job.id, plan.digests ?? []);
           await this.log(job, 'submitted');
         } else {
-          const refs = await this.uses(client);
           await client.query("UPDATE image_cleanup_jobs SET state='running',stage='deleting',updated_at=now() WHERE id=$1", [job.id]);
-          const result = await this.hub.command(job.host_id!, job.host_id!, 'image-cache-remove', { ids: plan.ids, protectedRefs: [...new Set(refs.map(ref => ref.image))] }, 60000);
-          await client.query("UPDATE image_cleanup_jobs SET state=$2,stage='done',result=$3,error_code=$4,updated_at=now() WHERE id=$1", [job.id, Array.isArray(result.failed) && result.failed.length ? 'failed' : 'done', JSON.stringify(result), Array.isArray(result.failed) && result.failed.length ? 'partial' : null]);
-          await recordAuditEvent(this.pool, { action: Array.isArray(result.failed) && result.failed.length ? 'images.cleanup_failed' : 'images.cleanup_done', actor: null, targetType: 'image_cleanup', targetId: job.id }).catch(() => { });
-          await this.log(job, Array.isArray(result.failed) && result.failed.length ? 'failed' : 'done', Array.isArray(result.failed) && result.failed.length ? 'partial' : undefined);
+          const result = await removeCacheBatch(client, this.hub, job.id, job.host_id!, plan.items as CacheImage[], () => this.uses(client));
+          const state = result.failed.length ? 'failed' : 'done';
+          const error = result.failed.length ? 'partial' : undefined;
+          await client.query("UPDATE image_cleanup_jobs SET state=$2,stage='done',result=$3,error_code=$4,updated_at=now() WHERE id=$1",
+            [job.id, state, JSON.stringify(result), error ?? null]);
+          await recordAuditEvent(this.pool, { action: 'images.cleanup_' + state, actor: null, targetType: 'image_cleanup', targetId: job.id }).catch(() => { });
+          await this.log(job, state, error);
         }
       } else if (job.scope === 'cache') {
         // Never replay destructive node commands after an uncertain disconnect.

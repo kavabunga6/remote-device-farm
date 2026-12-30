@@ -1,3 +1,4 @@
+import { CACHE_CLEANUP_IPC_MS, CACHE_CLEANUP_TIMEOUT_MS, CACHE_LIST_IPC_MS } from './generated/image-cleanup-timeouts.mjs';
 import { MAX_IMAGE_JOBS, validImageJobId } from './generated/image-build-state.mjs';
 import { validateOutboundProxy } from './outbound-proxy.mjs';
 import { diagnostic } from './diagnostics.mjs';
@@ -25,8 +26,15 @@ const STOP_TIMEOUT_MS = 140_000;
 // the read-back of the AVD and console indexes after a slow RAM write.
 const snapshotTimeoutMs = action => action === 'save' ? 130_000 : 55_000;
 
-function controlTimeoutMs({ op, params }) {
+function cacheIpcTimeout(timeoutMs = CACHE_CLEANUP_TIMEOUT_MS) {
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > CACHE_CLEANUP_TIMEOUT_MS) throw new Error('image_cache_timeout');
+  return timeoutMs + (CACHE_CLEANUP_IPC_MS - CACHE_CLEANUP_TIMEOUT_MS);
+}
+
+function controlTimeoutMs({ op, params, timeoutMs }) {
   switch (op) {
+    case 'imageCache': return CACHE_LIST_IPC_MS;
+    case 'imageCacheRemove': return cacheIpcTimeout(timeoutMs);
     case 'androidSnapshots': return snapshotTimeoutMs(params.action);
     case 'prewarmImage': return 30 * 60_000;
     case 'emulatorCatalog': return 15 * 60_000;
@@ -58,7 +66,7 @@ export function validateControlRequest(request) {
     throw new Error(diagnostic('control-ipc.6b12683987'));
   }
   const fields = {
-    imageCache: ['op','protectedRefs'], imageCacheRemove:['op','ids','protectedRefs'],
+    imageCache: ['op','protectedRefs'], imageCacheRemove: ['op', 'ids', 'protectedRefs', 'timeoutMs'],
     virtualDeviceStatus: ['op'], virtualDeviceUsage: ['op', 'virtualDevice'], virtualDeviceDelete: ['op', 'virtualDevice', 'confirmId'],
     hostInfo: ['op'], recover: ['op'], verifyRecovery: ['op', 'sessionId', 'containerId'], inventory: ['op', 'sessionId'],
     start: ['op', 'sessionId', 'profile', 'adbPublicKey'],
@@ -72,8 +80,12 @@ export function validateControlRequest(request) {
     prewarmImage: ['op', 'image', 'auth'],
     emulatorCatalogStatus: ['op'], emulatorCatalog: ['op', 'refresh', 'proxy'], emulatorBuild: ['op', 'packages', 'target', 'proxy'], emulatorJobs: ['op', 'acknowledged', 'jobId'], emulatorCancel: ['op', 'jobId'],
   }[request.op];
-  if (Object.keys(request).some((key) => !fields.includes(key)) ||
-      fields.some((key) => key !== 'acknowledged' && key !== 'proxy' && key !== 'captureDiagnostics' && !(request.op === 'inventory' && key === 'sessionId') && !(request.op === 'emulatorJobs' && key === 'jobId') && !Object.hasOwn(request, key))) {
+  const optional = key => ['acknowledged', 'proxy', 'captureDiagnostics'].includes(key)
+    || (request.op === 'inventory' && key === 'sessionId')
+    || (request.op === 'emulatorJobs' && key === 'jobId')
+    || (request.op === 'imageCacheRemove' && key === 'timeoutMs');
+  if (Object.keys(request).some(key => !fields.includes(key)) ||
+      fields.some(key => !optional(key) && !Object.hasOwn(request, key))) {
     throw new Error(diagnostic('control-ipc.6c51bf0621'));
   }
   if (['verifyRecovery', 'androidSnapshots'].includes(request.op) && (typeof request.containerId !== 'string' || !/^[a-f0-9]{64}$/.test(request.containerId))) {
@@ -87,6 +99,7 @@ export function validateControlRequest(request) {
   if (['imageCache','imageCacheRemove'].includes(request.op)) {
     if(!Array.isArray(request.protectedRefs) || request.protectedRefs.length>1000 || request.protectedRefs.some(ref=>typeof ref!=='string'||ref.length>512))throw new Error(diagnostic('control-ipc.45e450463f'));
     if(request.op==='imageCacheRemove' && (!Array.isArray(request.ids)||!request.ids.length||request.ids.length>100||request.ids.some(id=>typeof id!=='string'||!/^sha256:[a-f0-9]{64}$/.test(id))))throw new Error(diagnostic('control-ipc.c252c9352e'));
+    if (request.op === 'imageCacheRemove') cacheIpcTimeout(request.timeoutMs);
   }
   if (request.op === 'virtualDeviceUsage') validateVirtualDevice(request.virtualDevice);
   if (request.op === 'virtualDeviceDelete') validateDiskDeletion(request);
@@ -199,8 +212,10 @@ export class ControlClient {
     });
   }
 
-  imageCache(protectedRefs) { return this.request('imageCache',{protectedRefs},60000); }
-  imageCacheRemove(ids,protectedRefs) { return this.request('imageCacheRemove',{ids,protectedRefs},60000); }
+  imageCache(protectedRefs) { return this.request('imageCache', { protectedRefs }, CACHE_LIST_IPC_MS); }
+  imageCacheRemove(ids, protectedRefs, { signal, timeoutMs } = {}) {
+    return this.request('imageCacheRemove', { ids, protectedRefs, timeoutMs }, cacheIpcTimeout(timeoutMs), { signal });
+  }
   virtualDeviceStatus() { return this.request('virtualDeviceStatus'); }
   virtualDeviceUsage(virtualDevice) { return this.request('virtualDeviceUsage', { virtualDevice }, 17_000); }
   virtualDeviceDelete(virtualDevice, confirmId) { return this.request('virtualDeviceDelete', { virtualDevice, confirmId }, 55_000); }

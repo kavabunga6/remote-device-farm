@@ -1,3 +1,4 @@
+import { CACHE_LIST_HTTP_MS } from '../../shared/image-cleanup-timeouts.mjs';
 import { apiRequest } from './api';
 export interface ImageUse { kind: string; id: string; name: string; image: string }
 export interface ManagedImage { rollback?: { digest: string; builtAt: string; token: string; profiles: string[] }; digest?: string; id?: string; tags: string[]; digests?: string[]; package: string | null; sizeBytes: number; createdAt?: string | null; firstSeenAt?: string; lastUsedAt?: string | null; uses: ImageUse[]; blockers: string[]; known?: boolean }
@@ -12,10 +13,14 @@ export const imageManagementApi = {
     method: 'POST', body: JSON.stringify({ digest, token }), timeoutMs: 40_000,
   }),
   registry: (signal?: AbortSignal) => apiRequest<RegistryInventory>(base + '/registry', { signal }),
-  cache: (hostId: string, signal?: AbortSignal) => apiRequest<{ hostId: string; items: ManagedImage[] }>(base + '/cache/' + encodeURIComponent(hostId), { signal }),
+  cache: (hostId: string, signal?: AbortSignal) => apiRequest<{ hostId: string; items: ManagedImage[] }>(base + '/cache/' + encodeURIComponent(hostId), { signal, timeoutMs: CACHE_LIST_HTTP_MS }),
   policy: (signal?: AbortSignal) => apiRequest<{ policy: CleanupPolicy }>(base + '/policy', { signal }),
   jobs: (signal?: AbortSignal) => apiRequest<{ items: CleanupJob[] }>(base + '/jobs', { signal }),
   save: (policy: CleanupPolicy) => apiRequest<{ policy: CleanupPolicy }>(base + '/policy', { method: 'PUT', body: JSON.stringify(policy) }),
-  preview: (input: Record<string, unknown>) => apiRequest<{ plan: CleanupPlan }>(base + '/preview', { method: 'POST', body: requestBody(input) }),
-  enqueue: (plan: CleanupPlan) => apiRequest<{ id: string }>(base + '/jobs', { method: 'POST', body: requestBody(plan as unknown as Record<string, unknown>) }),
+  preview: (input: Record<string, unknown>) => apiRequest<{ plan: CleanupPlan }>(base + '/preview', {
+    method: 'POST', body: requestBody(input), timeoutMs: input.scope === 'cache' ? CACHE_LIST_HTTP_MS : undefined,
+  }),
+  enqueue: (plan: CleanupPlan) => apiRequest<{ id: string }>(base + '/jobs', {
+    method: 'POST', body: requestBody(plan as unknown as Record<string, unknown>), timeoutMs: plan.scope === 'cache' ? CACHE_LIST_HTTP_MS : undefined,
+  }),
 };

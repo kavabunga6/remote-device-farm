@@ -120,6 +120,7 @@ export class AgentControl {
       });
       case 'inventory': return this.inventory(request.sessionId, signal);
       case 'start': {
+        if (this.cacheCleanup) throw new Error('image_cache_busy');
         if (this.preparing.has(request.sessionId)) throw new Error(diagnostic('agent-control.60d7a872e9'));
         const controller = new AbortController();
         const combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
@@ -167,13 +168,13 @@ export class AgentControl {
       case 'prewarmImage': return this.prewarmImage(request.image, request.auth, { signal });
       case 'emulatorJobs': return request.jobId ? { jobs: this.images.jobList({ jobId: request.jobId }) } : this.images.acknowledge(request.acknowledged);
       case 'imageCache': return this.cache.list(request.protectedRefs, signal);
-      case 'imageCacheRemove': return this.removeCachedImages(request.ids, request.protectedRefs, signal);
+      case 'imageCacheRemove': return this.removeCachedImages(request.ids, request.protectedRefs, signal, request.timeoutMs);
       default: throw new Error(diagnostic('agent-control.6b12683987'));
     }
   }
 
-  removeCachedImages(ids, protectedRefs, signal) {
-    return removeCachedImages(this, ids, protectedRefs, signal);
+  removeCachedImages(ids, protectedRefs, signal, timeoutMs) {
+    return removeCachedImages(this, ids, protectedRefs, signal, timeoutMs);
   }
 
   prewarmImage(image, auth, options) {

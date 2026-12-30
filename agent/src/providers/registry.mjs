@@ -76,10 +76,10 @@ export class ProviderRegistry {
 
   // Several providers may implement the same node action (device-sanitize); each declines with `undefined`
   // when the request is not for it.
-  async nodeAction(action, params) {
+  async nodeAction(action, params, options) {
     for (const p of this.providers.values()) {
       if (!(action in p.nodeOps)) continue;
-      const result = await p.nodeOps[action](params);
+      const result = await p.nodeOps[action](params, options);
       if (result !== undefined) return result;
     }
     throw new Error(agentMessage('agent.66cfc47a68a2'));
