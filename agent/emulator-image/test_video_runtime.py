@@ -65,7 +65,7 @@ class VideoRuntime(unittest.TestCase):
             cases = [(*row, 'absent', 'temporary') for row in cases]
             revisions = {'tested': '37.2.12', 'current': '37.3.10', 'other': '37.2.120', 'old': '37.2.11',
                          'before': '37.3.9', 'after': '37.3.11', 'longer': '37.3.100', 'preview': '37.3.10-rc1',
-                         'wrong_minor': '37.2.10', 'wrong_patch': '37.3.12', 'invalid': '37x3x10'}
+                         'wrong_minor': '37.2.10', 'wrong_patch': '37.3.12', 'invalid_revision': '37x3x10'}
             for sdk, revision in revisions.items():
                 (root / sdk).mkdir()
                 (root / sdk / 'source.properties').write_bytes(f'Pkg.Revision={revision}\n'.encode())
