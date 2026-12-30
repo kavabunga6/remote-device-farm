@@ -70,7 +70,7 @@ async function execPipe(t, docker, reply) {
   return inputs;
 }
 
-function fixture() {
+function fixture(clearReply = { remoteDns: true }) {
   const docker = new DockerClient('/unused');
   const calls = [];
   const state = { configured: false };
@@ -112,7 +112,7 @@ function fixture() {
     if (action === 'rdf-probe') return stdout(guardNonce);
     if (action === 'rdf-open') return Buffer.alloc(0);
     if (action === 'guard') return stdout('verified');
-    return stdout(action === 'clear' ? { configured: false, epoch } : state);
+    return stdout(action === 'clear' ? { configured: false, epoch, ...clearReply } : state);
   };
   docker.request = async (method, path, body) => {
     calls.push({ method, path, body });
@@ -179,6 +179,11 @@ test('a protected launch has no direct route at any step, even with no proxy sel
   assert.equal(guest.Config.Labels[PROXY_ONLY], helperId);
   assert.equal(guest.Config.HostConfig.NetworkMode, management);
   assert.deepEqual(Object.keys(guest.NetworkSettings.Networks), [management, link]);
+  const endpoints = guest.Config.NetworkingConfig.EndpointsConfig;
+  const ifname = 'com.docker.network.endpoint.ifname';
+  assert.deepEqual(endpoints[management].Aliases, ['rdf-' + session]);
+  assert.equal(endpoints[management].DriverOpts[ifname], 'eth0');
+  assert.equal(endpoints[link].DriverOpts[ifname], 'eth1');
   assert.deepEqual(guest.Config.HostConfig.Dns, ['127.0.0.1']);
   assert.ok(guest.Config.Env.some(x => x.endsWith('-http-proxy http://' + ip + ':3128 -dns-server ' + ip)));
   assert.deepEqual(calls.filter(c => c.path.endsWith('/connect')).map(c => [c.path, c.body.Container]),
@@ -207,6 +212,20 @@ test('protected launch keeps endpoint and credentials exclusively on exec stdin'
   await ensureSessionAttachments(docker, session, agent, attachments);
   assert.equal(attachments.networkEnabled, null);
   assert.equal(calls.filter(c => c.path.endsWith('/connect')).length, 1);
+});
+
+test('a legacy gateway can be cleared but never receives another proxy or its credentials', async () => {
+  for (const protocol of ['http', 'socks5']) {
+    for (const reply of [{}, { remoteDns: false }, { remoteDns: 'true' }, { remoteDns: 1 }]) {
+      const { docker, calls, helper } = fixture(reply);
+      helper.NetworkSettings.Networks[egress] = {};
+      const request = { op: 'set', proxy: { ...proxy, protocol } };
+      await assert.rejects(gatewayOperation(docker, session, agent, helperId, request), /android_proxy_unavailable/);
+      assert.deepEqual(await gatewayOperation(docker, session, agent, helperId, { op: 'clear' }), { configured: false });
+      assert.deepEqual(calls.filter(c => c.path.endsWith('/exec')).map(c => c.body.Cmd[2]), ['clear', 'clear']);
+      assert.ok(!calls.some(c => c.path.endsWith('/kill') || c.path.endsWith('/disconnect')));
+    }
+  }
 });
 
 test('unexpected replies shut down only the verified helper, never the guest', { timeout: 8000 }, async t => {

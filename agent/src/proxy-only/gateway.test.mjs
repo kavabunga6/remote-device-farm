@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import dgram from 'node:dgram';
+import dns from 'node:dns';
 import { once } from 'node:events';
+import { syncBuiltinESMExports } from 'node:module';
 import net from 'node:net';
-import tls from 'node:tls';
 import { setImmediate } from 'node:timers/promises';
 import { parseRequest, ProxyGateway } from './gateway.mjs';
 import { proxyCommand, proxyOptions, validateProxy } from './policy.mjs';
 import { readPart, validDestination } from './tunnel.mjs';
-import { resolveDns } from './resolver.mjs';
 
 const loopback = '127.0.0.1';
 const credentials = { username: 'name', password: 'päss:word' };
@@ -119,8 +120,8 @@ async function fixture(t, onConnect) {
     server.close();
     assert.deepEqual(errors, []);
   });
-  function client() {
-    const socket = net.createConnection({ host: loopback, port });
+  function client(targetPort = port) {
+    const socket = net.createConnection({ host: loopback, port: targetPort });
     socket.on('error', () => {});
     clients.add(socket);
     socket.once('close', () => clients.delete(socket));
@@ -133,35 +134,40 @@ function closed(socket) {
   return new Promise(resolve => socket.once('close', resolve));
 }
 
-async function handshake(socket, proxy) {
-  if (proxy.protocol === 'http') {
-    const token = Buffer.from(credentials.username + ':' + credentials.password).toString('base64');
-    const auth = proxy.username ? 'Proxy-Authorization: Basic ' + token + '\r\n' : '';
-    assert.equal((await readPart(socket)).toString(), request.slice(0, -2) + auth + '\r\n');
-    socket.write('HTTP/1.1 200 OK\r\n');
-    await setImmediate();
-    socket.write('\r\nready');
-  } else {
-    const method = proxy.username ? 2 : 0;
-    assert.deepEqual(await readPart(socket, 3), Buffer.from([5, 1, method]));
-    socket.write(Buffer.from([5, method]));
-    if (method) {
-      const expected = Buffer.concat([Buffer.from([1, 4]), Buffer.from(credentials.username),
-        Buffer.from([Buffer.byteLength(credentials.password)]), Buffer.from(credentials.password)]);
-      assert.deepEqual(await readPart(socket, expected.length), expected);
-      socket.write(Buffer.from([1, 0]));
-    }
-    const expected = Buffer.concat([Buffer.from([5, 1, 0, 3, 11]), Buffer.from('api.example'), Buffer.from([1, 187])]);
+async function socksHandshake(socket, proxy, port, payload = '', status = 0) {
+  const method = proxy.username ? 2 : 0;
+  assert.deepEqual(await readPart(socket, 3), Buffer.from([5, 1, method]));
+  socket.write(Buffer.from([5, method]));
+  if (method) {
+    const expected = Buffer.concat([Buffer.from([1, 4]), Buffer.from(credentials.username),
+      Buffer.from([Buffer.byteLength(credentials.password)]), Buffer.from(credentials.password)]);
     assert.deepEqual(await readPart(socket, expected.length), expected);
-    socket.write(Buffer.concat([Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0]), Buffer.from('ready')]));
+    socket.write(Buffer.from([1, 0]));
   }
-  socket.pipe(socket);
+  const expected = Buffer.concat([Buffer.from([5, 1, 0, 3, 11]), Buffer.from('api.example'), Buffer.from([port >> 8, port & 255])]);
+  assert.deepEqual(await readPart(socket, expected.length), expected);
+  socket.write(Buffer.concat([Buffer.from([5, status, 0, 1, 0, 0, 0, 0, 0, 0]), Buffer.from(payload)]));
+}
+
+async function handshake(socket, proxy, port = 443, denied = false) {
+  const payload = port === 443 && !denied ? 'ready' : '';
+  if (proxy.protocol === 'socks5') return socksHandshake(socket, proxy, port, payload, denied ? 4 : 0);
+  const token = Buffer.from(credentials.username + ':' + credentials.password).toString('base64');
+  const auth = proxy.username ? 'Proxy-Authorization: Basic ' + token + '\r\n' : '';
+  assert.equal((await readPart(socket)).toString(), request.replaceAll(':443', ':' + port).slice(0, -2) + auth + '\r\n');
+  if (denied) return socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+  socket.write('HTTP/1.1 200 OK\r\n');
+  await setImmediate();
+  socket.write('\r\n' + payload);
 }
 
 test('real loopback relays switch between HTTP and SOCKS5 with and without auth, closing existing flows',
   { timeout: 8000 }, async t => {
     let current;
-    const { gateway, dials, client } = await fixture(t, socket => handshake(socket, current));
+    const { gateway, dials, client } = await fixture(t, async socket => {
+      await handshake(socket, current);
+      socket.pipe(socket);
+    });
     const expected = [];
     for (const proxy of [http, { ...socks, ...credentials }, socks, { ...http, ...credentials }]) {
       const blocked = client();
@@ -225,26 +231,158 @@ test('plain HTTP goes through CONNECT without forwarding proxy headers to the fi
     assert.match((await readPart(s)).toString(), /204 No Content/);
   });
 
-test('DNS uses the pinned proxy and a verified TLS channel, never a system resolver', { timeout: 5000 }, async t => {
-  const answer = Buffer.from(packet);
-  answer[2] |= 128;
-  const { dials } = await fixture(t, async upstream => {
-    assert.match((await readPart(upstream)).toString(), /^CONNECT dns\.google:443 /);
-    upstream.write('HTTP/1.1 200 OK\r\n\r\n');
-    assert.match((await readPart(upstream)).toString(), /^POST \/dns-query HTTP\/1\.1/);
-    assert.deepEqual(await readPart(upstream, packet.length), packet);
-    upstream.end(Buffer.concat([Buffer.from('HTTP/1.1 200 OK\r\nContent-Type: application/dns-message\r\nContent-Length: ' +
-      answer.length + '\r\n\r\n'), answer]));
+function forbidExternalDns(t) {
+  const attempts = [];
+  for (const api of [dns, dns.promises]) {
+    for (const method of ['lookup', 'resolve', 'resolve4', 'resolve6']) {
+      const original = api[method];
+      t.mock.method(api, method, function(host, ...args) {
+        // Node's datagram sockets can call lookup even for a literal loopback IP.
+        if (method === 'lookup' && host === loopback) return original.call(this, host, ...args);
+        attempts.push(method);
+        throw new Error('Unexpected system DNS request');
+      });
+    }
+  }
+  const send = dgram.Socket.prototype.send;
+  t.mock.method(dgram.Socket.prototype, 'send', function(...args) {
+    if (args[2] === loopback) return send.apply(this, args);
+    attempts.push('udp');
+    throw new Error('Unexpected UDP destination');
   });
-  t.mock.method(tls, 'connect', options => {
-    assert.equal(options.servername, 'dns.google');
-    assert.equal(options.rejectUnauthorized, true);
-    queueMicrotask(() => options.socket.emit('secureConnect'));
-    return options.socket;
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    assert.deepEqual(attempts, []);
   });
-  const flow = { proxy: http, signal: new AbortController().signal, track: s => s, close() {} };
-  await assert.rejects(resolveDns(flow, Buffer.alloc(4097)));
-  await assert.rejects(resolveDns(flow, packet, async () => packet));
-  assert.deepEqual(await resolveDns(flow, packet), answer);
-  assert.deepEqual(dials, [{ host: http.host, port: http.port }]);
+}
+
+async function dnsFixture(t, onConnect) {
+  forbidExternalDns(t);
+  // Both DNS listeners bind port zero. Read the actual ephemeral ports without
+  // reserving fixed ports or changing the production gateway interface.
+  const servers = t.mock.method(net, 'createServer');
+  const datagrams = t.mock.method(dgram, 'createSocket');
+  const result = await fixture(t, onConnect);
+  const tcpPort = servers.mock.calls.at(-1).result.address().port;
+  const udpPort = datagrams.mock.calls.at(-1).result.address().port;
+  const udp = dgram.createSocket('udp4');
+  await once(udp.bind(0, loopback), 'listening');
+  t.after(() => udp.close());
+  async function query(transport) {
+    let response;
+    if (transport === 'tcp') {
+      const socket = result.client(tcpPort);
+      socket.write(Buffer.concat([Buffer.from([0, packet.length]), packet]));
+      const size = (await readPart(socket, 2)).readUInt16BE();
+      response = await readPart(socket, size);
+    } else {
+      const received = once(udp, 'message');
+      udp.send(packet, udpPort, loopback);
+      [response] = await received;
+    }
+    assert.equal(response.readUInt16BE(), packet.readUInt16BE());
+    assert.equal(response.readUInt16BE(6), 1);
+    const alias = response.subarray(-4).join('.');
+    assert.match(alias, /^198\.(18|19)\./);
+    return alias;
+  }
+  return { ...result, query, tcpPort };
+}
+
+test('HTTP and SOCKS5 resolve UDP and TCP DNS names on CONNECT and revoke old addresses on proxy changes',
+  { timeout: 8000 }, async t => {
+    let current, port;
+    const { gateway, client, dials, query } = await dnsFixture(t, async upstream => {
+      await handshake(upstream, current, port);
+      if (port === 443) return;
+      assert.equal((await readPart(upstream)).toString(), 'GET /a HTTP/1.1\r\nHost: api.example\r\nConnection: close\r\n\r\n');
+      upstream.end('HTTP/1.1 204 No Content\r\n\r\n');
+    });
+    const expected = [];
+    async function blocked(message) {
+      const socket = client();
+      const done = closed(socket);
+      socket.write(message);
+      await done;
+      assert.deepEqual(dials, expected);
+    }
+    const connect = ip => request.replaceAll('api.example', ip);
+    const plain = (ip, host = 'api.example') => 'GET http://' + ip + '/a HTTP/1.1\r\nHost: ' + host + '\r\n\r\n';
+    const stale = new Set();
+    for (const proxy of [http, socks, { ...http, ...credentials, port: 3129 }, { ...socks, ...credentials, port: 1081 }]) {
+      current = proxy;
+      gateway.activate(gateway.clear(), proxy);
+      const alias = await query('udp');
+      assert.equal(await query('tcp'), alias);
+      assert.deepEqual(dials, expected);
+      assert.ok(!stale.has(alias));
+      for (const old of stale) {
+        await blocked(connect(old));
+        await blocked(plain(old));
+      }
+      await blocked(plain(alias, 'wrong.example'));
+      await blocked(plain(alias, 'api.example:8080'));
+      port = 443;
+      const tunnel = client();
+      tunnel.write(connect(alias));
+      assert.match((await readPart(tunnel)).toString(), /^HTTP\/1\.1 200 /);
+      assert.equal((await readPart(tunnel, 5)).toString(), 'ready');
+      expected.push({ host: proxy.host, port: proxy.port });
+      assert.deepEqual(dials, expected);
+      port = 80;
+      const socket = client();
+      socket.write(plain(alias));
+      assert.match((await readPart(socket)).toString(), /204 No Content/);
+      expected.push({ host: proxy.host, port: proxy.port });
+      assert.deepEqual(dials, expected);
+      const stopped = closed(tunnel);
+      gateway.clear();
+      await stopped;
+      await blocked(connect(alias));
+      stale.add(alias);
+    }
+    gateway.activate(gateway.clear(), http);
+    for (const old of stale) {
+      await blocked(connect(old));
+      await blocked(plain(old));
+    }
+  });
+
+test('HTTP 403 and SOCKS5 host unreachable close the request without local DNS or a fallback dial',
+  { timeout: 5000 }, async t => {
+    let current;
+    const { gateway, client, dials, query } = await dnsFixture(t, socket => handshake(socket, current, 443, true));
+    const expected = [];
+    for (const proxy of [http, socks]) {
+      current = proxy;
+      gateway.activate(gateway.clear(), proxy);
+      const ip = await query('udp');
+      assert.deepEqual(dials, expected);
+      const socket = client();
+      const stopped = closed(socket);
+      socket.write(request.replaceAll('api.example', ip));
+      await stopped;
+      assert.equal(socket.bytesRead, 0);
+      expected.push({ host: proxy.host, port: proxy.port });
+      assert.deepEqual(dials, expected);
+    }
+  });
+
+test('a malformed or oversized TCP DNS message cannot reach an upstream', { timeout: 5000 }, async t => {
+  const { gateway, client, dials, tcpPort } = await dnsFixture(t, async () => assert.fail('Unexpected dial'));
+  const reply = Buffer.from(packet);
+  reply[2] |= 128;
+  for (const proxy of [http, socks]) {
+    gateway.activate(gateway.clear(), proxy);
+    for (const frame of [Buffer.of(0x10, 1), Buffer.concat([Buffer.of(0, reply.length), reply])]) {
+      const socket = client(tcpPort);
+      const stopped = closed(socket);
+      socket.write(frame);
+      await stopped;
+      assert.equal(socket.bytesRead, 0);
+      assert.deepEqual(dials, []);
+    }
+  }
 });

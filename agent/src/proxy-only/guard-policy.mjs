@@ -1,7 +1,7 @@
 import { isIPv4 } from 'node:net';
 import { isDeepStrictEqual } from 'node:util';
 import { MANAGEMENT_AGENT_MAC } from '../network-policy.mjs';
-import { proxyError } from './policy.mjs';
+import { MANAGEMENT_INTERFACE, PROXY_INTERFACE, proxyError } from './policy.mjs';
 
 const table = { family: 'inet', name: 'rdf_session' };
 const base = { family: table.family, table: table.name };
@@ -17,7 +17,7 @@ const reply = [
 
 // The helper joins the already running gate. Refuse even to write a table
 // unless the kernel sees that exact namespace, both interfaces and no exit.
-export function guardRules(target, actual) {
+export function guardRules(target, actual, mode = 'verify') {
   const { namespace, management, proxy, gateway } = target;
   if (!/^net:\[\d+\]$/.test(namespace) || namespace !== actual.namespace ||
       actual.forward !== '0' || actual.ipv6Disabled !== '1' ||
@@ -28,6 +28,9 @@ export function guardRules(target, actual) {
     list.map(a => ({ ...a, name })));
   const iface = ip => addresses.find(a => a.family === 'IPv4' && !a.internal && a.address === ip)?.name;
   const m = iface(management), p = iface(proxy);
+  // Check the kernel's assignments before releasing the boot gate. Recovery
+  // still verifies the exact installed rules on older, already running leases.
+  if (mode === 'install' && (m !== MANAGEMENT_INTERFACE || p !== PROXY_INTERFACE)) throw proxyError();
   if (!m || !p || m === p || ![m, p].every(name => /^[a-zA-Z0-9_.-]{1,15}$/.test(name) && name !== 'lo') ||
       addresses.length !== 3 || !addresses.some(a => a.name === 'lo' && a.internal && a.address === '127.0.0.1')) throw proxyError();
   const routes = actual.routes.trim().split('\n').slice(1).map(row => row.trim().split(/\s+/));

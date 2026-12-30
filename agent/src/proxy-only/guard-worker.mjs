@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import timers from 'node:timers/promises';
 import { execInContainer } from '../emu-console.mjs';
 import { proxyError } from './policy.mjs';
 
@@ -8,10 +9,10 @@ const TICKET = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const ID = /^[a-f0-9]{64}$/;
 const networkMode = id => 'container:' + id;
 
-export async function guardImage(docker, self) {
-  const image = (await docker.inspect(self, { timeoutMs: 4000 })).Image;
+export async function guardImage(docker, self, signal) {
+  const image = (await docker.inspect(self, { timeoutMs: 4000, signal })).Image;
   if (!/^sha256:[a-f0-9]{64}$/.test(image)) throw proxyError();
-  const info = await docker.request('GET', '/images/' + encodeURIComponent(image) + '/json', undefined, { timeoutMs: 4000 });
+  const info = await docker.request('GET', '/images/' + encodeURIComponent(image) + '/json', undefined, { timeoutMs: 8000, signal });
   if (info.Id !== image || info.Config?.Labels?.[GUARD_LABEL] !== '1' ||
       info.Config.Labels['remote-device-farm.proxy-gateway'] !== '1' ||
       Object.keys(info.Config.Volumes ?? {}).length) throw proxyError();
@@ -51,8 +52,44 @@ function checkWorker(detail, ticket, id, image, agent) {
       host.Binds?.length || host.Mounts?.length || detail.Mounts?.some(m => m.Type !== 'tmpfs')) throw proxyError();
 }
 
-const CREATE_MS = 12_000;
+// Image inspection and creating a writable layer can both queue behind
+// Docker storage I/O. Share the caller's deadline, leaving the session
+// offline on expiry. A lost create is reconciled, never replayed.
+const CREATE_MS = 21_000;
 const REMOVE_MS = 9_000;
+
+// Docker can spend tens of seconds reclaiming layers after the worker
+// has exited. "removing" alone is not proof: force removal starts while
+// the process can still be running. Pin the ID and check the whole guard.
+async function stoppedDuringRemoval(docker, worker, ticket, guest, image, agent) {
+  let row;
+  try { row = await docker.inspect(worker, { timeoutMs: 1500 }); }
+  catch (error) { return error.statusCode === 404; }
+  if (row?.Id !== worker) return false;
+  try { checkWorker(row, ticket, guest, image, agent); } catch { return false; }
+  const state = row.State;
+  return row.HostConfig.RestartPolicy?.Name === 'no' && state?.Status === 'removing' &&
+    state.Running === false && state.Pid === 0 && state.Restarting === false &&
+    state.Paused === false && state.Dead === false &&
+    typeof state.FinishedAt === 'string' && Date.parse(state.FinishedAt) > 0;
+}
+
+async function removeWorker(docker, worker, ticket, guest, image, agent) {
+  // Keep exactly one bounded DELETE in flight. Never retry by container name.
+  const pending = docker.request('DELETE', '/containers/' + worker + '?force=true&v=false', undefined,
+    { timeoutMs: REMOVE_MS }).then(() => true, error => {
+    if (error.statusCode === 404) return true;
+    void reconcileCreate(docker, ticket, guest, image, agent, worker);
+    return false;
+  });
+  for (const ms of [750, 1500, 2500]) {
+    const removed = await Promise.race([pending, timers.setTimeout(ms, null, { ref: false })]);
+    if (removed === true) return;
+    if (removed === false) throw proxyError();
+    if (await stoppedDuringRemoval(docker, worker, ticket, guest, image, agent)) return;
+  }
+  if (!await pending) throw proxyError();
+}
 
 async function removeDormant(docker, row, ticket, guest, image, agent) {
   if (row?.State?.Status !== 'created' || row.State.Running !== false) return;
@@ -114,7 +151,7 @@ export async function checkGuard(docker, image, id, target, mode, agent, signal)
   const spec = workerSpec(image, id, ticket, agent);
   let acknowledged, worker;
   try {
-    const created = await docker.request('POST', '/containers/create?name=' + name, spec, { timeoutMs: CREATE_MS });
+    const created = await docker.request('POST', '/containers/create?name=' + name, spec, { timeoutMs: CREATE_MS, signal });
     if (!ID.test(created?.Id) || created.Id === id) throw proxyError();
     acknowledged = created.Id;
     const detail = await docker.inspect(acknowledged, { timeoutMs: 4000 });
@@ -136,13 +173,7 @@ export async function checkGuard(docker, image, id, target, mode, agent, signal)
     if (!worker) {
       void reconcileCreate(docker, ticket, id, image, agent, acknowledged);
     } else {
-      try { await docker.request('DELETE', '/containers/' + worker + '?force=true&v=false', undefined, { timeoutMs: REMOVE_MS }); }
-      catch (error) {
-        if (error.statusCode !== 404) {
-          void reconcileCreate(docker, ticket, id, image, agent, worker);
-          throw error;
-        }
-      }
+      await removeWorker(docker, worker, ticket, id, image, agent);
     }
   }
   signal?.throwIfAborted();

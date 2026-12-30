@@ -19,7 +19,7 @@ Deleting a shared proxy changes the default of linked profiles to **Offline**. Q
 5. Start the session. For a queued request, the farm encrypts the selection until the request is assigned, cancelled or expires.
 
 ::: warning The connection to the proxy
-HTTP CONNECT with Basic authentication and SOCKS5 password authentication send credentials without encryption. Use a trusted, protected link between the node and the proxy. Use HTTPS for the farm UI and API. Keep passwords out of URLs, CI logs and command-line arguments.
+HTTP CONNECT with Basic authentication and SOCKS5 password authentication send credentials without encryption. Both protocols send the hostname in plain text, even for HTTPS sites. Use a protected link between the node and the proxy. Use HTTPS for the farm UI and API. Keep passwords out of URLs, CI logs and command-line arguments.
 :::
 
 Use compatible versions of the server and both agent components with an image that implements the `emulator-v1` contract. Privileged mode is incompatible with network isolation. If no suitable node is available, the farm will never substitute a direct connection.
@@ -107,15 +107,28 @@ The agent reads the table back from the kernel and checks every rule. It starts 
 
 The agent image includes all the tools it needs, including `nft`. Only the short-lived worker receives `NET_ADMIN` in the session network namespace. The emulator and the gateway run without this capability. This feature requires no host packages or changes to the host firewall. The table disappears with the namespace. See [Docker container networking](https://docs.docker.com/engine/network/#container-networks) and the [nftables reference](https://netfilter.org/projects/nftables/manpage.html).
 
+## Where hostnames are resolved
+
+Start a new session after updating the agent. Running sessions keep their original gateway. If that gateway does not support proxy-side name resolution, changing the proxy closes existing connections and leaves the device offline until you restart the session.
+
+System DNS works the same way for HTTP and SOCKS5. When Android requests an `A` record, the gateway returns a temporary IPv4 address from `198.18.0.0/15`. When the app opens a TCP connection to that address, the gateway sends the original hostname and port to the selected proxy using [HTTP CONNECT](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.6) or [SOCKS5 CONNECT](https://www.rfc-editor.org/rfc/rfc1928.html) (`ATYP=3`). The proxy chooses the resolver. The gateway never queries external DNS servers, even if the proxy fails.
+
+A temporary address does not establish that the domain exists. The proxy checks the name when the app connects. Queries for other record types, including `AAAA`, `HTTPS` and `TXT`, return no records. Apps that need those records or real IP addresses may fail. Changing or clearing the proxy closes connections and invalidates temporary addresses. An app that cached an old address must look up the name again.
+
+Configure access control lists (ACLs) on the proxy. Allow only the ports you need and make sure the proxy blocks local addresses and internal services even when a hostname resolves to one of those addresses.
+
+A browser or app may use its own DNS over HTTPS service through the proxy. The proxy itself may also use Google. DNSLeakTest lists the resolvers that queried the test names. The list alone cannot tell you whether the emulator bypassed the proxy.
+
 ## What isolation covers
 
 - The gateway runs separately from the emulator and receives settings over the farm’s private control channel. It does not decrypt HTTPS or install certificates in Android. The design trusts the node kernel, Docker, the agent image and the emulator image. It cannot protect against a Docker administrator, tampered components or deliberate data transfer over ADB, including reverse port forwarding.
 - Android Emulator forwards TCP connections to the local gateway. Port availability depends on the upstream proxy. HTTP proxies must support CONNECT. Other UDP traffic, including QUIC, and direct IPv6 connections are blocked. Apps without a TCP fallback may fail. [Android Emulator networking options](https://developer.android.com/studio/run/emulator-commandline)
-- The gateway forwards system DNS queries to Google Public DNS over HTTPS through the selected proxy. Confirm that your organization permits this service and that the proxy allows `dns.google:443`. There is no direct DNS fallback. [DNS over HTTPS](https://developers.google.com/speed/public-dns/docs/doh)
 - The upstream proxy address must be a public IPv4 address. This avoids a preliminary hostname lookup and excludes local node services. The farm’s traffic inspector is disabled in this mode. Isolation covers outbound emulator traffic. It does not restrict host administrators, file exports, farm management operations or an operator using ADB.
 
 ## Verify on your node
 
 Use a test session and a server you control that logs the source address. Start offline and try reaching that server by name and by IP. No requests should arrive. Configure a proxy and check that your server sees the proxy’s exit address. Reset the Android system proxy and repeat the check. The exit address must stay the same.
+
+Check HTTP and SOCKS5 separately. In an app that uses Android’s system resolver, request the `A` record for a fresh subdomain on your server, then open the site by name. Check the temporary address on Android and the original hostname in the proxy’s `CONNECT` log. Verify that the gateway opens external connections only to the selected proxy during the test. Use a fresh name on each run to avoid cached answers.
 
 Open a long-lived connection and clear the proxy in the farm UI. Confirm that the connection closes and that new TCP requests, direct DNS and UDP traffic cannot reach the server. Repeat with an incorrect password, after changing the proxy, after restarting the agent and after restarting a saved session. Check both your server logs and network observations on the node. A page load error alone cannot establish that the device is isolated.

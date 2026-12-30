@@ -16,6 +16,20 @@ function example(n) {
   return { request, host, names };
 }
 
+test('before boot management must own eth0 even when Docker reverses network attachment order', () => {
+  for (let i = 0; i < 128; i++) {
+    const { request, host, names } = example(i);
+    for (const order of [Object.entries(host.interfaces), Object.entries(host.interfaces).reverse()]) {
+      const actual = { ...host, interfaces: Object.fromEntries(order) };
+      if (names[0] !== 'eth0') {
+        assert.throws(() => guardRules(request, actual, 'install'), /android_proxy_unavailable/);
+      } else {
+        assert.deepEqual(guardRules(request, actual, 'install'), guardRules(request, actual, 'verify'));
+      }
+    }
+  }
+});
+
 test('for every interface order only the three proxy ports and established management replies leave the namespace', () => {
   for (let i = 0; i < 128; i++) {
     const { request, host, names } = example(i);

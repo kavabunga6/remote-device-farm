@@ -11,7 +11,7 @@ const socketPath = directory + 'control.sock';
 
 function handle(gateway, command) {
   if (command === 'status') return gateway.status();
-  if (command === 'clear') return { configured: false, epoch: gateway.clear() };
+  if (command === 'clear') return { configured: false, epoch: gateway.clear(), remoteDns: true };
   const { epoch, proxy, expiry } = JSON.parse(command);
   if (!Number.isSafeInteger(expiry) || expiry <= Date.now()) throw proxyError();
   return gateway.activate(epoch, proxy);

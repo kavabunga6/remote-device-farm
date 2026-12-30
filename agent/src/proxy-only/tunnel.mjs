@@ -77,10 +77,13 @@ async function socksConnect(socket, proxy, host, port) {
   await readPart(socket, bytes + 2);
 }
 
+export function isDestinationName(host) {
+  return typeof host === 'string' && host.length <= 253 &&
+    /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$/i.test(host);
+}
+
 export function validDestination(host, port) {
-  return Number.isInteger(port) && port > 0 && port <= 65535 &&
-    (isProxyAddress(host) || (typeof host === 'string' && host.length <= 253 &&
-      /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$/i.test(host)));
+  return Number.isInteger(port) && port > 0 && port <= 65535 && (isProxyAddress(host) || isDestinationName(host));
 }
 
 // The sole outbound dial site. Neither the requested destination nor the

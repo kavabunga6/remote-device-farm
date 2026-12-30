@@ -29,6 +29,9 @@ export function validateProxy(value) {
 }
 
 export const SESSION_GUARD = 'nft-v1';
+// Existing emulator images bind ADB and gRPC to eth0.
+export const MANAGEMENT_INTERFACE = 'eth0';
+export const PROXY_INTERFACE = 'eth1';
 
 export function proxyOptions(profile) {
   if (profile.proxyOnly === undefined && profile.proxy === undefined) return {};

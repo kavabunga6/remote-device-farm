@@ -49,7 +49,7 @@ export function AndroidSessionTools({ tools, workspace, session, user, sessionCo
     {renderTool('logs', <LogcatPanel panelId="tool-panel-logs" sessionId={sessionId} active={toolActive('logs')} running={isRunning} />)}
     {renderTool('info', <DeviceInfoPanel snapshots={snapshots} panelId="tool-panel-info" sessionId={sessionId} active={toolActive('info')} running={isRunning} />)}
     {renderTool('env', <EnvPanel proxyOnly={session.launchOptions?.proxyOnly} onOpenProxy={onOpenProxy} proxyDialogOpen={proxyDialogOpen}
-      proxyState={session.proxyStatusKnown === false ? 'unknown' : session.networkEnabled ? 'enabled' : 'disabled'}
+      proxyState={session.proxyStatusKnown === false || session.networkEnabled == null ? 'unknown' : session.networkEnabled ? 'enabled' : 'disabled'}
       panelId="tool-panel-env" sessionId={sessionId} active={toolActive('env')} running={canReadEnvironment} readForViewer={canReadEnvironment} onShowTouchesChange={onShowTouchesChange} nativeTouches={nativeTouches} />)}
     {renderTool('traffic', <NetworkPanel sessionId={sessionId} active={toolActive('traffic')} running={isRunning} canExport={can(user, 'sessions.files')} onExpand={!deskActive && activeWorkspaceMode !== 'tools' ? () => changeWorkspaceMode('tools') : undefined} />)}
     {renderTool('webviews', <WebViewsPanel sessionId={sessionId} active={toolActive('webviews')} running={isRunning} />)}

@@ -213,11 +213,17 @@ for (const variant of variants.filter(v => v.lang === 'ru')) {
     await selectDeviceView(page, 'tools');
     await page.getByRole('tab', { name: 'Среда', exact: true }).click();
     const card = page.locator('.env-card').filter({ has: page.locator('summary strong').filter({ hasText: /^Сеть$/ }) });
+    const badges = card.locator('summary .env-card-badge');
+    await expect(card).not.toHaveAttribute('open', '');
+    await expect(badges).toHaveText(['Настроен прокси SOCKS5', '3G']);
+    await expect(card.locator('summary')).not.toContainText('Исходный маршрут');
+    const reads = methods.length;
     await card.locator('summary').click();
     const state = card.locator('.env-proxy-state');
     const edit = state.locator('button[aria-haspopup=dialog]');
     await expect(card.getByRole('combobox', { name: 'Профиль сети' })).toHaveValue('3g');
     await expect(state).toContainText('Исходный маршрут · SOCKS5');
+    expect(methods.length).toBe(reads);
     await card.scrollIntoViewIfNeeded();
     const [field, button] = await card.locator('.env-select-row').first().locator('select,button').evaluateAll(nodes =>
       nodes.map(node => node.getBoundingClientRect().toJSON()));
@@ -236,6 +242,8 @@ for (const variant of variants.filter(v => v.lang === 'ru')) {
     await expect(modal.locator('.android-proxy-status')).toContainText(endpoint.host);
     await page.keyboard.press('Escape');
     await expect(state).toContainText(endpoint.host + ':' + endpoint.port + ' · HTTP');
+    await expect(badges).toHaveText(['Настроен прокси HTTP', '3G']);
+    await expect(card.locator('summary')).not.toContainText(endpoint.host);
     await expect(state).toContainText('Прокси требует авторизации');
     await edit.click();
     await expect(source).toHaveValue('manual');
@@ -247,8 +255,54 @@ for (const variant of variants.filter(v => v.lang === 'ru')) {
     failed = true;
     await page.keyboard.press('Escape');
     await expect(state).toContainText('Состояние прокси неизвестно');
+    await expect(badges).toHaveText(['Состояние прокси неизвестно', '3G']);
     await expect(state).not.toContainText(endpoint.host);
+    await card.locator('summary').click();
+    failed = false;
+    active = { configured: true, protocol: 'socks5', selection: { presetId: preset.id, name: 'Другой маршрут' } };
+    await card.locator('summary').click();
+    await expect(badges).toHaveText(['Настроен прокси SOCKS5', '3G']);
+    await expect(state).toContainText('Другой маршрут · SOCKS5');
     expect(methods.filter(m => m !== 'GET')).toEqual(['PUT']);
+  });
+}
+
+for (const variant of [variants[0]!, variants[3]!]) {
+  test('Network heading separates proxy and speed in split view · ' + variant.theme, async ({ page }, info) => {
+    await prepare(page, variant);
+    const path = '**/api/sessions/' + sessionId;
+    await page.route(path, async route => {
+      const data = await (await route.fetch()).json();
+      Object.assign(data.session, { launchOptions: { proxyOnly: true }, networkEnabled: true, proxyStatusKnown: true });
+      await route.fulfill({ json: data });
+    });
+    await page.route(path + '/env', route => route.fulfill({ json: {
+      env: { networkConditions: { profile: 'full' }, proxy: null, battery: null },
+    } }));
+    await page.route(path + '/proxy*', route => route.fulfill({ json: {
+      configured: true, protocol: 'socks5', selection: { ...endpoint, hasCredentials: false },
+    } }));
+    await page.goto('/#/session/' + sessionId);
+    await page.locator('[data-workspace-choice=split]').click();
+    await page.getByRole('tab', { name: 'Среда', exact: true }).click();
+    const summary = page.locator('.env-card > summary').filter({ hasText: 'Сеть' });
+    await expect(summary.locator('.env-card-badge')).toHaveText(['Настроен прокси SOCKS5', 'Без ограничений']);
+    await page.evaluate(() => document.fonts.ready);
+    for (const stage of ['collapsed', 'expanded']) {
+      if (stage === 'expanded') await summary.click();
+      await summary.scrollIntoViewIfNeeded();
+      const layout = await summary.evaluate(el => {
+        const [title, proxy, speed] = Array.from(el.querySelectorAll('strong, .env-card-badge'), n => n.getBoundingClientRect());
+        const center = (r: DOMRect) => r.y + r.height / 2;
+        return { overflow: el.scrollWidth - el.clientWidth, title: Math.abs(center(title!) - center(proxy!)),
+          delta: Math.abs(center(proxy!) - center(speed!)), gap: speed!.left - proxy!.right, wrap: speed!.top - proxy!.bottom };
+      });
+      expect(layout.overflow).toBeLessThanOrEqual(1);
+      expect(layout.title).toBeLessThanOrEqual(1);
+      if (layout.delta <= 1) expect(layout.gap).toBeGreaterThanOrEqual(7);
+      else expect(layout.wrap).toBeGreaterThanOrEqual(3);
+      await summary.screenshot({ path: info.outputPath('heading-' + stage + '.png') });
+    }
   });
 }
 
@@ -324,7 +378,10 @@ for (const variant of variants) {
       await selectDeviceView(page, 'tools');
       await expect(page.getByRole('tab', { name: 'Трафик' })).toHaveCount(0);
       await page.getByRole('tab', { name: 'Среда', exact: true }).click();
-      await page.locator('.env-card').filter({ has: page.locator('summary strong').filter({ hasText: /^Сеть$/ }) }).locator('summary').click();
+      const summary = page.locator('.env-card').filter({ has: page.locator('summary strong').filter({ hasText: /^Сеть$/ }) }).locator('summary');
+      await expect(summary).toContainText('Без интернета');
+      await expect(summary).not.toContainText(/SOCKS5|Без ограничений/);
+      await summary.click();
       await expect(page.locator('.env-proxy-fields')).toHaveCount(0);
       await expect(page.locator('.env-proxy-state')).toContainText('Без интернета');
       await page.locator('.env-proxy button[aria-haspopup=dialog]').click();

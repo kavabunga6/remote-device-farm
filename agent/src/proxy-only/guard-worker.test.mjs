@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import { checkGuard, GUARD_LABEL, recoverGuardWorkers, workerSpec } from './guard-worker.mjs';
+import { checkGuard, guardImage, GUARD_LABEL, recoverGuardWorkers, workerSpec } from './guard-worker.mjs';
 
 const guest = 'a'.repeat(64), worker = 'b'.repeat(64);
 const image = 'sha256:' + 'c'.repeat(64);
@@ -128,39 +128,143 @@ test('maintenance only reaps old dormant jobs, including creates later than the 
   }
 });
 
+function workerDocker(events, { create, remove, inspect } = {}) {
+  let row;
+  return {
+    async request(method, path, body) {
+      if (method === 'DELETE') {
+        assert.equal(path, '/containers/' + worker + '?force=true&v=false');
+        events.push('remove');
+        return remove?.(row);
+      }
+      if (method === 'POST' && path.startsWith('/containers/create?')) {
+        events.push('create');
+        row = { Id: worker, Name: '/rdf-guard-' + body.Labels[GUARD_LABEL], Image: image, State: { Running: false },
+          Config: body, HostConfig: { ...body.HostConfig, Privileged: false, RestartPolicy: { Name: 'no' } } };
+        create?.();
+        return { Id: worker };
+      }
+      if (path === '/containers/' + worker + '/start') {
+        events.push('start');
+        row.State.Running = true;
+      } else if (path.endsWith('/exec')) return { Id: 'e'.repeat(64) };
+      else if (path.endsWith('/json')) return { Running: false, ExitCode: 0 };
+      else assert.fail(path);
+    },
+    async requestRaw() {
+      const header = Buffer.alloc(8);
+      header[0] = 1;
+      header.writeUInt32BE(8, 4);
+      return Buffer.concat([header, Buffer.from('verified')]);
+    },
+    async inspect(id) {
+      assert.equal(id, worker);
+      return inspect && events.includes('remove') ? inspect(structuredClone(row)) : row;
+    },
+  };
+}
+
+test('slow guard image checks and creates share the operation deadline and never start after expiry', async () => {
+  for (const imageMs of [3999, 4000, 4001, 6500]) for (const createMs of [11999, 12000, 12001, 14440, 20500]) {
+    const events = [], cancel = new AbortController();
+    const docker = workerDocker(events);
+    const inspect = docker.inspect, request = docker.request;
+    docker.inspect = async (id, opts) => {
+      if (id !== 'control') return inspect(id);
+      assert.equal(opts.signal, cancel.signal);
+      return { Image: image };
+    };
+    docker.request = async (method, path, body, options) => {
+      if (path.startsWith('/images/')) {
+        assert.equal(options.signal, cancel.signal);
+        assert.ok(options.timeoutMs > imageMs);
+        return { Id: image, Config: { Labels: { [GUARD_LABEL]: '1', 'remote-device-farm.proxy-gateway': '1' } } };
+      }
+      if (path.startsWith('/containers/create?')) {
+        assert.equal(options.signal, cancel.signal);
+        assert.ok(options.timeoutMs > createMs && options.timeoutMs < 27000);
+        if (imageMs + createMs >= 27000) cancel.abort();
+      }
+      return request(method, path, body, options);
+    };
+    const checked = await guardImage(docker, 'control', cancel.signal);
+    const result = checkGuard(docker, checked, guest, {}, 'verify', owner, cancel.signal);
+    if (imageMs + createMs >= 27000) {
+      await assert.rejects(result, { name: 'AbortError' });
+      assert.deepEqual(events, ['create', 'remove']);
+    } else {
+      await result;
+      assert.deepEqual(events, ['create', 'start', 'remove']);
+    }
+  }
+});
+
 test('a cancelled request never starts the worker or hands out a release after cleanup', async () => {
   for (const phase of ['before', 'creating', 'removing']) {
     const cancel = new AbortController();
     const events = [];
-    let row;
-    const docker = {
-      async request(method, path, body) {
-        if (method === 'DELETE') {
-          events.push('remove');
-          if (phase === 'removing') cancel.abort();
-        } else if (method === 'POST' && path.startsWith('/containers/create?')) {
-          events.push('create');
-          row = { Id: worker, Name: '/rdf-guard-' + body.Labels[GUARD_LABEL], Image: image, State: { Running: false },
-            Config: body, HostConfig: { ...body.HostConfig, Privileged: false } };
-          if (phase === 'creating') cancel.abort();
-          return { Id: worker };
-        } else if (path === '/containers/' + worker + '/start') {
-          events.push('start');
-          row.State.Running = true;
-        } else if (path.endsWith('/exec')) return { Id: 'e'.repeat(64) };
-        else if (path.endsWith('/json')) return { Running: false, ExitCode: 0 };
-        else assert.fail(path);
-      },
-      async requestRaw() {
-        const header = Buffer.alloc(8);
-        header[0] = 1;
-        header.writeUInt32BE(8, 4);
-        return Buffer.concat([header, Buffer.from('verified')]);
-      },
-      async inspect() { return row; },
-    };
+    const docker = workerDocker(events, {
+      create() { if (phase === 'creating') cancel.abort(); },
+      remove() { if (phase === 'removing') cancel.abort(); },
+    });
     if (phase === 'before') cancel.abort();
     await assert.rejects(checkGuard(docker, image, guest, {}, 'install', owner, cancel.signal), { name: 'AbortError' });
     assert.deepEqual(events, phase === 'before' ? [] : phase === 'creating' ? ['create', 'remove'] : ['create', 'start', 'remove']);
+  }
+});
+
+test('slow removal only releases a verified, stopped worker and never replays DELETE', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const drift = [
+    row => { row.Id = guest; },
+    row => { row.Config.Labels[GUARD_LABEL] = 'other'; },
+    row => { row.HostConfig.NetworkMode = 'host'; },
+    row => { row.HostConfig.AutoRemove = false; },
+    row => { row.HostConfig.RestartPolicy.Name = 'always'; },
+    row => { row.State.Status = 'exited'; },
+    row => { row.State.Pid = 5; },
+    row => { row.State.Running = true; },
+    row => { row.State.Dead = true; },
+    row => { row.State.Paused = true; },
+    row => { row.State.Restarting = true; },
+    row => { row.State.FinishedAt = '0001-01-01T00:00:00Z'; },
+    row => { delete row.State.Running; },
+    row => { delete row.State.Pid; },
+    () => { throw httpError(503); },
+  ];
+  for (const mode of ['verify', 'install']) for (const first of [0, 1, 2]) {
+    for (const change of [...drift, 'gone', 'stopped', 'abort']) {
+      const events = [], cancel = new AbortController();
+      const deletion = Promise.withResolvers();
+      let probes = 0, outcome = 'pending';
+      const docker = workerDocker(events, {
+        remove: () => deletion.promise,
+        inspect(row) {
+          if (probes++ < first) return row;
+          if (change === 'gone') throw httpError(404);
+          row.State = { Status: 'removing', Running: false, Pid: 0, Dead: false,
+            Paused: false, Restarting: false, FinishedAt: '2026-01-01T01:00:00Z' };
+          if (change === 'abort') cancel.abort();
+          if (typeof change === 'function') change(row);
+          return row;
+        },
+      });
+      const result = checkGuard(docker, image, guest, {}, mode, owner, cancel.signal)
+        .then(() => { outcome = 'released'; }, error => { outcome = error.name; });
+      await setImmediate();
+      for (let step = 0; step < 3; step++) {
+        assert.equal(outcome, 'pending');
+        t.mock.timers.tick(2500);
+        await setImmediate();
+        const stopped = step >= first && typeof change === 'string';
+        assert.equal(outcome, stopped ? (change === 'abort' ? 'AbortError' : 'released') : 'pending');
+        if (stopped) break;
+      }
+      deletion.reject(httpError(504));
+      await result;
+      await setImmediate();
+      if (typeof change === 'function') assert.equal(outcome, 'Error');
+      assert.deepEqual(events, ['create', 'start', 'remove']);
+    }
   }
 });

@@ -1,13 +1,14 @@
 import { TranslatedText } from '../TranslatedText';
 import { localizeText, t } from '../i18n';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { SessionProxyStatus } from '../SessionProxyStatus';
+import { SessionProxyStatus, useSessionProxyStatus, type ProxyState } from '../SessionProxyStatus';
 import { CITIES, NETWORK_PRESETS, networkValue, PACKAGE_RE, PROXY_HOST_RE, getTimeZones, applyEnv, loadEnv } from '../env-api';
 import type { EnvOp, EnvState } from '../env-api';
 import { Icon } from '../icons';
 import '../Env.css';
 import { CameraPanel } from './CameraPanel';
 import { EnvironmentSection } from './EnvironmentSection';
+import { networkBadges } from './network-badges';
 import { useNotifications } from '../notifications';
 
 type Status = { kind: 'busy'; text: string } | undefined;
@@ -25,7 +26,7 @@ const ERROR_TITLES: Record<EnvOp, string> = {
 
 // Device environment: network conditions, location, appearance, device state, links, app helpers.
 export function EnvPanel({ sessionId, proxyOnly, onOpenProxy, proxyDialogOpen, proxyState, active, running, readForViewer = false, onShowTouchesChange, nativeTouches = false, panelId }: {
-  proxyOnly?: boolean; onOpenProxy?: () => void; proxyDialogOpen?: boolean; proxyState?: string;
+  proxyOnly?: boolean; onOpenProxy?: () => void; proxyDialogOpen?: boolean; proxyState?: ProxyState;
   sessionId: string; active: boolean; running: boolean; readForViewer?: boolean; onShowTouchesChange?: (enabled: boolean) => void; nativeTouches?: boolean; panelId?: string;
 }) {
   const { notify, notifyError } = useNotifications();
@@ -35,8 +36,9 @@ export function EnvPanel({ sessionId, proxyOnly, onOpenProxy, proxyDialogOpen, p
   const [status, setStatus] = useState<Record<string, Status>>({});
   const [network, setNetwork] = useState<string | null>(null);
   const conditionsRevision = useRef(0);
-  const [networkOpen, setNetworkOpen] = useState(false);
   const [proxyRevision, setProxyRevision] = useState(0);
+  const canReadProxy = !!(proxyOnly && onOpenProxy && active && running && !proxyDialogOpen);
+  const route = useSessionProxyStatus(sessionId, canReadProxy, proxyState, proxyRevision);
   const [networkEdit, setNetworkEdit] = useState<string | null>(null);
   const networkDraft = networkEdit ?? network ?? 'full';
   const networkPreset = NETWORK_PRESETS.find(p => p.id === networkDraft);
@@ -273,8 +275,12 @@ export function EnvPanel({ sessionId, proxyOnly, onOpenProxy, proxyDialogOpen, p
         </div>
       </EnvironmentSection>
 
-      <EnvironmentSection title={t('ui.8006cb7a4968')} description={t(proxyOnly ? 'androidProxy.networkDescription' : 'ui.e5df65da8950')} icon="wifi" tone="connection" onOpenChange={setNetworkOpen}
-        badge={network ? NETWORK_PRESETS.find(p => p.id === network)?.label ?? t('ui.c89c773e603d') : undefined} pending={(status.network ?? status.proxy)?.text}>
+      <EnvironmentSection title={t('ui.8006cb7a4968')} description={t(proxyOnly ? 'androidProxy.networkDescription' : 'ui.e5df65da8950')} icon="wifi" tone="connection"
+        onOpenChange={open => { if (open && route.needsRefresh()) setProxyRevision(n => n + 1); }}
+        badges={networkBadges(network, !proxyOnly ? { kind: 'device', enabled: env?.proxy?.enabled }
+          : canReadProxy && !route.reading ? { kind: 'confirmed', status: route.status }
+          : { kind: 'session', state: proxyState })}
+        pending={(status.network ?? status.proxy)?.text}>
         <div className="env-group">
           <h3>{t('environment.networkConditions')}</h3>
           <form className="env-row env-select-row" onSubmit={event => {
@@ -291,8 +297,7 @@ export function EnvPanel({ sessionId, proxyOnly, onOpenProxy, proxyDialogOpen, p
           </form>
           <p className="env-hint">{t('ui.ebcf7730487a')}</p>
         </div>
-        {proxyOnly ? <SessionProxyStatus key={sessionId + ':' + proxyRevision + ':' + proxyState}
-          sessionId={sessionId} active={active && running && networkOpen && !proxyDialogOpen} onEdit={onOpenProxy}/>
+        {proxyOnly ? <SessionProxyStatus status={route.status} reading={route.reading} onEdit={onOpenProxy}/>
         : <section className="env-group env-proxy" aria-labelledby="env-proxy-title">
           <div className="env-proxy-heading"><h3 id="env-proxy-title">{t('ui.101dbc6ce5fb')}</h3>
             <p className="env-hint">{t('ui.3363378664d9')}</p>

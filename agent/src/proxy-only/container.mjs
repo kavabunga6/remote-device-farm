@@ -2,7 +2,7 @@ import { isIPv4 } from 'node:net';
 import { guardImage } from './guard-worker.mjs';
 import { sendProxy } from './exec-input.mjs';
 import { execInContainer } from '../emu-console.mjs';
-import { proxyCommand, proxyError } from './policy.mjs';
+import { MANAGEMENT_INTERFACE, PROXY_INTERFACE, proxyCommand, proxyError } from './policy.mjs';
 
 const LABEL = 'remote-device-farm.proxy-gateway';
 export const PROXY_ONLY = 'remote-device-farm.proxy-only';
@@ -63,7 +63,9 @@ async function command(docker, id, action) {
   const r = await execInContainer(docker, id, [...CLI, action], [], 6000, 512);
   if (r.exitCode !== 0 || r.truncated || r.stderr) throw proxyError();
   const value = JSON.parse(r.stdout);
-  if (value.configured === false) return { configured: false, ...(action === 'clear' && { epoch: value.epoch }) };
+  if (value.configured === false) return { configured: false, ...(action === 'clear' && {
+    epoch: value.epoch, remoteDns: value.remoteDns === true,
+  }) };
   if (value.configured === true && ['http', 'socks5'].includes(value.protocol)) {
     return { configured: true, protocol: value.protocol };
   }
@@ -106,11 +108,13 @@ export async function gatewayOperation(docker, session, agent, expectedId, reque
   // slow Docker guard. A single-use epoch prevents a late apply after reset.
   let offline = false;
   try {
-    const { epoch } = await command(docker, helper.Id, 'clear');
+    const { epoch, remoteDns } = await command(docker, helper.Id, 'clear');
     if (!/^[a-f0-9-]{36}$/.test(epoch)) throw proxyError();
     if (params.op === 'clear') return { configured: false };
     offline = true;
-    if (!confined) throw proxyError();
+    // A gateway created before an agent upgrade may still forward DNS to a
+    // public resolver. It may be cleared, but must never receive a new proxy.
+    if (!confined || !remoteDns) throw proxyError();
     budget.signal?.throwIfAborted();
     await budget.verify?.();
     budget.signal?.throwIfAborted();
@@ -155,5 +159,12 @@ export function configureProtectedEmulator(body, gateway) {
   body.Labels[PROXY_ONLY] = gateway.id;
   body.HostConfig.Dns = ['127.0.0.1'];
   body.HostConfig.Sysctls = { ...body.HostConfig.Sysctls, 'net.ipv6.conf.all.disable_ipv6': '1', 'net.ipv4.ip_forward': '0' };
-  body.NetworkingConfig.EndpointsConfig[gateway.network] = {};
+  // Docker does not guarantee attachment order at creation. Pin both names
+  // so an automatically assigned interface cannot claim the management name.
+  const endpoints = body.NetworkingConfig.EndpointsConfig;
+  const management = endpoints[body.HostConfig.NetworkMode];
+  if (!management || endpoints[gateway.network] || Object.keys(endpoints).length !== 1) throw proxyError();
+  const ifname = 'com.docker.network.endpoint.ifname';
+  management.DriverOpts = { ...management.DriverOpts, [ifname]: MANAGEMENT_INTERFACE };
+  endpoints[gateway.network] = { DriverOpts: { [ifname]: PROXY_INTERFACE } };
 }

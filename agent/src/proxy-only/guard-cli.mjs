@@ -17,7 +17,7 @@ try {
     namespace: readlinkSync('/proc/self/ns/net'), interfaces: networkInterfaces(),
     routes: read('/proc/net/route'), forward: read('/proc/sys/net/ipv4/ip_forward'),
     ipv6Disabled: read('/proc/sys/net/ipv6/conf/all/disable_ipv6'),
-  });
+  }, mode);
   if (mode === 'install') {
     // One atomic transaction. No flush, replace, host commands or retry.
     const nftables = rules.map(row => row.table ? { create: row } : { add: row });

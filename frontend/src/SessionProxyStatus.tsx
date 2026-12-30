@@ -12,23 +12,35 @@ export function proxySummary(status?: ProxyStatus) {
   return title + ' · ' + protocol.toUpperCase();
 }
 
-export function SessionProxyStatus({ sessionId, active, onEdit }: {
-  sessionId: string; active: boolean; onEdit?: () => void;
-}) {
-  const [status, setStatus] = useState<ProxyStatus>();
-  const [reading, setReading] = useState(true);
-  const canRead = active && !!onEdit;
+export type ProxyState = 'enabled' | 'disabled' | 'unknown';
+
+// The collapsed heading and expanded card must describe the same route.
+// Never carry an endpoint across sessions, permission changes or a refresh.
+export function useSessionProxyStatus(sessionId: string, canRead: boolean, state: ProxyState | undefined, revision: number) {
+  const key = canRead ? JSON.stringify([sessionId, state, revision]) : null;
+  const [result, setResult] = useState<{ key: string; status?: ProxyStatus; receivedAt: number }>();
   useEffect(() => {
-    if (!canRead) return;
+    if (!key) { setResult(undefined); return; }
     const controller = new AbortController();
-    setReading(true);
-    void proxyApi.read(sessionId, controller.signal).then(result => {
-      if (!controller.signal.aborted) setStatus(result);
+    void proxyApi.read(sessionId, controller.signal).then(status => {
+      if (!controller.signal.aborted) setResult({ key, status, receivedAt: Date.now() });
     }).catch(() => {
-      if (!controller.signal.aborted) setStatus(undefined);
-    }).finally(() => { if (!controller.signal.aborted) setReading(false); });
+      if (!controller.signal.aborted) setResult({ key, receivedAt: Date.now() });
+    });
     return () => controller.abort();
-  }, [sessionId, canRead]);
+  }, [sessionId, key]);
+  const current = result?.key === key ? result : undefined;
+  return {
+    reading: !!key && !current,
+    status: current?.status,
+    // Another client can change the protocol without toggling networkEnabled.
+    needsRefresh: () => !!current && (!current.status || Date.now() - current.receivedAt >= 5000),
+  };
+}
+
+export function SessionProxyStatus({ status, reading, onEdit }: {
+  status?: ProxyStatus; reading: boolean; onEdit?: () => void;
+}) {
   const selection = status?.configured ? status.selection : undefined;
   return <section className="env-group env-proxy" aria-labelledby="env-proxy-title">
     <h3 id="env-proxy-title">{t('androidProxy.only')}</h3>

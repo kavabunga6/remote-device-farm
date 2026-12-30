@@ -39,11 +39,15 @@ for (const variant of [{ width: 1440, theme: 'light', scale: 1 }, { width: 1440,
     }
     await section.getByRole('button', { name: 'Установить прокси' }).click();
     await expect(section.locator('.env-proxy-state')).toContainText('Прокси включёнproxy.example:3128');
+    const summary = page.locator('.env-card > summary').filter({ hasText: 'Сеть' });
+    await expect(summary.locator('.env-card-badge').first()).toHaveText('HTTP-прокси устройства');
+    await expect(summary).not.toContainText('proxy.example');
     await expect(page.getByRole('tab', { name: 'Логкат', exact: true })).not.toContainText(/99|Ошиб/);
     await section.scrollIntoViewIfNeeded();
     await page.screenshot({ path: fileURLToPath(new URL('../../.tmp-ui/device-proxy/proxy-'+variant.width+'-'+variant.theme+'.png', import.meta.url)) });
     await section.getByRole('button', { name: 'Выключить прокси' }).click();
     await expect(section.locator('.env-proxy-state')).toContainText('Прокси выключен');
+    await expect(summary.locator('.env-card-badge').filter({ hasText: 'HTTP-прокси устройства' })).toHaveCount(0);
     expect(changes).toEqual([{ op: 'proxy', params: { host: 'proxy.example', port: 3128 } }, { op: 'proxy', params: { reset: true } }]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
   });

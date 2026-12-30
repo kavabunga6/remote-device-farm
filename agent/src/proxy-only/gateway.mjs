@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { validateProxy, proxyError } from './policy.mjs';
 import { openTunnel, readPart } from './tunnel.mjs';
 import { resolveDns, tcpDns } from './resolver.mjs';
+import { ProxyNames } from './proxy-names.mjs';
 
 const MAX_FLOWS = 192;
 const HANDSHAKE_MS = 15_000;
@@ -18,8 +19,9 @@ class Flow {
   #timer = setTimeout(() => this.close(), HANDSHAKE_MS);
   #sockets = new Set();
 
-  constructor(proxy, flows) {
+  constructor(proxy, flows, names) {
     this.proxy = proxy;
+    this.names = names;
     this.flows = flows;
     flows.add(this);
   }
@@ -53,10 +55,10 @@ class Flow {
 
 // The emulator uses CONNECT for tunnels. Some versions send an absolute
 // HTTP/1.x URI on port 80. Never pass local proxy credentials to an origin.
-export function parseRequest(bytes) {
+export function parseRequest(bytes, names) {
   const [first, ...headers] = bytes.toString('latin1').split('\r\n');
   const connect = /^CONNECT ([a-z0-9.-]+):([0-9]{1,5}) HTTP\/1\.[01]$/i.exec(first);
-  if (connect) return { host: connect[1], port: Number(connect[2]) };
+  if (connect) return { host: names?.lookup(connect[1]) ?? connect[1], port: Number(connect[2]) };
   const plain = /^([A-Z]+) (http:\/\/[^\s\\#]+|\/[^\s\\#]*) HTTP\/1\.[01]$/.exec(first);
   if (!plain || plain[1] === 'CONNECT') throw proxyError();
   const hosts = headers.filter(h => /^host:/i.test(h));
@@ -64,7 +66,11 @@ export function parseRequest(bytes) {
   const authority = hosts[0].slice(5).trim();
   if (!/^[a-z0-9.-]+(?::\d{1,5})?$/i.test(authority)) throw proxyError();
   const url = new URL(plain[2], 'http://' + authority);
-  if (url.protocol !== 'http:' || url.username || url.password || url.host !== new URL('http://' + authority).host) throw proxyError();
+  const declared = new URL('http://' + authority);
+  const mapped = names?.lookup(url.hostname);
+  if (url.protocol !== 'http:' || url.username || url.password || url.port !== declared.port ||
+      (url.hostname !== declared.hostname && mapped !== declared.hostname)) throw proxyError();
+  if (mapped) url.hostname = mapped;
   const keep = headers.filter(h => h && !/^(?:proxy-[^:]*|connection|host):/i.test(h));
   if (keep.some(h => !/^[a-z0-9_-]+:[^\r\n\0]*$/i.test(h))) throw proxyError();
   const request = [plain[1] + ' ' + url.pathname + url.search + ' HTTP/1.1', 'Host: ' + url.host,
@@ -73,7 +79,7 @@ export function parseRequest(bytes) {
 }
 
 async function serveTcp(flow, socket) {
-  const { host, port, request } = parseRequest(await readPart(socket));
+  const { host, port, request } = parseRequest(await readPart(socket), flow.names);
   const destination = await openTunnel(flow, host, port);
   if (flow.signal.aborted) throw proxyError();
   if (request) destination.write(request, 'latin1');
@@ -84,6 +90,7 @@ async function serveTcp(flow, socket) {
 export class ProxyGateway {
   #epoch = randomUUID();
   #flows = new Set();
+  #names = new ProxyNames();
   #proxy;
   #listeners = [];
 
@@ -95,6 +102,7 @@ export class ProxyGateway {
   clear() {
     if (!this.#epoch) throw proxyError();
     this.#proxy = undefined;
+    this.#names.clear();
     this.#epoch = randomUUID();
     for (const flow of this.#flows) flow.close();
     return this.#epoch;
@@ -109,7 +117,7 @@ export class ProxyGateway {
 
   #flow() {
     if (!this.#proxy || this.#flows.size >= MAX_FLOWS) return null;
-    return new Flow(this.#proxy, this.#flows);
+    return new Flow(this.#proxy, this.#flows, this.#names);
   }
 
   #accept(socket, handler) {
@@ -128,9 +136,11 @@ export class ProxyGateway {
     udp.on('message', (packet, remote) => {
       const flow = this.#flow();
       if (!flow) return;
-      resolveDns(flow, packet).then(response => {
-        if (!flow.signal.aborted) udp.send(response, remote.port, remote.address, () => {});
-      }).catch(() => {}).finally(() => flow.close());
+      try {
+        const response = resolveDns(flow, packet);
+        udp.send(response, remote.port, remote.address, () => {});
+      } catch { /* Drop malformed queries without forwarding them. */ }
+      finally { flow.close(); }
     });
     try {
       await Promise.all([once(proxy.listen(port, host), 'listening'), once(dns.listen(dnsPort, host), 'listening'),

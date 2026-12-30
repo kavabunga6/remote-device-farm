@@ -114,5 +114,5 @@ export async function sealGuest(docker, detail, session, agent, expected, image,
 export async function verifyGuard(docker, detail, session, agent, self, signal) {
   const target = await topology(docker, detail, session, agent, null, signal);
   const [namespace] = await probe(docker, detail.Id, 'verify');
-  await checkGuard(docker, await guardImage(docker, self), detail.Id, { ...target, namespace }, 'verify', agent, signal);
+  await checkGuard(docker, await guardImage(docker, self, signal), detail.Id, { ...target, namespace }, 'verify', agent, signal);
 }
