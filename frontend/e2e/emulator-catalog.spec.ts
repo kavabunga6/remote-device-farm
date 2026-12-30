@@ -187,6 +187,50 @@ test('slow polls are coalesced and a stale catalog cannot erase an accepted buil
 
 const buildJob = (index: number, state: string) => ({ id: `build-${index}`, package: images[index].package, image: `registry/image-${index}`, state });
 
+const interruptedImport = 'Во время импорта образа прервалось соединение с Docker. Повторите сборку.';
+for (const [phase, theme, width, fontScale, cases] of [
+  ['import', 'light', 1366, 1, [
+    [{ errorCode: 'build_import_timeout' }, 'Docker не успел импортировать образ за 30 минут. Проверьте нагрузку на диск узла сборки.'],
+    [{ errorCode: 'build_import_interrupted' }, interruptedImport],
+    [{ errorCode: 'build_archive_incomplete' }, 'Архив образа неполный. Повторите сборку.'],
+    [{ errorCode: 'build_failed', stage: 'importing', error: 'build_archive_incomplete' }, 'Архив образа неполный. Повторите сборку.'],
+  ]],
+  ['validation', 'dark', 1440, 1.5, [
+    [{ errorCode: 'image_check_create_timeout' }, 'За 15 минут Docker не подтвердил создание контейнера для проверки образа.'],
+    [{ errorCode: 'image_check_start_timeout' }, 'За 5 минут Docker не подтвердил запуск контейнера для проверки образа.'],
+    [{ errorCode: 'image_check_boot_timeout' }, 'За 11 минут узел не получил результат проверки образа.'],
+    [{ errorCode: 'validation_unavailable', error: 'Docker API request timed out' }, 'Во время проверки образа Docker не ответил вовремя.'],
+  ]],
+  ['legacy', 'light', 1280, 1.25, [
+    [{ errorCode: 'ECONNRESET', stage: 'importing', error: 'socket closed' }, interruptedImport],
+    [{ errorCode: 'build_failed', stage: 'importing', error: 'read ECONNRESET' }, interruptedImport],
+    [{ errorCode: 'ECONNRESET', stage: 'building', error: 'read ECONNRESET' }, 'read ECONNRESET'],
+    [{ errorCode: 'validation_unavailable', error: 'renderer mismatch' }, 'renderer mismatch'],
+  ]],
+] as const) {
+  test(`catalog explains ${phase} failures without moving status controls in ${theme} theme`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    const jobs = cases.map(([details], index) => ({ ...buildJob(index, 'failed'), ...details }));
+    const dialog = await setup(page, theme, fontScale, { ...catalog, jobs });
+    const rows = dialog.locator('.emulator-catalog-item');
+    for (const [index, [, expected]] of cases.entries()) {
+      const row = rows.filter({ hasText: images[index].package });
+      await expect(row.locator('.emulator-catalog-error')).toHaveText(expected);
+    }
+    const positions = await rows.evaluateAll(items => items.map(item => {
+      const error = item.querySelector('.emulator-catalog-error')!;
+      const status = item.querySelector('.emulator-catalog-status')!.getBoundingClientRect();
+      return { right: status.right, gap: status.left - error.getBoundingClientRect().right, overflow: error.scrollWidth - error.clientWidth };
+    }));
+    for (const { right, gap, overflow } of positions) {
+      expect(Math.abs(right - positions[0].right)).toBeLessThanOrEqual(1);
+      expect(gap).toBeGreaterThanOrEqual(0);
+      expect(overflow).toBeLessThanOrEqual(1);
+    }
+    await page.screenshot({ path: capturePath(`catalog-errors-${phase}-${theme}-${width}.png`) });
+  });
+}
+
 test('queued cancellation is immediate, sends the original builder and survives a stale poll', async ({ page }) => {
   await page.clock.install();
   const queued = buildJob(0, 'queued'), cancelled = { ...queued, state: 'cancelled' };

@@ -5,6 +5,11 @@ import { diagnostic } from './diagnostics.mjs';
 
 const MIN_API_MINOR = 44;
 const MAX_ERROR_RESPONSE_BYTES = 1024 * 1024;
+const IMAGE_IMPORT_TIMEOUT_MS = 30 * 60_000;
+
+function importFailure(code) {
+  return Object.assign(new Error(code), { code });
+}
 
 // HTTP and streaming mechanics shared by Docker operations.
 export class DockerTransport {
@@ -44,6 +49,12 @@ export class DockerTransport {
       const finish = (error, value) => {
         if (settled) return;
         settled = true; clearTimeout(timer); signal?.removeEventListener('abort', abort);
+        // An early reply to /images/load must not leave the upload open or
+        // report success before the entire source archive has been checked.
+        if (payload instanceof Readable && !payload.readableEnded) {
+          req.destroy();
+          error ??= importFailure('build_archive_incomplete');
+        }
         if (error) { if (payload instanceof Readable) payload.destroy(); reject(error); } else resolve(value);
       };
       const req = http.request({ socketPath: this.socketPath, path, method,
@@ -101,20 +112,34 @@ export class DockerTransport {
 
   /** Import one exported file with backpressure; multi-gigabyte image archives never enter a Buffer. */
   async importImageArchive(containerId, { signal } = {}) {
-    await this.request('GET', '/version', undefined, { signal });
-    const response = await new Promise((resolve, reject) => {
-      const request = http.get({ socketPath: this.socketPath, path: `${this.apiPrefix}/containers/${encodeURIComponent(containerId)}/archive?path=/tmp/rdf-image.tar` }, resolve);
-      const abort = () => request.destroy(signal?.reason instanceof Error ? signal.reason : new Error('build_cancelled'));
-      signal?.addEventListener('abort', abort, { once: true });
-      request.setTimeout(30_000, () => request.destroy(new Error(diagnostic('docker.41e03f9255'))));
-      request.once('error', reject);
-      request.once('close', () => signal?.removeEventListener('abort', abort));
-      if (signal?.aborted) abort();
-    });
+    signal?.throwIfAborted();
+    // Docker can stop consuming the upload while unpacking a layer. That
+    // pauses archive reads too, so both directions share one wall deadline.
+    const deadline = AbortSignal.timeout(IMAGE_IMPORT_TIMEOUT_MS);
+    const combined = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    let response, input;
     try {
+      await this.request('GET', '/version', undefined, { signal: combined });
+      response = await new Promise((resolve, reject) => {
+        const path = `${this.apiPrefix}/containers/${encodeURIComponent(containerId)}/archive?path=/tmp/rdf-image.tar`;
+        http.get({ socketPath: this.socketPath, path, signal: combined }, resolve).once('error', reject);
+      });
       if (response.statusCode !== 200) throw new Error('build_archive_unavailable');
-      const input = Readable.from(archiveFile(response, 'rdf-image.tar'));
-      await this.request('POST', '/images/load?quiet=1', undefined, { rawBody: input, contentType: 'application/x-tar', timeoutMs: 30 * 60_000, signal, maxBytes: 4 * 1024 * 1024, onJsonEvent: () => {} });
-    } finally { response.destroy(); }
+      input = Readable.from(archiveFile(response, 'rdf-image.tar'), { objectMode: false });
+      await this.request('POST', '/images/load?quiet=1', undefined, {
+        rawBody: input, contentType: 'application/x-tar', timeoutMs: IMAGE_IMPORT_TIMEOUT_MS,
+        signal: combined, maxBytes: 4 * 1024 * 1024, onJsonEvent: () => {},
+      });
+      combined.throwIfAborted();
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (deadline.aborted) throw importFailure('build_import_timeout');
+      if (['ECONNRESET', 'EPIPE', 'ERR_STREAM_PREMATURE_CLOSE'].includes(error.code) ||
+          error.message === diagnostic('docker.20656b0e63')) throw importFailure('build_import_interrupted');
+      throw error;
+    } finally {
+      input?.destroy();
+      response?.destroy();
+    }
   }
 }

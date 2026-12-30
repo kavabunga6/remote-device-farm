@@ -104,6 +104,96 @@ test('cleanup refuses containers and networks without matching ownership',async(
   await assert.rejects(checker.cleanupNetwork('unrelated','our-check'),/unrelated/);
 });
 
+test('a Docker ID containing 404 is not proof of cleanup', async () => {
+  for (const statusCode of [undefined, 403, 409, 500, 503]) {
+    const docker = fakeDocker();
+    const checker = new EmulatorImageValidator({ docker, agentId: 'builder' });
+    const error = Object.assign(new Error('failed to inspect 01ab404cd'), { statusCode });
+    docker.inspect = docker.request = async () => { throw error; };
+    await assert.rejects(checker.cleanup('01ab404cd', 'our-check'), error);
+    await assert.rejects(checker.cleanupNetwork('01ab404cd', 'our-check'), error);
+  }
+});
+
+test('slow first unpack, start and Android verification have independent budgets and never retry a POST', async () => {
+  const stages = [
+    ['/containers/create', 15, 'image_check_create_timeout'],
+    ['/containers/checker-id/start', 5, 'image_check_start_timeout'],
+    ['/containers/checker-id/wait', 11, 'image_check_boot_timeout'],
+  ];
+  for (const [prefix, minutes, code] of stages) {
+    for (const elapsed of [59_999, 60_001, minutes * 60_000 - 1, minutes * 60_000, minutes * 60_000 + 1]) {
+      const docker = fakeDocker();
+      const request = docker.request.bind(docker);
+      docker.request = async (method, path, body, options) => {
+        const reply = await request(method, path, body, options);
+        if (method === 'POST' && path.startsWith(prefix)) {
+          assert.equal(options.timeoutMs, minutes * 60_000);
+          if (elapsed >= options.timeoutMs) throw new Error('Docker API request timed out');
+        }
+        return reply;
+      };
+      const run = new EmulatorImageValidator({ docker, agentId: 'builder' }).run('image', { entry });
+      if (elapsed >= minutes * 60_000) {
+        await assert.rejects(run, { code });
+        assert.ok(!docker.calls.some(call => call.path.includes('/logs?')));
+      } else {
+        assert.equal((await run).adbSecure, true);
+      }
+      assert.equal(docker.calls.filter(call => call.path.startsWith(prefix)).length, 1);
+      assert.deepEqual(docker.calls.filter(call => call.method === 'DELETE').map(call => call.path),
+        ['/containers/checker-id?force=1&v=1', '/networks/network-id']);
+    }
+  }
+});
+
+test('a late create after cancellation is cleaned by immutable ID without booting or deleting a replacement', async () => {
+  for (const visibleAfter of [0, 1, 2, 4, Infinity]) {
+    for (const owned of [true, false]) {
+      const docker = fakeDocker();
+      const checker = new EmulatorImageValidator({ docker, agentId: 'builder' });
+      const abort = new AbortController();
+      const request = docker.request.bind(docker);
+      const inspect = docker.inspect.bind(docker);
+      let probes = 0, deleted = false, reconciliation;
+      docker.request = async (method, path, ...args) => {
+        const reply = await request(method, path, ...args);
+        if (path.startsWith('/containers/create')) {
+          abort.abort(new Error('preempted'));
+          throw new Error('connection lost');
+        }
+        if (method === 'DELETE' && path.startsWith('/containers/')) deleted = true;
+        return reply;
+      };
+      docker.inspect = async id => {
+        if (!deleted && probes++ < visibleAfter) {
+          if (probes === 2) throw Object.assign(new Error('busy'), { statusCode: 503 });
+          throw Object.assign(new Error('missing'), { statusCode: 404 });
+        }
+        const details = await inspect(id);
+        if (!owned) details.Config.Labels = { ...details.Config.Labels, 'remote-device-farm.agent': 'another-agent' };
+        return details;
+      };
+      const reconcile = checker.reconcileLateCreate.bind(checker);
+      checker.reconcileLateCreate = (name, identity) => {
+        assert.match(name, /^rdf-image-check-/);
+        reconciliation = reconcile(name, identity, async () => {});
+        return reconciliation;
+      };
+      const run = checker.run('image', { entry, signal: abort.signal });
+      if (!owned && !visibleAfter) await assert.rejects(run, { code: 'image_check_cleanup' });
+      else await assert.rejects(run, /preempted/);
+      if (visibleAfter && !owned && Number.isFinite(visibleAfter)) await assert.rejects(reconciliation, /unrelated/);
+      else await reconciliation;
+      assert.equal(deleted, owned && Number.isFinite(visibleAfter));
+      assert.ok(probes <= 6);
+      assert.ok(!docker.calls.some(call => call.path.endsWith('/start')));
+      assert.ok(docker.calls.filter(call => call.method === 'DELETE' && call.path.startsWith('/containers/'))
+        .every(call => call.path === '/containers/checker-id?force=1&v=1'));
+    }
+  }
+});
+
 test('cleanup failures propagate even when validation was preempted by a user start',async()=>{
   const control=Object.create(AgentControl.prototype);
   Object.assign(control,{config:{agentId:'builder'},preparing:new Map(),startQueue:Promise.resolve(),imageCheckFlight:null,imageCheckController:null,

@@ -5,6 +5,22 @@ import type { User } from './auth.js';
 
 type AuditTarget = { action: string; targetType?: string; targetId?: string };
 
+const BUILD_FAILURE = 'emulator_image.build_failed';
+
+// Older imports inherited the default success outcome. Normalize those on read
+// without rewriting the audit trail or changing the meaning of cancellations.
+export function auditOutcome(action: string, outcome: string) {
+  return action === BUILD_FAILURE && outcome === 'success' ? 'failed' : outcome;
+}
+
+function failedBuildPackage(value: string | undefined) {
+  // Match the SDK package shape and the build request limit. Never allow
+  // arbitrary semicolon-separated text, registry credentials or build output.
+  if (typeof value !== 'string' || value.length > 120) return undefined;
+  const match = /^system-images;android-([1-9]\d{1,2})(?:\.\d{1,3})?(?:-ext\d{1,3})?;[a-z0-9][a-z0-9_.-]*;(?:x86_64|x86|arm64-v8a|armeabi-v7a)$/.exec(value);
+  return match && Number(match[1]) >= 21 ? value : undefined;
+}
+
 function safeTarget(value: string | undefined): string | undefined {
   return value && /^[A-Za-z0-9._-]{1,100}$/.test(value) ? value : undefined;
 }
@@ -111,7 +127,8 @@ export async function recordAuditEvent(pool: Pick<Pool, 'query'>, event: {
   targetId?: string;
   outcome?: 'success' | 'failed' | 'denied';
 }): Promise<void> {
-  const targetId = safeTarget(event.targetId);
+  const targetId = event.action === BUILD_FAILURE && event.targetType === 'emulator_image'
+    ? failedBuildPackage(event.targetId) : safeTarget(event.targetId);
   const subject = event.targetType === 'session' && targetId
     ? await pool.query('SELECT owner_user_id FROM rental_history WHERE session_id=$1', [targetId])
     : null;
@@ -120,7 +137,7 @@ export async function recordAuditEvent(pool: Pick<Pool, 'query'>, event: {
     'VALUES($1,$2,$3,$4,$5,$6,$7)',
     [event.actor?.id || null, event.actor?.username || null,
       subject?.rows[0]?.owner_user_id || null,
-      event.action, event.outcome || 'success', event.targetType || null, targetId || null],
+      event.action, auditOutcome(event.action, event.outcome ?? 'success'), event.targetType || null, targetId || null],
   );
 }
 

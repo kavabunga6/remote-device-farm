@@ -10,7 +10,7 @@ import type { Pool } from 'pg';
 import type { AgentHub } from '../src/agent.js';
 import type { Config } from '../src/config.js';
 import { AuthService, newToken, tokenHash } from '../src/auth.js';
-import { installAuditTrail } from '../src/audit.js';
+import { installAuditTrail, recordAuditEvent } from '../src/audit.js';
 import { ApiError } from '../src/http-common.js';
 import { generateAdbKeyPair } from '../src/adb-key.js';
 import { createServerContext } from '../src/server-context.js';
@@ -271,6 +271,37 @@ test('user settings, managed identity, password rotation, rental history and saf
     const secondPage = await request('/api/admin/audit?limit=2&before=' + first.nextCursor, newCookie);
     const second = await secondPage.json() as { events: Array<{ id: string }> };
     assert.ok(second.events.every(item => !first.events.some(previous => previous.id === item.id)));
+
+    // Historical events must display the build failure without rewriting the audit trail.
+    const action = 'emulator_image.build_failed';
+    const legacy = await database.query<{ id: string }>(
+      "INSERT INTO audit_events(action,target_type) VALUES($1,'emulator_image') RETURNING id::text", [action]);
+    const failures = await request('/api/admin/audit?action=' + action, newCookie);
+    const history = (await failures.json() as { events: Array<{ id: string; outcome: string; targetId: string | null }> }).events;
+    assert.equal(history[0]?.id, legacy.rows[0]!.id);
+    assert.equal(history[0]?.outcome, 'failed');
+    assert.equal(history[0]?.targetId, null);
+    assert.deepEqual((await database.query('SELECT outcome FROM audit_events WHERE id=$1', [legacy.rows[0]!.id])).rows,
+      [{ outcome: 'success' }]);
+
+    const packages = ['21', '34-ext10', '36.1', '37.0'].flatMap(version =>
+      ['x86_64', 'x86', 'arm64-v8a', 'armeabi-v7a'].map(abi => `system-images;android-${version};google_apis;${abi}`));
+    const maxLength = 'system-images;android-36.1;'.padEnd(120 - ';x86_64'.length, 'a') + ';x86_64';
+    const invalid = ['SECRET_MARKER', maxLength.replace(';x86', 'a;x86'), packages[0]!.replace('21', '20'),
+      ...['\n', ';', '/', '@', ':', ' '].map(c => packages[0]!.replace('google_apis', 'google' + c + 'apis'))];
+    for (const targetId of [...packages, maxLength, ...invalid]) {
+      await recordAuditEvent(pool, { action, targetType: 'emulator_image', targetId });
+    }
+    const written = await database.query('SELECT outcome,target_id FROM audit_events WHERE action=$1 AND id>$2 ORDER BY id',
+      [action, legacy.rows[0]!.id]);
+    assert.deepEqual(written.rows, [...packages, maxLength, ...invalid.map(() => null)].map(target_id => ({ outcome: 'failed', target_id })));
+    for (const other of ['emulator_image.build_cancelled', 'images.cleanup_failed', 'session.failed']) {
+      await recordAuditEvent(pool, { action: other, targetType: 'emulator_image', targetId: packages[0] });
+      const result = await request('/api/admin/audit?action=' + other, newCookie);
+      const [event] = (await result.json() as { events: Array<{ outcome: string; targetId: string | null }> }).events;
+      assert.equal(event?.outcome, 'success');
+      assert.equal(event?.targetId, null);
+    }
     const allAudit = await database.query<Record<string, unknown>>('SELECT * FROM audit_events ORDER BY id');
     const allLogs = await database.query<Record<string, unknown>>('SELECT * FROM service_logs ORDER BY id');
     assert.equal(JSON.stringify(allLogs.rows).includes('SECRET_MARKER'), false);

@@ -10,8 +10,24 @@ import { redactDiagnostic } from './session-diagnostics.mjs';
 
 export const IMAGE_CHECK_VERSION = 1;
 export class ImageCheckDeferred extends Error { constructor() { super('Image check yielded to a user session'); this.code = 'image_check_deferred'; } }
-const missing = error => /No such container|not found|404/i.test(String(error?.message));
+const missing = error => error?.statusCode != null ? error.statusCode === 404
+  : /^(?:404$|no such (?:container|network)\b|network \S+ not found$)/i.test(String(error?.message));
 const label = 'remote-device-farm.image-check';
+// Docker can unpack a freshly imported multi-GB image on the first create.
+// Neither unpacking nor container startup consumes the Android boot budget.
+const CREATE_MS = 15 * 60_000;
+const START_MS = 5 * 60_000;
+
+async function checkPost(docker, path, body, signal, timeoutMs, code) {
+  signal?.throwIfAborted();
+  try {
+    return await docker.request('POST', path, body, { signal, timeoutMs });
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (error.message !== diagnostic('docker.41e03f9255') && error.code !== 'ETIMEDOUT') throw error;
+    throw Object.assign(new Error(code, { cause: error }), { code });
+  }
+}
 
 export function imageCheckResult(output) {
   const line = String(output).split(/\r?\n/).findLast(line => line.startsWith('RDF_VALIDATION '));
@@ -32,7 +48,7 @@ export class EmulatorImageValidator {
 
   async cleanup(id, identity) {
     let details;
-    try { details = await this.docker.inspect(id); } catch (error) { if (missing(error)) return; throw error; }
+    try { details = await this.docker.inspect(id); } catch (error) { if (missing(error)) return false; throw error; }
     const labels = details.Config?.Labels || {};
     if (labels[label] !== identity || labels['remote-device-farm.agent'] !== this.agentId || labels['remote-device-farm.role'] !== 'image-validation') {
       throw new Error(diagnostic('emulator-image-validation.d75125277b'));
@@ -40,17 +56,33 @@ export class EmulatorImageValidator {
     const immutableId = details.Id;
     try { await this.docker.request('DELETE', `/containers/${immutableId}?force=1&v=1`, undefined, { timeoutMs: 90_000 }); }
     catch (error) {
-      if (missing(error)) return;
-      if (!/timeout|already.*(?:remov|progress)/i.test(error.message)) throw error;
+      if (missing(error)) return true;
+      if (!/timeout|timed out|already.*(?:remov|progress)/i.test(error.message)) throw error;
       const deadline = Date.now() + 90_000;
       while (Date.now() < deadline) {
-        try { await this.docker.inspect(immutableId); } catch (error) { if (missing(error)) return; throw error; }
+        try { await this.docker.inspect(immutableId); } catch (error) { if (missing(error)) return true; throw error; }
         await delay(250);
       }
       throw new Error(diagnostic('emulator-image-validation.a05e82a682'));
     }
-    try { await this.docker.inspect(immutableId); } catch (error) { if (missing(error)) return; throw error; }
+    try { await this.docker.inspect(immutableId); } catch (error) { if (missing(error)) return true; throw error; }
     throw new Error(diagnostic('emulator-image-validation.1400d9df7b'));
+  }
+
+  // An aborted create may continue in dockerd after the first inspect returns
+  // 404. Never start or recreate it. Recheck only this UUID and its owner,
+  // without holding up user sessions. Startup recovery covers agent restarts.
+  async reconcileLateCreate(name, identity, wait = delay) {
+    for (const ms of [1000, 5000, 30_000, 120_000, CREATE_MS]) {
+      await wait(ms, undefined, { ref: false });
+      try {
+        if (await this.cleanup(name, identity)) return;
+      } catch (error) {
+        const transient = error.statusCode >= 500 || ['ECONNRESET', 'ETIMEDOUT', 'EPIPE'].includes(error.code)
+          || error.message === diagnostic('docker.41e03f9255');
+        if (!transient || ms === CREATE_MS) throw error;
+      }
+    }
   }
 
   async cleanupNetwork(id, identity) {
@@ -111,15 +143,19 @@ export class EmulatorImageValidator {
       if (!this.driDevice) throw new Error(diagnostic('emulator-image-validation.9f84211fea'));
       body.HostConfig.Devices.push({ PathOnHost: this.driDevice, PathInContainer: this.driDevice, CgroupPermissions: 'rwm' });
     }
-    let id, networkId;
+    let id, networkId, creating = false;
     try {
       const network = await this.docker.request('POST','/networks/create',{Name:networkName,Driver:'bridge',Internal:true,EnableIPv6:false,Labels:body.Labels},{signal});
       networkId=network.Id;
-      const created = await this.docker.request('POST', '/containers/create?name=' + name, body, { signal });
+      onLine('Preparing validation container: ' + device + ' / ' + mode);
+      signal?.throwIfAborted();
+      creating = true;
+      const created = await checkPost(this.docker, '/containers/create?name=' + name, body, signal, CREATE_MS, 'image_check_create_timeout');
       id = created.Id;
+      signal?.throwIfAborted();
       onLine('Checking Android boot, ADB authentication and renderer: '+device+' / '+mode);
-      await this.docker.request('POST', `/containers/${id}/start`, undefined, { signal });
-      const waited = await this.docker.request('POST', `/containers/${id}/wait`, undefined, { timeoutMs: this.timeoutMs, signal });
+      await checkPost(this.docker, `/containers/${id}/start`, undefined, signal, START_MS, 'image_check_start_timeout');
+      const waited = await checkPost(this.docker, `/containers/${id}/wait`, undefined, signal, this.timeoutMs, 'image_check_boot_timeout');
       const bytes = await this.docker.request('GET', `/containers/${id}/logs?stdout=1&stderr=1`, undefined, { raw: true, maxBytes: 512 * 1024, signal });
       const output = Buffer.isBuffer(bytes) ? bytes.toString('utf8') : String(bytes);
       if(waited?.StatusCode!==0)for(const line of output.split(/\r?\n/).filter(Boolean).slice(-100))onLine(redactDiagnostic(line).slice(0,300));
@@ -133,7 +169,10 @@ export class EmulatorImageValidator {
       return { ...result, imageId: metadata.Id, device, mode, checkedAt: new Date().toISOString() };
     } finally {
       try {
-        await this.cleanup(id??name,identity);
+        const found = await this.cleanup(id ?? name, identity);
+        if (creating && !id && !found) {
+          void this.reconcileLateCreate(name, identity).catch(() => console.error('image_check_cleanup', name));
+        }
         await this.cleanupNetwork(networkId??networkName,identity);
       } catch(error) { error.code='image_check_cleanup'; throw error; }
     }

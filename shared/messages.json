@@ -15451,6 +15451,34 @@
     "ru": "Сборщик перезапустился во время остановки. Проверьте узел перед новой сборкой.",
     "en": "The builder restarted while stopping. Check the node before starting another build."
   },
+  "images.error.build_import_timeout": {
+    "ru": "Docker не успел импортировать образ за 30 минут. Проверьте нагрузку на диск узла сборки.",
+    "en": "Docker did not finish importing the image within 30 minutes. Check disk activity on the build node."
+  },
+  "images.error.build_import_interrupted": {
+    "ru": "Во время импорта образа прервалось соединение с Docker. Повторите сборку.",
+    "en": "The connection to Docker dropped during image import. Run the build again."
+  },
+  "images.error.build_archive_incomplete": {
+    "ru": "Архив образа неполный. Повторите сборку.",
+    "en": "The image archive is incomplete. Run the build again."
+  },
+  "images.error.image_check_create_timeout": {
+    "ru": "За 15 минут Docker не подтвердил создание контейнера для проверки образа.",
+    "en": "Docker did not confirm creation of the image validation container within 15 minutes."
+  },
+  "images.error.image_check_start_timeout": {
+    "ru": "За 5 минут Docker не подтвердил запуск контейнера для проверки образа.",
+    "en": "Docker did not confirm that the image validation container started within 5 minutes."
+  },
+  "images.error.image_check_boot_timeout": {
+    "ru": "За 11 минут узел не получил результат проверки образа.",
+    "en": "The node received no image validation result within 11 minutes."
+  },
+  "images.error.image_check_timeout": {
+    "ru": "Во время проверки образа Docker не ответил вовремя.",
+    "en": "Docker did not respond in time during image validation."
+  },
   "build.step": {
     "ru": "Шаг {step} из {total}",
     "en": "Step {step} of {total}"

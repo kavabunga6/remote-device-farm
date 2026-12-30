@@ -1,6 +1,7 @@
 import { uiMessage } from '../messages.js';
 import type { Express, Request } from 'express';
 import { hashPassword, verifyPassword } from '../auth.js';
+import { auditOutcome } from '../audit.js';
 import { profileField } from '../user-profile.js';
 import { transaction } from '../db.js';
 import { ApiError, isUuid, route } from '../http-common.js';
@@ -89,7 +90,7 @@ function auditJson(row: Record<string, unknown>) {
     actorUserId: row.actor_user_id ? String(row.actor_user_id) : null,
     actorUsername: row.actor_username ? String(row.actor_username) : null,
     subjectUserId: row.subject_user_id ? String(row.subject_user_id) : null,
-    action: String(row.action), outcome: String(row.outcome),
+    action: String(row.action), outcome: auditOutcome(String(row.action), String(row.outcome)),
     targetType: row.target_type ? String(row.target_type) : null,
     targetId: row.target_id ? String(row.target_id) : null,
   };

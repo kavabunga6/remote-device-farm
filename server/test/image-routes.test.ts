@@ -660,7 +660,12 @@ test('new completed builds require full runtime evidence; validating and failed 
     for(const validation of [null,{}, {version:1,checks:{off:{bootCompleted:true}}}]) {
       await assert.rejects(f.worker.recordJobs([{...completedJob('incomplete'),validation}],'builder'),/runtime validation/);
     }
-    await f.worker.recordJobs([{...completedJob('checking'),state:'validating',validation:null},{...completedJob('bad-image'),state:'failed',validation:null}],'builder');
+    const failed: AgentJob = { ...completedJob('bad-image'), state: 'failed', validation: null,
+      error: 'SECRET_MARKER', log: ['SECRET_MARKER'] };
+    await f.worker.recordJobs([{ ...completedJob('checking'), state: 'validating', validation: null }, failed], 'builder');
+    await f.worker.recordJobs([failed], 'builder');
+    const failures = await f.db.query("SELECT outcome,target_id,detail FROM audit_events WHERE action='emulator_image.build_failed'");
+    assert.deepEqual(failures.rows, [{ outcome: 'failed', target_id: PLAY, detail: null }]);
     assert.equal((await f.db.query('SELECT * FROM emulator_images')).rows.length,0);
     assert.equal((await f.db.query("SELECT * FROM profiles WHERE id LIKE 'emu-%'")).rows.length,0);
     await f.worker.recordJobs([{...completedJob('proven'),validation:proof}],'builder');

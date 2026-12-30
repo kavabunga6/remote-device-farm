@@ -5,12 +5,22 @@ const BUILD_ERRORS = new Set([
   'build_disk_reserve', 'build_memory_reserve', 'build_host_pressure', 'build_metrics_unavailable',
   'build_worker_unavailable', 'build_cache_ownership', 'build_cleanup_failed', 'build_busy',
   'build_interrupted', 'build_cancelled',
+  'build_import_timeout', 'build_import_interrupted', 'build_archive_incomplete',
+  'image_check_create_timeout', 'image_check_start_timeout', 'image_check_boot_timeout',
 ]);
 
 export function buildError(job: BuildJob) {
-  return job.errorCode && BUILD_ERRORS.has(job.errorCode)
-    ? t(('images.error.' + job.errorCode) as MessageKey)
-    : localizeText(job.error ?? '');
+  const { errorCode, error, stage } = job;
+  if (errorCode && BUILD_ERRORS.has(errorCode)) return t(('images.error.' + errorCode) as MessageKey);
+  // Older agents reported transport failures without the specific Docker operation.
+  if (errorCode === 'validation_unavailable' && error === 'Docker API request timed out')
+    return t('images.error.image_check_timeout');
+  if (stage === 'importing') {
+    if (errorCode === 'ECONNRESET' || /^(?:(?:read|write) )?ECONNRESET$/.test(error ?? ''))
+      return t('images.error.build_import_interrupted');
+    if (error === 'build_archive_incomplete') return t('images.error.build_archive_incomplete');
+  }
+  return localizeText(error ?? '');
 }
 
 export function jobLabel(job: BuildJob): string {
