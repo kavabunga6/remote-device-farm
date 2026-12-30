@@ -1,5 +1,7 @@
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode, type Ref } from 'react';
+import { farmCacheReference } from '../../shared/image-cache-references.mjs';
 import { t } from './i18n';
+import { CacheTag, type TagAction } from './CacheTag';
 import { imageDisplay, profileImageReference } from './registry-images';
 import { Icon } from './icons';
 import type { ManagedImage } from './image-management-api';
@@ -44,7 +46,7 @@ const referenceKinds = new Set(['catalog', 'profile', 'device', 'session', 'queu
 const hints = {
   catalog: 'catalog', profile: 'profile', device: 'device', session: 'session', queue: 'queue',
   prewarm: 'prewarm', index: 'index', build: 'build', transfer: 'prewarm', container: 'container',
-  sharedRegistry: 'external', foreignAlias: 'external', reference: 'reference',
+  sharedRegistry: 'external', foreignAlias: 'foreignAlias', cacheChild: 'cacheChild', reference: 'reference',
 } as const;
 
 // Only the node cache sends a generic reference blocker. A registry profile is
@@ -62,20 +64,103 @@ function protectionKinds(item: ManagedImage) {
 }
 
 type ProtectionKind = ReturnType<typeof protectionKinds>[number];
-const reason = (kind: ProtectionKind) => kind === 'reference' ? t('images.reason.protected') : t(`images.reason.${kind}`);
-export const protectionTitle = (item: ManagedImage) => protectionKinds(item).map(reason).join(' · ');
+const usesSharedXorg = (item: ManagedImage) => item.containerDetails?.some(entry => entry.sharedXorg);
+type Container = NonNullable<ManagedImage['containerDetails']>[number];
 
-export function ImageProtection({ item }: { item: ManagedImage }) {
+export function containerTitle(entry: Container) {
+  if (entry.sharedXorg) return t('images.reason.sharedXorg');
+  if (entry.workload === 'emulator') return t('ui.e6033cd72f50');
+  if (entry.workload === 'read-ahead') return t('images.reason.readAhead');
+  if (entry.workload === 'image-validation') return t('ui.814d5c2acd76');
+  return '';
+}
+
+function reason(item: ManagedImage, kind: ProtectionKind) {
+  if (kind === 'container' && item.containerDetails?.length) {
+    const titles = new Set(item.containerDetails.map(containerTitle));
+    if (!titles.has('')) return [...titles].join(' · ');
+  }
+  return kind === 'reference' ? t('images.reason.protected') : t(`images.reason.${kind}`);
+}
+export const protectionTitle = (item: ManagedImage) => protectionKinds(item).map(kind => reason(item, kind)).join(' · ');
+
+function protectionHelp(item: ManagedImage, kind: ProtectionKind) {
+  if (kind === 'container' && usesSharedXorg(item)) return t('images.help.sharedXorg');
+  if (kind === 'foreignAlias' && item.containers?.length) return t('images.help.containerAlias');
+  return t(`images.help.${kind === 'protected' ? 'refresh' : hints[kind]}`);
+}
+
+// Avoid repeating the same repository's digest next to a named Docker tag.
+function foreignAliases(item: ManagedImage) {
+  const refs = [...new Set([...item.tags, ...(item.digests ?? [])])];
+  const other = refs.filter(ref => !farmCacheReference(ref));
+  const aliases = other.length ? other : refs;
+  const named = new Set(aliases.filter(ref => !ref.includes('@')).map(tag => tag.slice(0, tag.lastIndexOf(':'))));
+  return aliases.filter(ref => !ref.includes('@') || !named.has(ref.split('@')[0]));
+}
+
+function BlockerDetails({ item, kind, tagAction }: { item: ManagedImage; kind: ProtectionKind; tagAction?: TagAction }) {
+  if (kind === 'cacheChild') return item.dependentIds?.map(id => <code key={id} dir="ltr">{id}</code>);
+  if (kind === 'foreignAlias') return foreignAliases(item).map(ref =>
+    <CacheTag key={ref} name={ref} action={item.tagRemoval?.tags.includes(ref) ? tagAction : undefined} />);
+  if (kind === 'container') {
+    const details = new Map(item.containerDetails?.map(entry => [entry.id, entry]));
+    return item.containers?.map(id => {
+      const entry = details.get(id);
+      return <div key={id} className="image-container-ref">
+        {entry && details.size > 1 && containerTitle(entry) && <span>{containerTitle(entry)}</span>}
+        <code dir="ltr" title={id}>{entry?.name ? entry.name + ' · ' + id.slice(0, 12) : id}</code>
+        {entry?.running && <span>{t('ui.0232a305412b')}</span>}
+      </div>;
+    });
+  }
+  if (!['session', 'queue', 'device', 'prewarm'].includes(kind)) return null;
+  const ids = [...new Set(item.uses.filter(use => use.kind === kind).map(use => use.id))];
+  return ids.map(id => <code key={id} dir="ltr">{id}</code>);
+}
+
+export function ImageProtection({ item, tagAction }: { item: ManagedImage; tagAction?: TagAction }) {
   return <ul className="image-protection-list">{protectionKinds(item).map(kind => <li key={kind}>
-    <strong>{reason(kind)}</strong>
-    <div>{t(`images.help.${kind === 'protected' ? 'refresh' : hints[kind]}`)}</div>
+    <strong>{reason(item, kind)}</strong>
+    <BlockerDetails item={item} kind={kind} tagAction={tagAction} />
+    {!(kind === 'foreignAlias' && tagAction) && <div>{protectionHelp(item, kind)}</div>}
   </li>)}</ul>;
 }
 
-export function ManagedImageUsage({ item }: { item: ManagedImage }) {
+export function ImageUsageCells({ item, canDelete, disabled, onDelete, onUntag, children }: {
+  item: ManagedImage; canDelete: boolean; disabled: boolean; onDelete: () => void; onUntag?: (tag: string) => void; children?: ReactNode;
+}) {
+  const details = useRef<HTMLDetailsElement>(null);
+  const protectedImage = Boolean(item.blockers.length);
+  const explain = Boolean(item.id && protectedImage);
+  const tagAction = canDelete && onUntag && item.tagRemoval?.tags.length && item.blockers.length === 1
+    && item.blockers[0] === 'foreignAlias' && !item.containers?.length && !item.uses.length
+    ? { open: onUntag, disabled } : undefined;
+  const name = item.package ?? imageKey(item);
+  const reveal = () => {
+    if (!details.current) return;
+    details.current.open = true;
+    details.current.querySelector('summary')?.focus();
+    details.current.scrollIntoView({ block: 'nearest' });
+  };
+  return <>
+    <td><ManagedImageUsage item={item} details={details} tagAction={tagAction} />{children}</td>
+    {canDelete && <td className="image-action-cell">
+      <button className={'icon-button ' + (protectedImage ? 'image-protection-button' : 'danger-icon')} type="button"
+        title={protectedImage ? protectionTitle(item) : t('images.delete')}
+        aria-label={explain ? t('images.protectionReasons') + ' · ' + name : t('images.deleteImage', { p0: name })}
+        disabled={!explain && (disabled || protectedImage)} onClick={explain ? reveal : onDelete}>
+        <Icon name={protectedImage ? 'shield' : 'trash'} size={17} />
+      </button>
+    </td>}
+  </>;
+}
+
+function ManagedImageUsage({ item, details, tagAction }: { item: ManagedImage; details: Ref<HTMLDetailsElement>; tagAction?: TagAction }) {
   const profiles = item.uses.filter(use => use.kind === 'profile');
   const latest = item.uses.some(use => use.kind === 'catalog');
   const protectedImage = Boolean(item.blockers.length);
+  const dockerReason = item.id && (item.blockers.includes('foreignAlias') || item.blockers.includes('container'));
   const profileLinks = <div className="image-profile-links">{profiles.map(profile => <a href={'#/admin/profiles?profile=' + encodeURIComponent(profile.id)} key={profile.id} title={profile.name}><Icon name="phone" size={13}/><span>{profile.name}</span></a>)}</div>;
   return <div className="image-usage">
     <div className="image-status-line">
@@ -86,6 +171,13 @@ export function ManagedImageUsage({ item }: { item: ManagedImage }) {
       {protectedImage && latest && <span className="image-current-label">{t('images.latest')}</span>}
     </div>
     {profiles.length > 1 ? <ImageProfileDisclosure count={profiles.length}>{profileLinks}</ImageProfileDisclosure> : profiles.length > 0 && profileLinks}
-    {protectedImage && <details className="image-protection-details"><summary>{t('images.protectionReasons')}<Icon name="chevronDown" size={13} /></summary><ImageProtection item={item}/></details>}
+    {protectedImage && <details ref={details} className="image-protection-details">
+      <summary>
+        {dockerReason && <span className="image-protection-preview">{protectionTitle(item)}</span>}
+        <span className={dockerReason ? 'image-protection-open' : undefined}>{t('images.protectionReasons')}</span>
+        <Icon name="chevronDown" size={13} />
+      </summary>
+      <ImageProtection item={item} tagAction={tagAction}/>
+    </details>}
   </div>;
 }

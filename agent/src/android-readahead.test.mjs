@@ -120,6 +120,7 @@ test('the helper runs only bounded SDK reads, with no devices, network, guest cr
   assert.doesNotMatch(JSON.stringify(body), /registry-pull-only|ADBKEY|\/rdf-data|\/android-home|\/dev\/kvm/);
   assert.match(body.Labels[identityLabel], /^[0-9a-f-]{36}$/);
   assert.equal(body.Labels['remote-device-farm.managed'], 'true');
+  assert.equal(body.Labels['remote-device-farm.read-ahead'], 'true');
   assert.equal(body.Labels['remote-device-farm.session'], undefined);
   const host = body.HostConfig;
   assert.equal(host.NetworkMode, 'none');

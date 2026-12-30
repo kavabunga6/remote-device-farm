@@ -278,8 +278,10 @@ async function handleCommand(message, connectionSignal) {
   if (['stop', 'kill'].includes(message.action)) startups.get(message.sessionId)?.abort(new Error(agentMessage('agent.1af461dcc07c')));
   const options = startup ? { signal: AbortSignal.any([startup.signal, AbortSignal.timeout(60 * 60_000)]), onProgress: progressReporter(progress =>
     send({ type: 'startup-progress', requestId: id, sessionId: message.sessionId, progress })) } : {};
-  // A cache removal is owned by the requesting connection, even across a reconnect.
-  if (message.action === 'image-cache-remove') options.signal = connectionSignal;
+  // Reads may also be cancelled individually. Writes belong to this broker connection.
+  if (message.action === 'image-cache' || message.action === 'image-cache-remove' || message.action === 'image-cache-untag') {
+    options.signal = connectionSignal;
+  }
   // Start the budget before dispatch so a waiter on either session lock
   // cannot connect a previously rejected proxy after the broker times out.
   if (message.action === 'android-proxy') {
@@ -318,6 +320,7 @@ function connect() {
   socket = connection;
   let welcomeTimer;
   const disconnected = new AbortController();
+  const cacheReads = new Map();
   watchBrokerSocket(connection);
   socket.on('open', async () => {
     if (closing || socket !== connection) return;
@@ -352,6 +355,18 @@ function connect() {
     try { message = JSON.parse(raw.toString('utf8')); } catch { return; }
     if (message.type === 'welcome' && message.hostId === config.agentId) return welcome();
     if (!connection.welcomed) return;
+    if (message.type === 'cancel-image-cache') {
+      cacheReads.get(message.id)?.abort();
+      return;
+    }
+    if (message.type === 'command' && message.action === 'image-cache') {
+      const { id } = message;
+      if (typeof id !== 'string' || !id || id.length > 128 || cacheReads.has(id)) return;
+      const read = new AbortController();
+      cacheReads.set(id, read);
+      void handleCommand(message, AbortSignal.any([disconnected.signal, read.signal])).finally(() => cacheReads.delete(id));
+      return;
+    }
     if (message.type === 'command') handleCommand(message, disconnected.signal);
     else if (message.type === 'alert-ack') alerts.delete(String(message.id));
     else if (message.type === 'tunnel-open') void tunnels.open(message);

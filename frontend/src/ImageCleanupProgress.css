@@ -1,0 +1,66 @@
+.modal.image-cleanup-dialog.image-progress-dialog {
+  width: min(34rem, calc(100vw - 48px));
+}
+.image-progress-dialog .image-dialog-body {
+  display: grid;
+  gap: 1rem;
+}
+.image-progress-row {
+  display: grid;
+  gap: .75rem;
+  min-width: 0;
+}
+.image-progress-row + .image-progress-row {
+  border-block-start: 1px solid var(--ui-border);
+  padding-block-start: 1rem;
+}
+.image-progress-meta, .image-progress-stage {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .35rem .625rem;
+  font-size: .875rem;
+  line-height: 1.5;
+}
+.image-progress-meta strong, .image-progress-row code {
+  overflow-wrap: anywhere;
+}
+.image-progress-meta strong {
+  font-size: 1rem;
+}
+.image-progress-row code, .image-progress-time {
+  color: var(--ui-subtle);
+  font-size: .8125rem;
+}
+.image-progress-time, .image-progress-stage strong {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+.image-progress-stage span:not(.activity-indicator) {
+  flex: 1 1 10rem;
+}
+.image-progress-row progress {
+  display: block;
+  width: 100%;
+  height: .5rem;
+  border: 0;
+  border-radius: 1rem;
+  overflow: hidden;
+  color: var(--accent);
+  accent-color: var(--accent);
+  background: var(--ui-border);
+}
+.image-progress-row progress::-webkit-progress-bar { background: var(--ui-border); }
+.image-progress-row progress::-webkit-progress-value { background: var(--accent); }
+.image-progress-row progress::-moz-progress-bar { background: var(--accent); }
+.image-progress-row progress:indeterminate {
+  background: linear-gradient(90deg, var(--ui-border) 30%, var(--accent) 50%, var(--ui-border) 70%) 100% 0 / 300% 100%;
+}
+.image-progress-row progress:indeterminate::-webkit-progress-bar { background: transparent; }
+.image-progress-row progress:indeterminate::-moz-progress-bar { background: transparent; }
+@media (prefers-reduced-motion: no-preference) {
+  .image-progress-row progress:indeterminate { animation: image-progress 1.6s ease-in-out infinite; }
+  @keyframes image-progress { to { background-position: 0 0; } }
+}
+.image-progress-dialog .image-dialog-body p { margin: 0; }
+.image-process .button { margin-inline-start: auto; }

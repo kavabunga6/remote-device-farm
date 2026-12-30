@@ -3,6 +3,25 @@ import test from 'node:test';
 import type WebSocket from 'ws';
 import { AgentRequests } from '../src/agent-requests.js';
 const meta = (action = 'adb') => ({ ws: {} as WebSocket, hostId: 'host', sessionId: 'session', action });
+test('only an in-flight image inventory RPC sends a cancellation on its own socket', async () => {
+  for (const action of ['image-cache', 'image-cache-remove', 'image-cache-untag', 'start']) {
+    for (const phase of ['before', 'during', 'after']) {
+      const requests = new AgentRequests(), controller = new AbortController();
+      const messages: unknown[] = [];
+      const ws = { readyState: 1, send: (data: string) => messages.push(JSON.parse(data)) } as unknown as WebSocket;
+      let sent = '';
+      if (phase === 'before') controller.abort();
+      const task = requests.request({ ...meta(action), ws }, 2000, id => { sent = id; }, controller.signal);
+      if (phase === 'after') requests.take(sent)!.resolve({});
+      controller.abort();
+      if (phase === 'after') await task;
+      else await assert.rejects(task, { name: 'AbortError' });
+      assert.equal(Boolean(sent), phase !== 'before');
+      assert.deepEqual(messages, action === 'image-cache' && phase === 'during' ? [{ type: 'cancel-image-cache', id: sent }] : []);
+      assert.equal(requests.hasAction('session', action), false);
+    }
+  }
+});
 test('RPC timeout, send failure and response settle once and release their timers', async () => {
   const requests = new AgentRequests();
   let id = '';

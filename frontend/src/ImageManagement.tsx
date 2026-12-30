@@ -14,11 +14,15 @@ import { ImageRollbackDialog } from './ImageRollbackDialog';
 import { ImageInventorySummary } from './ImageInventorySummary';
 import { HeadingSlot } from './HeadingSlot';
 import { useDisclosureDismiss } from './useDisclosureDismiss';
-import { ManagedImageDetails, ManagedImageUsage, imageKey, ImageProtection, protectionTitle } from './ManagedImageDetails';
+import { ManagedImageDetails, ImageUsageCells, containerTitle, imageKey } from './ManagedImageDetails';
+import { CleanupPlanDetails, CleanupResult, layerSize } from './ImageCleanupDetails';
+import { ImageCleanupProgress, cleanupStage } from './ImageCleanupProgress';
+import { useImageCleanup } from './useImageCleanup';
+import { useImageCleanupJobs } from './useImageCleanupJobs';
 import { useAccess } from './permissions';
 import { useAdminDialog } from './useAdminDialog';
 import { useNotifications } from './notifications';
-import { imageManagementApi as api, type ManagedImage, type RegistryInventory, type CleanupPolicy, type CleanupPlan, type CleanupJob } from './image-management-api';
+import { imageManagementApi as api, type ManagedImage, type RegistryInventory, type CleanupPolicy } from './image-management-api';
 import './ImageManagement.css';
 import { FormSaveActions } from './FormSaveActions';
 const msg = (key: string) => t(key as Parameters<typeof t>[0]);
@@ -42,16 +46,27 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
   useEffect(() => () => buildRead.current?.abort(), []);
   const [tab, setTab] = useState<'registry' | 'cache' | 'policy' | 'history'>('registry');
   const [registry, setRegistry] = useState<RegistryInventory | null>(null);
-  const [cache, setCache] = useState<ManagedImage[]>([]), [policy, setPolicy] = useState<CleanupPolicy | null>(null), [jobs, setJobs] = useState<CleanupJob[]>([]);
+  const [cache, setCache] = useState<ManagedImage[]>([]), [policy, setPolicy] = useState<CleanupPolicy | null>(null);
   const cacheHosts = useMemo(() => hosts.filter(host => host.androidImages !== false), [hosts]);
   const [hostId, setHostId] = useState(cacheHosts[0]?.id ?? ''), [query, setQuery] = useState(''), [selected, setSelected] = useState<string[]>([]);
   const [usage, setUsage] = useState<'all' | 'unused' | 'protected'>('all');
   const [androidVersion, setAndroidVersion] = useState('all');
   const [savedPolicy, setSavedPolicy] = useState<CleanupPolicy | null>(null);
-  const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState('');
-  const [plans, setPlans] = useState<CleanupPlan[] | null>(null), [dialogError, setDialogError] = useState('');
-  const close = () => { if (!busy) setPlans(null); }, dialog = useAdminDialog(Boolean(plans), busy, close);
-  const active = jobs.some(job => ['queued', 'running'].includes(job.state)) || Boolean(registry?.maintenance);
+  const [loading, setLoading] = useState(true), [saving, setSaving] = useState(false), [error, setError] = useState('');
+  const monitor = useImageCleanupJobs(hosts, reloadNeeded => {
+    if (reloadNeeded) { setLoading(true); void reload(); }
+    onChanged();
+  });
+  const cleanup = useImageCleanup(cacheHosts, accepted => {
+    monitor.follow(accepted);
+    setSelected([]);
+  });
+  const { plans, wait, close, dialogError, apply, toggleProfiles } = cleanup;
+  const { jobs } = monitor;
+  const busy = saving || cleanup.busy;
+  const active = monitor.active || Boolean(registry?.maintenance);
+  const removingTag = plans?.[0]?.action === 'untag';
+  const dialog = useAdminDialog(Boolean(plans && !wait), busy, close);
   useEffect(() => { setHostId(current => cacheHosts.some(host => host.id === current) ? current : cacheHosts[0]?.id ?? ''); }, [cacheHosts]);
   const reload = async (signal?: AbortSignal, publication?: BuildPublication) => {
     // Cleanup polling, a published build and a node change can overlap.
@@ -59,13 +74,20 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
     buildRead.current?.abort();
     const awaiting = pending.current = mergePublication(pending.current, publication);
     const controller = buildRead.current = awaiting ? new AbortController() : null;
-    const inventory = controller && awaiting ? registryAfterBuild(awaiting.jobs, controller.signal) : api.registry(signal);
+    const inventory = controller && awaiting ? registryAfterBuild(awaiting.jobs, controller.signal)
+      : tab === 'cache' && !registry?.maintenance ? null : api.registry(signal);
     setError('');
-    const results = await Promise.allSettled([inventory, api.policy(signal), api.jobs(signal), tab === 'cache' && hostId ? api.cache(hostId, signal) : Promise.resolve(null)]);
+    cleanup.clearError();
+    const history = monitor.refresh(signal, true);
+    // On a fresh page the last DELETE may land just before the jobs response.
+    // Do not display a pre-DELETE inventory alongside a completed job.
+    const readCache = () => tab === 'cache' && hostId && !signal?.aborted && revision === inventoryRevision.current
+      ? api.cache(hostId, signal) : null;
+    const results = await Promise.allSettled([inventory, api.policy(signal), history, history.then(readCache, readCache)]);
     if (signal?.aborted || controller?.signal.aborted || revision !== inventoryRevision.current) return;
     pending.current = undefined;
     buildRead.current = null;
-    if (results[0].status === 'fulfilled') {
+    if (results[0].status === 'fulfilled' && results[0].value) {
       setRegistry(results[0].value);
       if (awaiting && missingManifest(results[0].value, awaiting.jobs)) setError(t('images.pendingRefresh'));
     }
@@ -73,7 +95,6 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
       const next = results[1].value.policy;
       setPolicy(current => !current || policySignature(current) === policySignature(savedPolicy) ? next : current); setSavedPolicy(next);
     }
-    if (results[2].status === 'fulfilled') setJobs(results[2].value.items);
     if (results[3].status === 'fulfilled' && results[3].value) setCache(results[3].value.items);
     else if (tab === 'cache') setCache([]);
     const failed = results.find(result => result.status === 'rejected');
@@ -83,44 +104,23 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
   };
   useEffect(() => { const controller = new AbortController(); setLoading(true); setSelected([]); void reload(controller.signal); return () => controller.abort(); }, [tab, hostId]);
   useEffect(() => {
-    if (!active) return;
-    const controller = new AbortController(); const timer = setTimeout(() => void reload(controller.signal), 2000);
+    if (monitor.active || !registry?.maintenance) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => void reload(controller.signal), 2000);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [jobs, active, tab, hostId]);
-  const preview = async (input: Record<string, unknown>, all = false) => {
-    if (busy) return;
+  }, [monitor.active, registry, tab, hostId]);
+
+  function preview(input: Record<string, unknown>, all = false) {
+    if (busy || active || loading) return;
     if (cleanupMenu.current) { cleanupMenu.current.open = false; cleanupMenu.current.querySelector('summary')?.focus(); }
-    setBusy(true); setError(''); setDialogError('');
-    try {
-      const next: CleanupPlan[] = [];
-      if (all) { for (const host of cacheHosts.filter(host => host.status === 'online')) next.push((await api.preview({ ...input, hostId: host.id })).plan); }
-      else next.push((await api.preview(input)).plan);
-      setPlans(next);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : t('images.error.unavailable')); }
-    finally { setBusy(false); }
-  };
-  const toggleProfiles = async (value: boolean) => {
-    if (!plans || busy) return; setPlans(plans.map(plan => ({ ...plan, removeProfiles: value }))); setBusy(true); setDialogError('');
-    try { setPlans(await Promise.all(plans.map(async plan => (await api.preview({ ...plan, removeProfiles: value })).plan))); }
-    catch (cause) { setDialogError(cause instanceof Error ? cause.message : t('images.error.unavailable')); }
-    finally { setBusy(false); }
-  };
-  const apply = async () => {
-    if (!plans || busy) return; setBusy(true); setDialogError('');
-    const submitted: string[] = [];
-    try {
-      for (const plan of plans.filter(plan => !plan.blocked && (plan.action === 'gc' || plan.items.length))) submitted.push((await api.enqueue(plan)).id);
-      notify({ kind: 'success', title: t('images.requested') }); setPlans(null); setSelected([]); await reload(); onChanged();
-    } catch (cause) {
-      setDialogError(cause instanceof Error ? cause.message : t('images.error.unavailable'));
-      if (submitted.length) { setPlans(null); notify({ kind: 'error', title: t('images.partialSubmission') }); await reload(); }
-    } finally { setBusy(false); }
-  };
+    setError('');
+    void cleanup.preview(input, all);
+  }
   const save = async (event: React.FormEvent) => {
-    event.preventDefault(); if (!policy || busy) return; setBusy(true); setError('');
+    event.preventDefault(); if (!policy || busy) return; setSaving(true); setError('');
     try { const clean = { ...policy }; delete (clean as CleanupPolicy & { lastRunAt?: unknown }).lastRunAt; const result = await api.save(clean); setPolicy(result.policy); setSavedPolicy(result.policy); notify({ kind: 'success', title: t('images.policySaved') }); }
     catch (cause) { setError(cause instanceof Error ? cause.message : t('images.error.unavailable')); notifyError(t('ui.8f9c4884b8f9'), cause); }
-    finally { setBusy(false); }
+    finally { setSaving(false); }
   };
   const items = tab === 'cache' ? cache : registry?.items ?? [];
   useEffect(() => {
@@ -129,7 +129,10 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
   }, [items]);
   const inventory = items.map(item => ({ item, display: imageDisplay(item) }));
   const versions = [...new Map(inventory.filter(({ display }) => display.versionKey).map(({ display }) => [display.versionKey!, display.android!])).entries()].sort(([a], [b]) => Number(b) - Number(a));
-  const visible = inventory.filter(({ item, display }) => [display.name, display.metadata, item.package, ...item.tags, ...(item.digests ?? []), item.digest ?? item.id].join(' ').toLocaleLowerCase(getLocale()).includes(query.trim().toLocaleLowerCase(getLocale())))
+  const visible = inventory.filter(({ item, display }) => [
+    display.name, display.metadata, item.package, ...item.tags, ...(item.digests ?? []), item.digest ?? item.id,
+    ...(item.containerDetails ?? []).map(entry => [entry.name, entry.id, containerTitle(entry)].join(' ')),
+  ].join(' ').toLocaleLowerCase(getLocale()).includes(query.trim().toLocaleLowerCase(getLocale())))
     .filter(({ item, display }) => (androidVersion === 'all' || display.versionKey === androidVersion) && (usage === 'all' || (usage === 'protected' ? Boolean(item.blockers.length) : !item.uses.length && !item.blockers.length))).map(({ item }) => item);
   const selectedItems = items.filter(item => selected.includes(imageKey(item)));
   const selectedBytes = selectedItems.reduce((total, item) => total + item.sizeBytes, 0);
@@ -141,7 +144,8 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
   const deletionAllowed = tab === 'registry' ? can('images.delete') : can('images.cleanup');
   const selectionLimit = tab === 'registry' ? 500 : 100;
   const selection = visible.filter(item => !item.blockers.length).slice(0, selectionLimit).map(key);
-  const profiles = plans?.flatMap(plan => plan.items.flatMap(item => item.uses?.filter(use => use.kind === 'profile') ?? [])) ?? [];
+  const profiles = plans?.filter(plan => plan.scope === 'registry' && plan.action === 'delete')
+    .flatMap(plan => plan.items.flatMap(item => item.uses?.filter(use => use.kind === 'profile') ?? [])) ?? [];
   const hasWork = plans?.some(plan => !plan.blocked && (plan.action === 'gc' || plan.items.length));
   const dirty = Boolean(policy && savedPolicy && policySignature(policy) !== policySignature(savedPolicy));
   const field = (name: keyof CleanupPolicy, min: number, max: number, enabled = true) => <label className="image-policy-field">
@@ -189,12 +193,17 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
       onPublished={publication => {
         if (tab === 'registry' || publication.registered) void reload(undefined, publication);
       }}/>}
-    {(active || busy) && <div className="image-process" role="status"><ActivityIndicator />{busy ? t('images.working') : t('images.active')}</div>}
-    {error && <div className="inline-error" role="alert">{localizeText(error)}</div>}
+    {(active || saving) && <div className="image-process" role="status">
+      <ActivityIndicator />{saving ? t('images.working') : t('images.active')}
+      {monitor.active && <button className="button outline" type="button" onClick={() => monitor.setShow(true)}>
+        {t('images.progress.title')}
+      </button>}
+    </div>}
+    {(error || cleanup.previewError) && <div className="inline-error" role="alert">{localizeText(error || cleanup.previewError)}</div>}
     {loading ? <div className="image-loading" role="status"><ActivityIndicator />{t('images.loading')}</div> : <>
       {(tab === 'registry' || tab === 'cache') && <div className="image-inventory">
         {tab === 'registry' && !registry?.supported ? empty(t('images.registryMissing'), t('images.externalDescription')) : <>
-          <ImageInventorySummary items={items} usage={usage} onFilter={setUsage} formatBytes={bytes} />
+          <ImageInventorySummary items={items} cache={tab === 'cache'} usage={usage} onFilter={setUsage} formatBytes={bytes} />
           <div className={'image-controls' + (tab === 'cache' ? ' has-node' : '')}>
             {tab === 'cache' && <label className="image-node-field"><span className="sr-only">{t('images.node')}</span><select value={hostId} disabled={busy || loading} onChange={event => setHostId(event.target.value)}>{cacheHosts.map(host => <option key={host.id} value={host.id}>{host.name}{host.status === 'offline' ? ' · ' + t('images.offline') : ''}</option>)}</select></label>}
             <AdminSearch className="image-search-field" label={t('images.search')} placeholder={t('images.searchHint')} value={query} onChange={setQuery}/>
@@ -208,7 +217,7 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
           <div className="image-inventory-list">
             {deletionAllowed && selected.length > 0 && <div className="image-selection has-selection">
               <div className="image-selection-actions">
-                <div className="image-selection-meta"><span className="image-selected-size" role="status">{t('images.selectedLayers', { p0: bytes(selectedBytes) })}</span>{hiddenSelection > 0 && <button type="button" className="image-hidden-selection" onClick={resetFilters} aria-label={t('images.showHiddenSelection', { p0: hiddenSelection })}>{t('images.hiddenSelection', { p0: hiddenSelection })}</button>}</div><button type="button" className="icon-button" title={t('images.clearSelection')} aria-label={t('images.clearSelection')} disabled={busy || active} onClick={() => setSelected([])}><Icon name="close" size={16} /></button>
+                <div className="image-selection-meta"><span className="image-selected-size" role="status">{tab === 'cache' ? t('images.planCount', { p0: selected.length }) : t('images.selectedLayers', { p0: bytes(selectedBytes) })}</span>{hiddenSelection > 0 && <button type="button" className="image-hidden-selection" onClick={resetFilters} aria-label={t('images.showHiddenSelection', { p0: hiddenSelection })}>{t('images.hiddenSelection', { p0: hiddenSelection })}</button>}</div><button type="button" className="icon-button" title={t('images.clearSelection')} aria-label={t('images.clearSelection')} disabled={busy || active} onClick={() => setSelected([])}><Icon name="close" size={16} /></button>
               <button className="button danger-outline" type="button" disabled={busy || active} onClick={() => void preview({ scope: tab, action: 'delete', ...(tab === 'registry' ? { digests: selected } : { hostId, ids: selected }) })}><Icon name="trash" size={16} />{t('images.deleteSelected', { p0: selected.length })}</button></div>
             </div>}
             {visible.length ? <div className="image-table-wrap"><table className="image-table image-inventory-table"><colgroup>
@@ -216,18 +225,21 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
             </colgroup><thead><tr>{deletionAllowed && <th scope="col"><label className="image-select-all" title={t('images.selectionLimit', { p0: selectionLimit })}><input type="checkbox" disabled={!selection.length || busy || active} checked={Boolean(selection.length && selection.every(id => selected.includes(id)))} ref={input => { if (input) input.indeterminate = selection.some(id => selected.includes(id)) && !selection.every(id => selected.includes(id)); }} onChange={event => setSelected(old => event.target.checked ? [...new Set([...old, ...selection])].slice(0, selectionLimit) : old.filter(id => !selection.includes(id)))} /><span className="sr-only">{t('images.selectAvailable', { p0: selectionLimit })}</span></label></th>}<th>{t('images.image')}</th><th>{t('images.size')}</th><th>{tab === 'registry' ? t('images.created') : t('images.used')}</th><th>{t('images.references')}</th>{deletionAllowed && <th><span className="sr-only">{t('images.delete')}</span></th>}</tr></thead><tbody>{visible.map(item => <tr key={key(item)} className={selected.includes(key(item)) ? 'is-selected' : undefined}>
               {deletionAllowed && <td className="image-select-cell"><input type="checkbox" aria-label={t('images.selectImage', { p0: item.package ?? key(item) })} disabled={busy || active || Boolean(item.blockers.length) || selected.length >= selectionLimit && !selected.includes(key(item))} checked={selected.includes(key(item))} onChange={event => setSelected(old => event.target.checked ? [...old, key(item)] : old.filter(id => id !== key(item)))} /></td>}
               <td><ManagedImageDetails item={item} repository={tab === 'registry' ? registry?.repository : null} onCopy={copy} /></td>
-              <td className="image-numeric">{bytes(item.sizeBytes)}</td>
+              <td className="image-numeric">{bytes(item.sizeBytes)}
+                {item.addedBytes != null && <small title={t('images.addedLayers', { p0: layerSize(item.addedBytes) })}>+{layerSize(item.addedBytes)}</small>}
+              </td>
               <td className="image-date">{tab === 'cache' && !item.lastUsedAt ? <><span>{t('images.lastUseUnknown')}</span><small>{t('images.discovered', { p0: dateLabel(item.firstSeenAt, 'compact') })}</small></> : <ImageDate value={tab === 'registry' ? item.createdAt : item.lastUsedAt} />}</td>
-              <td><ManagedImageUsage item={item} />
+              <ImageUsageCells item={item} canDelete={deletionAllowed} disabled={busy || active || loading}
+                onUntag={tab === 'cache' ? tag => void preview({ scope: 'cache', action: 'untag', hostId, ids: [key(item)], tag }) : undefined}
+                onDelete={() => void preview({ scope: tab, action: 'delete', ...(tab === 'registry' ? { digests: [key(item)] } : { hostId, ids: [key(item)] }) })}>
                 {tab === 'registry' && item.rollback && can('images.build') &&
                   <button type="button" className="image-policy-link" disabled={busy || active}
                     onClick={() => setRollback(item)}><Icon name="back" size={14} />{t('images.rollback')}</button>}
-              </td>
-              {deletionAllowed && <td className="image-action-cell"><button className="icon-button danger-icon" type="button" title={item.blockers.length ? protectionTitle(item) : t('images.delete')} aria-label={t('images.deleteImage', { p0: item.package ?? key(item) })} disabled={busy || active || Boolean(item.blockers.length)} onClick={() => void preview({ scope: tab, action: 'delete', ...(tab === 'registry' ? { digests: [key(item)] } : { hostId, ids: [key(item)] }) })}><Icon name={item.blockers.length ? 'shield' : 'trash'} size={17} /></button></td>}
+              </ImageUsageCells>
             </tr>)}</tbody></table></div> : empty(filtered ? t('images.noMatches') : t('images.empty'), filtered ? t('images.noMatchesHint') : t(tab === 'cache' ? 'images.emptyCacheHint' : 'images.emptyRegistryHint'))}
             <div className="image-inventory-footer"><span>{t('images.shown', { p0: visible.length, p1: items.length })}</span>{savedPolicy && <button type="button" className="image-policy-link" onClick={() => changeTab('policy')}><Icon name={automaticCleanup ? 'check' : 'pause'} size={14} />{t(automaticCleanup ? 'images.automaticEvery' : 'images.automaticOff', { p0: savedPolicy.intervalHours })}<Icon name="chevronDown" size={13} /></button>}</div>
           </div>
-          <p className="image-note image-size-note"><Icon name="info" size={14} />{t('images.sizeNote')}</p>
+          {tab === 'registry' && <p className="image-note image-size-note"><Icon name="info" size={14} />{t('images.sizeNote')}</p>}
         </>}
       </div>}
       {tab === 'policy' && policy && <form id="image-policy-form" className="image-policies" onSubmit={save}>
@@ -260,17 +272,22 @@ export function ImageManagement({ hosts, onChanged }: { hosts: Host[]; onChanged
         {jobs.length ? <div className="image-table-wrap"><table className="image-table image-history-table"><thead><tr><th>{t('images.created')}</th><th>{t('images.target')}</th><th>{t('images.state')}</th><th>{t('images.result')}</th></tr></thead><tbody>{jobs.map(job => <tr key={job.id}>
           <td className="image-date">{dateLabel(job.createdAt, 'compact')}<code title={job.id}>#{job.id.slice(0, 8)}</code></td>
           <td><strong>{job.scope === 'registry' ? t('images.tab.registry') : hosts.find(host => host.id === job.hostId)?.name ?? job.hostId}</strong><small>{job.automatic ? t('images.automatic') : t('images.manual')}</small></td>
-          <td><span className={'image-status image-job-' + job.state}>{['queued', 'running'].includes(job.state) ? <ActivityIndicator /> : <Icon name={job.state === 'done' ? 'check' : 'alert'} size={13} />}{msg('images.job.' + job.state)}</span>{['queued', 'running'].includes(job.state) && <small>{msg('images.stage.' + (['draining', 'deleting', 'collecting'].includes(job.stage) ? job.stage : 'queued'))}</small>}</td>
-          <td>{job.errorCode ? <><span>{t('images.jobError')}</span><small>{msg('images.error.' + (['changed', 'protected', 'offline', 'interrupted', 'partial'].includes(job.errorCode) ? job.errorCode : 'cleanup_failed'))}</small></> : ['queued', 'running'].includes(job.state) ? <span className="image-note">{t('images.resultPending')}</span> : t('images.removedCount', { p0: job.result?.removed?.length ?? job.result?.deleted?.length ?? 0 })}</td>
+          <td><span className={'image-status image-job-' + job.state}>{['queued', 'running'].includes(job.state) ? <ActivityIndicator /> : <Icon name={job.state === 'done' ? 'check' : 'alert'} size={13} />}{msg('images.job.' + job.state)}</span>{['queued', 'running'].includes(job.state) && <small>{cleanupStage(job)}</small>}</td>
+          <td><CleanupResult job={job} /></td>
         </tr>)}</tbody></table></div> : empty(t('images.noJobs'), t('images.historyEmptyHint'), true)}
       </div>}
     </>}
-    {plans && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) close(); }}><section className="modal image-cleanup-dialog" ref={dialog} tabIndex={-1} role="alertdialog" aria-modal="true" aria-labelledby="image-cleanup-title"><header><h2 id="image-cleanup-title">{t('images.confirm')}</h2><button className="icon-button" type="button" disabled={busy} aria-label={t('images.close')} onClick={close}><Icon name="close" size={18} /></button></header><div className="image-dialog-body">
-      <p>{plans[0]?.scope === 'registry' ? plans[0].action === 'gc' ? t('images.gcImpact') : t('images.registryImpact') : t('images.cacheImpact')}</p>
-      <ul className="image-plan-list">{plans.map((plan, index) => <li key={index}><strong>{plan.scope === 'registry' ? t('images.tab.registry') : hosts.find(host => host.id === plan.hostId)?.name ?? plan.hostId}</strong><span>{t('images.planCount', { p0: plan.items.length })}</span>{plan.blocked && <p className="inline-error">{t('images.blocked')}</p>}{plan.items.map(item => <div key={key(item)}><strong>{imageDisplay(item).name}</strong><code>{key(item)}</code>{item.blockers.length > 0 && <ImageProtection item={item}/>}</div>)}</li>)}</ul>
+    {(wait || monitor.show) && <ImageCleanupProgress wait={wait} hosts={hosts} jobs={monitor.running}
+      disconnected={monitor.disconnected} onClose={wait ? close : () => monitor.setShow(false)} />}
+    {plans && !wait && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) close(); }}><section className="modal image-cleanup-dialog" ref={dialog} tabIndex={-1} role="alertdialog" aria-modal="true" aria-labelledby="image-cleanup-title"><header><h2 id="image-cleanup-title">{t(removingTag ? 'images.tag.remove' : 'images.confirm')}</h2><button className="icon-button" type="button" disabled={busy} aria-label={t('images.close')} onClick={close}><Icon name="close" size={18} /></button></header><div className="image-dialog-body">
+      {!removingTag && <p>{plans[0]?.scope === 'registry' ? plans[0].action === 'gc' ? t('images.gcImpact') : t('images.registryImpact') : t('images.cacheImpact')}</p>}
+      <ul className="image-plan-list">{plans.map((plan, index) => <li key={index}>
+        <strong>{plan.scope === 'registry' ? t('images.tab.registry') : hosts.find(host => host.id === plan.hostId)?.name ?? plan.hostId}</strong>
+        <CleanupPlanDetails plan={plan} />
+      </li>)}</ul>
       {profiles.length > 0 && <div className="image-profile-impact"><h3>{t('images.linkedProfiles')}</h3><p>{t('images.profilesDisabled')}</p><ul>{[...new Map(profiles.map(profile => [profile.id, profile])).values()].map(profile => <li key={profile.id}>{profile.name}</li>)}</ul><label className="image-switch"><input type="checkbox" checked={plans[0].removeProfiles === true} disabled={busy} onChange={event => void toggleProfiles(event.target.checked)} />{t('images.removeProfiles')}</label></div>}
       {!hasWork && <p>{t('images.nothingToClean')}</p>}{dialogError && <p className="inline-error" role="alert">{localizeText(dialogError)}</p>}
-    </div><footer><button className="button outline" type="button" disabled={busy} onClick={close}>{t('images.cancel')}</button><button className="button danger" type="button" disabled={busy || !hasWork || Boolean(dialogError)} onClick={() => void apply()}>{busy ? t('images.submitting') : t('images.confirmAction')}</button></footer></section></div>}
+    </div><footer><button className="button outline" type="button" disabled={busy} onClick={close}>{t('images.cancel')}</button><button className="button danger" type="button" disabled={busy || !hasWork || Boolean(dialogError)} onClick={() => void apply()}>{busy ? t('images.submitting') : t(removingTag ? 'images.tag.remove' : 'images.confirmAction')}</button></footer></section></div>}
     {rollback && <ImageRollbackDialog item={rollback} onClose={() => setRollback(null)} onDone={() => {
       setRollback(null); setSelected([]); notify({ kind: 'success', title: t('images.rollbackDone') });
       void reload(); onChanged();

@@ -17,7 +17,7 @@ import { EmulatorImageValidator, ImageCheckDeferred } from './emulator-image-val
 import { DockerClient } from './docker.mjs';
 import { validateProfile } from './config.mjs';
 import { serializeAdmission } from './control-admission.mjs';
-import { prewarmImage, removeCachedImages } from './control-image-cache.mjs';
+import { prewarmImage, removeCachedImages, untagCachedImage } from './control-image-cache.mjs';
 import { EmulatorImages } from './emulator-images.mjs';
 import { BoundedImageBuilder } from './bounded-image-builder.mjs';
 import { resolveGpuBackend } from './docker-options.mjs';
@@ -168,13 +168,14 @@ export class AgentControl {
       case 'prewarmImage': return this.prewarmImage(request.image, request.auth, { signal });
       case 'emulatorJobs': return request.jobId ? { jobs: this.images.jobList({ jobId: request.jobId }) } : this.images.acknowledge(request.acknowledged);
       case 'imageCache': return this.cache.list(request.protectedRefs, signal);
-      case 'imageCacheRemove': return this.removeCachedImages(request.ids, request.protectedRefs, signal, request.timeoutMs);
+      case 'imageCacheUntag': return untagCachedImage(this, request.target, request.protectedRefs, signal, request.timeoutMs);
+      case 'imageCacheRemove': return this.removeCachedImages(request.ids, request.protectedRefs, signal, request.timeoutMs, request.untaggedOnly, request.revision);
       default: throw new Error(diagnostic('agent-control.6b12683987'));
     }
   }
 
-  removeCachedImages(ids, protectedRefs, signal, timeoutMs) {
-    return removeCachedImages(this, ids, protectedRefs, signal, timeoutMs);
+  removeCachedImages(ids, protectedRefs, signal, timeoutMs, untaggedOnly, revision) {
+    return removeCachedImages(this, ids, protectedRefs, signal, timeoutMs, untaggedOnly, revision);
   }
 
   prewarmImage(image, auth, options) {

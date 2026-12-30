@@ -3341,7 +3341,7 @@ paths:
     post:
       tags: [ Emulator images ]
       summary: Queue the exact confirmed cleanup plan
-      description: "Required permissions: images.delete for explicit registry deletion; images.cleanup otherwise."
+      description: "Requires images.delete for explicit registry deletion and images.cleanup otherwise. Cache jobs also require nodes.view. Removing a tag requires a current preview of that exact name."
       requestBody:
         required: true
         content:
@@ -3384,8 +3384,8 @@ paths:
   /api/admin/image-management/preview:
     post:
       tags: [ Emulator images ]
-      summary: Preview deletions and linked-profile changes without mutation
-      description: "Required permissions: images.view; nodes.view for node caches."
+      summary: Preview deletions, local tag removal and linked-profile changes without mutation
+      description: "Requires images.view. Node caches also require nodes.view. Previewing a local tag removal also requires images.cleanup."
       requestBody:
         required: true
         content:
@@ -6063,7 +6063,11 @@ components:
           enum: [ registry, cache ]
         action:
           type: string
-          enum: [ delete, retention, gc ]
+          enum: [ delete, retention, gc, untag ]
+        tag:
+          type: string
+          maxLength: 384
+          description: Full Docker name with an explicit tag. Only valid for manual cache untag.
         hostId:
           type: string
           maxLength: 200
@@ -6089,9 +6093,12 @@ components:
           type: string
           description: Required when queueing; obtain it from the current preview.
       additionalProperties: false
-      description: Registry delete requires digests; cache delete requires hostId and ids. Retention applies the
-        saved policy; gc collects physical storage without deleting additional manifests. Any change in
-        references invalidates the confirmation token.
+      description: >-
+        Registry delete requires digests. Cache delete requires hostId and ids. Cache untag requires hostId,
+        a single image ID in ids and one exact tag from tagRemoval.tags. Confirm with the same fields and
+        a single-use token from the same operator's preview. The token expires after ten minutes.
+        Removing the last name can remove the local image. Retention applies the
+        saved policy. Garbage collection reclaims storage without deleting additional manifests.
     ImageCleanupPolicy:
       type: object
       required: [ registryEnabled, registryKeep, registryDays, cacheEnabled, cacheDays, cacheMaxGb, intervalHours ]
@@ -8715,6 +8722,61 @@ components:
           type: string
         id:
           type: string
+        parentId:
+          type: string
+          description: Local parent image ID, when provided by Docker.
+        intermediate:
+          type: boolean
+          description: An untagged parent included in the cache cleanup preview.
+        tagRemoval:
+          type: object
+          description: Present only for eligible cache entries on agents supporting confirmed tag removal.
+          required: [ tags, revision ]
+          properties:
+            tags:
+              type: array
+              items:
+                type: string
+            revision:
+              type: string
+              pattern: "^[a-f0-9]{64}$"
+        dependentIds:
+          type: array
+          description: Direct child images still preventing removal of a selected local parent.
+          items:
+            type: string
+        addedBytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Size above the local parent. Shared layers may remain on disk.
+        containers:
+          type: array
+          items:
+            type: string
+        containerDetails:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              name:
+                type: string
+                nullable: true
+              running:
+                type: boolean
+              sharedXorg:
+                type: boolean
+              workload:
+                type: string
+                enum: [ emulator, image-validation, read-ahead ]
+                description: Optional role from farm labels. The image name and the Docker container name do not determine the role.
+            required: [ id, name, running, sharedXorg ]
+        removalRevision:
+          type: string
+          pattern: '^[a-f0-9]{64}$'
+          description: A fingerprint of local Docker references used to reject changed images during cleanup. Never submit this value as approval.
         tags:
           type: array
           items:
@@ -8799,6 +8861,9 @@ components:
     getAdminImagemanagementJobsResponseItemsItemResult1:
       type: object
       properties:
+        untagged:
+          type: boolean
+          description: The agent confirmed removal of the requested local Docker tag.
         removed:
           type: array
           items:
@@ -8814,6 +8879,15 @@ components:
     getAdminImagemanagementJobsResponseItemsItem:
       type: object
       properties:
+        totalItems:
+          type: integer
+          nullable: true
+          minimum: 0
+          description: Number of images in the confirmed node cleanup plan, including intermediate images. Compare with result.removed for confirmed deletions. Null for tag changes and registry jobs.
+        tag:
+          type: string
+          nullable: true
+          description: Local tag selected for manual removal. Visible only with nodes.view.
         id:
           type: string
         scope:
@@ -8856,7 +8930,11 @@ components:
           enum: [ registry, cache ]
         action:
           type: string
-          enum: [ delete, retention, gc ]
+          enum: [ delete, retention, gc, untag ]
+        tag:
+          type: string
+          maxLength: 384
+          description: Full Docker name with an explicit tag. Only valid for manual cache untag.
         hostId:
           type: string
         digests:
@@ -8865,6 +8943,7 @@ components:
             type: string
         ids:
           type: array
+          description: Selected local IDs. Send these unchanged with the token when submitting the job.
           items:
             type: string
         removeProfiles:
@@ -8873,6 +8952,7 @@ components:
           type: string
         items:
           type: array
+          description: All planned images, including eligible cache parents after their children.
           items:
             $ref: "#/components/schemas/getAdminImagemanagementRegistryResponseItemsItem"
         blocked:

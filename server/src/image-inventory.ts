@@ -1,9 +1,14 @@
+import { cacheReferenceKey } from '../../shared/image-cache-references.mjs';
 import type { RegistryInventory, StoredImage } from './image-maintenance-client.js';
 import type { Rollback } from './image-rollback.js';
 import { registryUseKey, type ImageUse, type ManagedImage } from './image-retention.js';
 
 export type CacheImage = {
   id: string; tags: string[]; digests: string[]; sizeBytes: number; package: string | null;
+  parentId?: string; intermediate?: boolean; addedBytes?: number; dependentIds?: string[];
+  tagRemoval?: { tags: string[]; revision: string };
+  removalRevision?: string;
+  containerDetails?: { id: string; name: string | null; running: boolean; sharedXorg: boolean; workload?: 'emulator' | 'image-validation' | 'read-ahead' }[];
   firstSeenAt: string; lastUsedAt: string | null; containers: string[]; blockers: string[]; uses?: ImageUse[];
 };
 
@@ -65,12 +70,17 @@ export function registryItems(inventory: RegistryInventory, repository: string, 
 // The node cache accepts exact Docker references as well as immutable
 // digests across mirrors. It must keep all blockers reported by the node.
 export function attachCacheUses(items: CacheImage[], refs: ImageUse[]) {
-  const findUses = indexUses(refs, ref => ref.includes('@') ? ['ref:' + ref, 'pin:' + ref.split('@')[1]] : ['ref:' + ref]);
+  const findUses = indexUses(refs, ref => {
+    const key = 'ref:' + cacheReferenceKey(ref);
+    return ref.includes('@') ? [key, 'pin:' + ref.split('@')[1]] : [key];
+  });
   for (const item of items) {
-    const keys = item.tags.map(tag => 'ref:' + tag);
-    for (const digest of item.digests) {
-      keys.push('ref:' + digest);
-      if (digest.includes('@')) keys.push('pin:' + digest.split('@')[1]);
+    // The containerd image store can use the manifest digest as its local ID
+    // and can report digest references in RepoTags instead of RepoDigests.
+    const keys = ['ref:' + item.id, 'pin:' + item.id];
+    for (const alias of [...item.tags, ...item.digests]) {
+      keys.push('ref:' + cacheReferenceKey(alias));
+      if (alias.includes('@')) keys.push('pin:' + alias.split('@')[1]);
     }
     item.uses = findUses(keys);
     if (item.uses.length && !item.blockers.includes('reference')) item.blockers.push('reference');

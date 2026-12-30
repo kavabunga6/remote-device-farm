@@ -428,10 +428,148 @@ test('cache deletion reaches only the selected node and preserves protected serv
   } finally { await f.close(); }
 });
 
+test('active cleanups remain visible when newer history reaches the page limit', async () => {
+  const f = await fixture();
+  try {
+    await f.db.exec(`INSERT INTO image_cleanup_jobs(id,scope,payload,state,created_at)
+      SELECT gen_random_uuid(), 'cache', '{"action":"delete","items":[{},{}]}'::jsonb,
+        CASE WHEN i = 0 THEN 'running' WHEN i = 1 THEN 'queued' ELSE 'done' END,
+        now() - (102 - i) * interval '1 minute' FROM generate_series(0,102) AS i`);
+    const jobs = await f.manager.jobs();
+    assert.equal(jobs.filter(job => job.state === 'done').length, 100);
+    assert.deepEqual(jobs.slice(-2).map(job => [job.state, job.totalItems]), [['queued', 2], ['running', 2]]);
+  } finally { await f.close(); }
+});
+
 function cacheItems(ids: string[]) {
   return ids.map(id => ({ id, tags: [], digests: [repo + '@' + id], sizeBytes: 2 * 1024 ** 4, package: null,
     firstSeenAt: '2026-01-01T00:00:00Z', lastUsedAt: null, containers: [], blockers: [] }));
 }
+
+test('manual untag jobs require the same approval, live role and supporting agent, never the delete command', async () => {
+  const f = await fixture();
+  try {
+    const uid = '11111111-1111-4111-8111-111111111111', role = '22222222-2222-4222-8222-222222222222';
+    const permissions = ['images.view', 'nodes.view', 'images.cleanup'];
+    await f.db.query("INSERT INTO access_roles(id,name,permissions) VALUES($1,'Cache manager',$2)", [role, permissions]);
+    await f.db.query("INSERT INTO users(id,provider,subject,username,display_name,access_role_id) VALUES($1,'local','operator','operator','Operator',$2)", [uid, role]);
+    const tag = 'qa-stage:old', revision = 'b'.repeat(64);
+    const item = { ...cacheItems([A])[0]!, tags: [tag, repo + ':current'], blockers: ['foreignAlias'], tagRemoval: { tags: [tag], revision } };
+    const input = { scope: 'cache', action: 'untag', hostId: 'node', tag, ids: [A] };
+    const sent: string[] = [];
+    let revokeDuringList = false;
+    Object.assign(f.hub, { command: async (host: string, _session: string, action: string, params: any) => {
+      if (action === 'image-cache') {
+        if (revokeDuringList) await f.db.query("UPDATE access_roles SET permissions=ARRAY['images.view','images.cleanup'] WHERE id=$1", [role]);
+        return { items: [structuredClone(item)] };
+      }
+      assert.equal(action, 'image-cache-untag');
+      assert.equal(host, 'node');
+      assert.deepEqual(params.target, { id: A, tag, revision });
+      assert.equal(params.ids, undefined);
+      sent.push(tag);
+      return { status: 'ok', tag, id: A, removed: false };
+    } });
+    const approve = async () => ({ ...input, token: (await f.manager.preview(input, uid)).token });
+    const approved = await approve();
+    await assert.rejects(f.manager.enqueue(approved, role), { code: 'changed' });
+    await assert.rejects(f.manager.enqueue(approved, null, true), { code: 'invalid' });
+    await assert.rejects(f.manager.enqueue(approved, null), { code: 'invalid' });
+    await assert.rejects(f.manager.enqueue(input, uid), { code: 'changed' });
+    await assert.rejects(f.manager.preview({ ...input, action: 'retention' }), { code: 'invalid' });
+    assert.deepEqual((await f.manager.preview({ scope: 'cache', action: 'retention', hostId: 'node' })).items, []);
+    item.tags.push('qa:another');
+    await assert.rejects(f.manager.enqueue(approved, uid), { code: 'changed' });
+    item.tags.pop();
+    const poll = f.manager.poll.bind(f.manager);
+    f.manager.poll = async () => {};
+    const revoked = await f.manager.enqueue(approved, uid);
+    await f.db.query("UPDATE access_roles SET permissions=ARRAY['images.view','nodes.view'] WHERE id=$1", [role]);
+    await poll();
+    assert.equal((await f.manager.jobs()).find(row => row.id === revoked.id).state, 'failed');
+    assert.deepEqual(sent, []);
+    await f.db.query('UPDATE access_roles SET permissions=$1 WHERE id=$2', [permissions, role]);
+    const lostGrant = await f.manager.enqueue(await approve(), uid);
+    revokeDuringList = true;
+    await poll();
+    revokeDuringList = false;
+    assert.equal((await f.manager.jobs()).find(row => row.id === lostGrant.id).errorCode, 'permission_denied');
+    assert.deepEqual(sent, []);
+    await f.db.query('UPDATE access_roles SET permissions=$1 WHERE id=$2', [permissions, role]);
+    const latest = await approve();
+    const submitted = await f.manager.enqueue(latest, uid);
+    await assert.rejects(f.profile('using-tag', 'docker.io/library/' + tag), /image_maintenance/);
+    await f.profile('unrelated', 'qa-stage:another');
+    await poll();
+    assert.deepEqual(sent, [tag]);
+    const job = (await f.manager.jobs(true)).find(row => row.id === submitted.id);
+    assert.equal(job.tag, tag);
+    assert.equal(job.state, 'done');
+    assert.equal((await f.manager.jobs()).find(row => row.id === submitted.id).tag, null);
+    assert.deepEqual(job.result, { removed: [], failed: [], untagged: true });
+    // The node reports the same alias again on the same ID. Do not replay a consumed confirmation.
+    await assert.rejects(f.manager.enqueue(latest, uid), { code: 'changed' });
+    await f.profile('using-tag', tag);
+    assert.deepEqual(f.submissions, []);
+    await poll();
+    assert.deepEqual(sent, [tag]);
+  } finally { await f.manager.stop(); await f.close(); }
+});
+
+test('manual cache approval covers hidden ancestors and a new holder invalidates approval before any delete', async () => {
+  const f = await fixture();
+  try {
+    const [leaf, parent, base] = cacheItems([C, B, A]).map(item => ({
+      ...item, package: 'system-images;android-36;default;x86_64', tags: [] as string[], digests: [] as string[],
+    }));
+    const current = { ...leaf!, parentId: B }, hidden = { ...parent!, parentId: A };
+    base!.tags = [repo + ':base'];
+    const sent: string[] = [];
+    Object.assign(f.hub, { command: async (_host: string, _session: string, action: string, params: any) => {
+      if (action === 'image-cache') return { items: [current, base!], intermediates: [hidden] };
+      assert.equal(action, 'image-cache-remove');
+      assert.equal(params.ids, undefined, 'legacy providers must not receive actionable IDs');
+      sent.push(...params.untaggedIds);
+      return { removed: params.untaggedIds, failed: [] };
+    } });
+    const input = { scope: 'cache', action: 'delete', hostId: 'node', ids: [C] };
+    const plan = await f.manager.preview(input);
+    assert.deepEqual(plan.ids, [C]);
+    assert.deepEqual(plan.items.map(item => (item as { id: string }).id), [C, B]);
+    hidden.tags.push(repo + ':new');
+    await assert.rejects(f.manager.enqueue({ ...input, token: plan.token }, null), { code: 'changed' });
+    assert.deepEqual(sent, []);
+    hidden.tags = [];
+    await f.manager.enqueue({ ...input, token: plan.token }, null);
+    await f.manager.poll();
+    assert.deepEqual(sent, [C, B]);
+    assert.equal((await f.manager.jobs())[0].totalItems, 2);
+    assert.deepEqual((await f.manager.jobs())[0].result, { removed: [C, B], failed: [] });
+  } finally { await f.manager.stop(); await f.close(); }
+});
+
+test('automatic cleanup reports the plan rechecked at execution, not the queued estimate', async () => {
+  const f = await fixture();
+  try {
+    let reads = 0;
+    const sent: string[] = [];
+    Object.assign(f.hub, { command: async (_host: string, _session: string, action: string, params: any) => {
+      if (action === 'image-cache') return {
+        items: cacheItems(reads++ ? [B] : [B, C]).map(item => ({ ...item, firstSeenAt: new Date(0).toISOString() })),
+      };
+      assert.equal(action, 'image-cache-remove');
+      sent.push(...params.ids);
+      return { removed: params.ids, failed: [] };
+    } });
+    await f.manager.enqueue({ scope: 'cache', action: 'retention', hostId: 'node' }, null, true);
+    await f.manager.poll();
+    const [job] = await f.manager.jobs();
+    assert.equal(job.state, 'done');
+    assert.equal(job.totalItems, 1);
+    assert.deepEqual(sent, [B]);
+    assert.deepEqual(job.result.removed, sent);
+  } finally { await f.manager.stop(); await f.close(); }
+});
 
 test('cache jobs checkpoint each reply and never replay uncertain commands', async () => {
   const f = await fixture();
@@ -468,6 +606,7 @@ test('cache jobs checkpoint each reply and never replay uncertain commands', asy
       const tracked = (await f.manager.jobs()).find(row => row.id === id);
       const success = index === replies.length - 1;
       assert.equal(tracked.state, success ? 'done' : 'failed');
+      assert.equal(tracked.totalItems, ids.length);
       assert.equal(tracked.errorCode, index === 0 ? 'partial' : success ? null : 'cleanup_failed');
       assert.deepEqual(tracked.result, { removed: success ? ids : [B], failed: index === 0 ? [C] : [] });
       assert.deepEqual(sent.splice(0), ids);
@@ -495,6 +634,9 @@ test('slow cache removal leaves the farm available and rechecks profiles added m
     const { id } = await f.manager.enqueue({ ...input, token: plan.token }, null);
     await Promise.race([entered.promise, f.manager.poll()]);
     assert.deepEqual(sent, [B]);
+    const [running] = await f.manager.jobs();
+    assert.equal(running.state, 'running');
+    assert.equal(running.totalItems, ids.length);
     await assert.rejects(f.manager.enqueue({ ...registry, token: gc.token }, null),
       (error: unknown) => error instanceof ApiError && error.code === 'busy');
     await f.profile('new-protection', repo + '@' + C);

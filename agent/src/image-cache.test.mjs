@@ -34,7 +34,7 @@ test('all containers, digest-pinned profiles and foreign aliases protect local i
 });
 test('addressed deletion never uses force or Docker-wide prune', async () => {
   const f = fixture(); assert.deepEqual(await f.cache.remove([id], []), { removed: [id], failed: [] });
-  assert.equal(f.calls.length, 3); assert.ok(f.calls.every(path => path.includes('force=false&noprune=true')));
+  assert.deepEqual(f.calls, ['/images/' + encodeURIComponent(id) + '?force=false&noprune=true']);
   await assert.rejects(f.cache.remove(['../../all'], []));
 });
 test('IPC rejects arbitrary deletion payloads and control refuses during preparation/build/pull', async () => {
@@ -150,7 +150,7 @@ test('unchanged lists skip disk writes, failed writes retry and concurrent use s
   assert.equal(writes, 4);
 });
 
-test('a container arriving during confirmation blocks deletion, abort prevents further alias removals', async () => {
+test('a container arriving during confirmation blocks deletion, abort prevents confirmation of the pending deletion', async () => {
   const f = fixture();
   const request = f.docker.request;
   let checks = 0;

@@ -9,5 +9,4 @@
 .node-provider-row[data-state=ready] span{color:var(--accent)}
 .node-provider-row[data-state=unavailable] span{color:var(--danger);font-weight:650}
 .host-card>.node-provider-status{padding-top:12px;border-top:1px solid var(--ui-border)}
-.node-diagnostics>.node-provider-status{margin-bottom:16px}
 :root[data-effective-theme="dark"] .node-provider-row[data-state=unavailable] span{color:#f2b3ad}

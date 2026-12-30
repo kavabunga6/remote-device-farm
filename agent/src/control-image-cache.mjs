@@ -1,9 +1,20 @@
 import { CACHE_CLEANUP_TIMEOUT_MS } from './generated/image-cleanup-timeouts.mjs';
+import { removeCacheTag } from './image-cache-tag.mjs';
 import { serializeAdmission } from './control-admission.mjs';
 import { validateImage, validateRegistryAuth } from './config.mjs';
 import { diagnostic } from './diagnostics.mjs';
 
-export async function removeCachedImages(control, ids, protectedRefs, signal, timeoutMs = CACHE_CLEANUP_TIMEOUT_MS) {
+export async function removeCachedImages(control, ids, protectedRefs, signal, timeoutMs = CACHE_CLEANUP_TIMEOUT_MS, untaggedOnly = false, revision) {
+  return runCacheCleanup(control, signal, timeoutMs, (combined, expiresAt) =>
+    control.cache.remove(ids, protectedRefs, combined, expiresAt, untaggedOnly, revision));
+}
+
+export async function untagCachedImage(control, target, protectedRefs, signal, timeoutMs) {
+  return runCacheCleanup(control, signal, timeoutMs, (combined, expiresAt) =>
+    removeCacheTag(control.cache, target, protectedRefs, combined, expiresAt));
+}
+
+async function runCacheCleanup(control, signal, timeoutMs, operation) {
   if (control.cacheCleanup || control.preparing.size || control.cachePulls || control.imageCheckFlight
     || control.images.hasActiveBuild()) {
     throw new Error('image_cache_busy');
@@ -27,7 +38,7 @@ export async function removeCachedImages(control, ids, protectedRefs, signal, ti
   // until Docker replies, while node policy changes can still complete.
   const work = serializeAdmission(control, () => {
     combined.throwIfAborted();
-    owner.done = control.cache.remove(ids, protectedRefs, combined, expiresAt).finally(release);
+    owner.done = operation(combined, expiresAt).finally(release);
     return owner;
   }).then(entry => entry.done);
   try { return await Promise.race([work, cancelled]); }

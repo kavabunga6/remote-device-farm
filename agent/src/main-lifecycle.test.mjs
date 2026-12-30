@@ -22,8 +22,8 @@ function fixture() {
     close() { this.readyState = 3; this.emit('close'); }
   }
   const context = vm.createContext({
-    AbortController, diagnostic, relayMedia: new Map(), VIDEO_PROTOCOL: 'rdf.video.v1',
-    handleCommand: (_, signal) => commandSignals.push(signal),
+    AbortController, AbortSignal, diagnostic, relayMedia: new Map(), VIDEO_PROTOCOL: 'rdf.video.v1',
+    handleCommand: async (_, signal) => { commandSignals.push(signal); },
     WebSocket: FakeWebSocket, config: { brokerUrl: 'ws://unused', token: 'unused', agentId: 'test' },
     console: { log() {}, warn() {} }, resendAlerts() { resent.push(true); }, watchBrokerSocket() {},
     announce: () => new Promise(resolve => hellos.push(resolve)),
@@ -43,11 +43,34 @@ function fixture() {
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
+test('cancelling an inventory read never interrupts writes or another preview', async () => {
+  const broker = fixture();
+  broker.connect();
+  const socket = broker.sockets[0];
+  const send = message => socket.emit('message', JSON.stringify(message));
+  socket.open();
+  send({ type: 'welcome', hostId: 'test' });
+  const ids = ['first', 'second', 'write', 'tag'];
+  for (const [i, id] of ids.entries()) {
+    send({ type: 'command', id, action: ['image-cache', 'image-cache', 'image-cache-remove', 'image-cache-untag'][i] });
+  }
+  for (const id of ['unknown', 'write', 'tag', 'first', 'first']) {
+    send({ type: 'cancel-image-cache', id });
+    assert.deepEqual(broker.commandSignals.map(signal => signal.aborted), [id === 'first', false, false, false]);
+  }
+  await flush();
+  send({ type: 'cancel-image-cache', id: 'second' });
+  assert.equal(broker.commandSignals[1].aborted, false, 'completed reads have been forgotten');
+  send({ type: 'command', id: 'second', action: 'image-cache' });
+  socket.close();
+  assert.ok(broker.commandSignals[4].aborted);
+});
+
 test('cache commands are cancelled only by the broker connection that received them', () => {
   const broker = fixture();
-  const command = JSON.stringify({ type: 'command', action: 'image-cache-remove' });
   broker.connect();
   for (let i = 0; i < 4; i++) {
+    const command = JSON.stringify({ type: 'command', action: i % 2 ? 'image-cache-untag' : 'image-cache-remove' });
     const socket = broker.sockets[i];
     socket.open();
     socket.emit('message', command);

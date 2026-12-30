@@ -11,6 +11,7 @@ export function emulatorAvailable(host: Pick<Host, 'status' | 'disabled' | 'last
   return hostState(host, now) === 'online' && !host.providers?.some(provider => provider.kind === 'emulator' && provider.status === 'unavailable');
 }
 
+export const HOST_HEARTBEAT_MS = 45_000;
 type HostLiveness = Pick<Host, 'status' | 'disabled' | 'lastSeenAt'>;
 export function hostUnresponsive(host: Pick<Host, 'lastSeenAt'>, now = Date.now()): boolean {
   const timestamp = Date.parse(host.lastSeenAt ?? '');
@@ -19,7 +20,7 @@ export function hostUnresponsive(host: Pick<Host, 'lastSeenAt'>, now = Date.now(
 export function hostState(host: HostLiveness, now = Date.now()): 'online' | 'disabled' | 'offline' {
   if (host.disabled) return 'disabled';
   const timestamp = Date.parse(host.lastSeenAt ?? '');
-  return host.status === 'online' && Number.isFinite(timestamp) && now - timestamp <= 45_000 ? 'online' : 'offline';
+  return host.status === 'online' && Number.isFinite(timestamp) && now - timestamp <= HOST_HEARTBEAT_MS ? 'online' : 'offline';
 }
 
 export const HOST_STATE_LABEL = { get online() { return t('ui.dabf46d05e58'); }, get disabled() { return t('ui.a3fbed94428e'); }, get offline() { return t('ui.624ac1030b6e'); } };

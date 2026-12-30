@@ -31,8 +31,6 @@
 
 /* Live samples share a fourth row with capacity bars, including when a sample is absent. */
 .host-card .host-spec>.host-meters{display:grid;gap:8px;align-content:start;min-height:6px;min-width:0}
-.host-card .host-meter{height:6px;overflow:hidden;border-radius:3px;background:var(--ui-border);width:100%}
-.host-card .host-meter>span{display:block;height:100%;background:var(--accent)}
 .host-card .host-gpu-meter{display:grid;gap:4px;min-width:0}
 .host-card .host-gpu-meter>span{display:flex;justify-content:space-between;gap:8px;color:var(--ui-subtle);font-size:.75rem}
 .host-card .host-gpu-meter b{font-weight:500;font-variant-numeric:tabular-nums;color:var(--ui-text)}

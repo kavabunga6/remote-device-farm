@@ -118,10 +118,24 @@ export class EmulatorProvider extends DeviceProvider {
       'emulator-catalog': (params) => this.control.emulatorCatalog(params?.refresh === true, params?.proxy),
       'emulator-build': (params) => this.control.emulatorBuild(params?.packages, params?.target, params?.proxy),
       'emulator-cancel': (params) => this.control.emulatorCancel(params?.jobId),
-      'image-cache': params => this.control.imageCache(params?.protectedRefs ?? []),
+      'image-cache': (params, { signal } = {}) => this.control.imageCache(params?.protectedRefs ?? [], signal),
+      'image-cache-untag': (params, { signal } = {}) => this.control.imageCacheUntag(params?.target, params?.protectedRefs,
+        { signal, timeoutMs: params?.timeoutMs }),
       // Legacy brokers disconnect the request after one minute without closing the link.
-      'image-cache-remove': (params, { signal } = {}) => this.control.imageCacheRemove(params?.ids, params?.protectedRefs ?? [],
-        { signal, timeoutMs: params?.timeoutMs === undefined ? 50_000 : params.timeoutMs }),
+      'image-cache-remove': (params, { signal } = {}) => {
+        const untaggedOnly = params?.untaggedIds !== undefined;
+        const approved = params?.approved;
+        if (untaggedOnly && params.ids !== undefined || approved !== undefined && (untaggedOnly ||
+          params.ids !== undefined || typeof approved?.revision !== 'string' || !/^[a-f0-9]{64}$/.test(approved.revision))) {
+          throw new Error('image_cache_invalid');
+        }
+        const ids = approved ? [approved.id] : untaggedOnly ? params.untaggedIds : params?.ids;
+        return this.control.imageCacheRemove(ids, params?.protectedRefs ?? [], {
+          signal, timeoutMs: params?.timeoutMs === undefined ? 50_000 : params.timeoutMs,
+          ...(untaggedOnly && { untaggedOnly: true }),
+          ...(approved && { revision: approved.revision }),
+        });
+      },
       'image-prewarm': (params) => this.control.prewarmImage(params?.image, params?.auth ?? null),
       'emulator-jobs': (params) => this.control.emulatorJobs(params?.acknowledged ?? [], params?.jobId),
     };

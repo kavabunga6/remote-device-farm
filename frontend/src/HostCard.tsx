@@ -3,7 +3,7 @@ import { NodeProviderStatus } from './NodeProviderStatus';
 import { getLocale, t } from './i18n';
 import type { Host } from './api';
 import { hostState, hostUnresponsive, HOST_STATE_LABEL, slotOccupancyLevel } from './host-availability';
-import { NodeFreshness, useNodeGpuState } from './NodeHealth';
+import { HostMeter as Meter, NodeFreshness, useNodeResources } from './NodeHealth';
 import { nodeSlots, reportedGpu } from './node-statistics';
 import './HostCard.css';
 import './slot-occupancy.css';
@@ -11,15 +11,6 @@ import './slot-occupancy.css';
 function formatMemory(megabytes: number | undefined): string {
   if (typeof megabytes !== 'number' || !Number.isFinite(megabytes) || megabytes <= 0) return '—';
   return t('copy.HostCard.9030bbc4', { p0: new Intl.NumberFormat(getLocale(), { maximumFractionDigits: 1 }).format(megabytes / 1024) });
-}
-
-function percent(value: number | undefined): number | null {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100 ? Math.round(value) : null;
-}
-
-function Meter({ value, label }: { value: number; label: string }) {
-  return <div className="host-meter" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={value}>
-    <span style={{ width: value + '%' }}/></div>;
 }
 
 function hostEnvironment(host: Host): string {
@@ -42,21 +33,12 @@ export function HostCard({ host, canManage = false, className = '', layout = 'ca
   const cpuTopology = coreCount && threadCount
     ? t('copy.HostCard.1bceff4f', { p0: coreCount, p1: threadCount })
     : threadCount ? t('copy.HostCard.a42937af', { p0: threadCount }) : t('ui.61115655263b');
-  const gpu = useNodeGpuState(host);
-  const availableMemory = gpu.telemetryFresh ? host.availableMemoryMb ?? host.freeMemoryMb : undefined;
-  const freeDisk = gpu.telemetryFresh ? host.diskFreeGb : undefined;
+  const { now, gpu, availableMemory, freeDisk, cpuUsed, gpuLoads, memoryUsed, diskUsed } = useNodeResources(host);
   const detected = reportedGpu(host);
   const gpuName = host.gpuModel || host.gpuVendor ||
     (detected ? t('ui.35731beb667a') : detected === false ? t('ui.43687686a7cc') : t('ui.76848548e29c'));
-  const cpuUsed = gpu.telemetryFresh ? percent(host.cpuUsagePercent) : null;
-  const gpuLoads = gpu.samples.flatMap(sample => {
-    const value = percent(sample.utilizationPercent);
-    return value == null ? [] : [{ index: sample.index, value }];
-  });
   const gpuAccess = gpu.ready ? t('copy.HostCard.9bc8cc2c', { p0: gpu.modes.join(' · ') }) : gpu.status;
   const title = canManage ? <a className="card-primary-action" href={'#/admin/nodes?host=' + encodeURIComponent(host.id)} aria-label={t('copy.HostCard.a8db0cfd', { p0: host.name })}>{host.name}</a> : host.name;
-  const memoryUsed = host.memoryMb > 0 && availableMemory != null ? Math.round(Math.min(100, Math.max(0, (1 - availableMemory / host.memoryMb) * 100))) : null;
-  const diskUsed = host.diskTotalGb && freeDisk != null ? Math.round(Math.min(100, Math.max(0, (1 - freeDisk / host.diskTotalGb) * 100))) : null;
   const busy = total - free;
   const slotChips = Array.from({ length: Math.min(total, 8) }, (_, index) => <span key={index} className="host-slot" data-busy={index < busy || undefined}><TranslatedText message="copy.HostCard.5818f53c" values={{ p0: index + 1, p1: index < busy ? t('ui.3d37f280c2e3') : t('ui.4abcbdc9262b') }} /></span>);
   return <article className={['host-card host-status-card interactive-card', layout === 'card' ? 'host-card-compact' : '', className].filter(Boolean).join(' ')} data-state={state} data-unresponsive={hostUnresponsive(host) || undefined} aria-label={host.name + ' · ' + stateLabel} title={stateLabel}>
@@ -64,7 +46,7 @@ export function HostCard({ host, canManage = false, className = '', layout = 'ca
       <div className="host-card-identity"><div>
         <h3>{title}</h3>
         <span className="host-address">{host.hostIp || t('ui.158e01cb16d7')}</span>
-        <NodeFreshness lastSeenAt={host.lastSeenAt} />
+        <NodeFreshness lastSeenAt={host.lastSeenAt} now={now} />
       </div></div>
       {action && <div className="host-card-action">{action}</div>}
     </div>

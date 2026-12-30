@@ -1,4 +1,52 @@
 {
+  "images.reason.readAhead": {
+    "ru": "Подготовка образа к запуску",
+    "en": "Preparing the image for startup"
+  },
+  "images.progress.title": {
+    "ru": "Ход очистки",
+    "en": "Cleanup progress"
+  },
+  "images.progress.check": {
+    "ru": "Проверяем образы и зависимости",
+    "en": "Checking images and dependencies"
+  },
+  "images.progress.review": {
+    "ru": "Удаление начнётся только после вашего подтверждения.",
+    "en": "Nothing will be deleted until you confirm."
+  },
+  "images.progress.selected": {
+    "ru": "Выбрано {p0}",
+    "en": "{p0} selected"
+  },
+  "images.progress.submit": {
+    "ru": "Проверяем план и ставим задание в очередь",
+    "en": "Checking the plan and queuing the job"
+  },
+  "images.progress.delete": {
+    "ru": "Удаляем образы",
+    "en": "Deleting images"
+  },
+  "images.progress.untag": {
+    "ru": "Снимаем тег",
+    "en": "Removing tag"
+  },
+  "images.progress.count": {
+    "ru": "Удалено {p0} из {p1}",
+    "en": "Removed {p0} of {p1}"
+  },
+  "images.progress.continue": {
+    "ru": "Окно можно свернуть. Очистка продолжится в фоне.",
+    "en": "You can hide this window. Cleanup will continue in the background."
+  },
+  "images.progress.hide": {
+    "ru": "Свернуть",
+    "en": "Hide"
+  },
+  "images.progress.retry": {
+    "ru": "Не удалось обновить статус. Пробуем ещё раз…",
+    "en": "Could not update the status. Retrying…"
+  },
   "node.remove.unassign": {
     "ru": "Снять с узла назначение сборщика образов",
     "en": "Unassign this node as the image builder"
@@ -11920,8 +11968,8 @@
     "en": "Selected versions will be removed from the registry. Downloads, publishing and new session starts pause during garbage collection. Local copies on nodes remain."
   },
   "images.cacheImpact": {
-    "ru": "Будут удалены только выбранные локальные копии. При следующем запуске нужный образ скачается заново из registry.",
-    "en": "Only the selected local copies will be deleted. The next launch downloads the required image from the registry again."
+    "ru": "С узла удалятся только образы из списка ниже. Копии в Registry сохранятся.",
+    "en": "Only the images listed below will be removed from the node. Registry copies will remain available."
   },
   "images.planCount": {
     "ru": "Образов к удалению: {p0}",
@@ -12072,8 +12120,8 @@
     "en": "Wait for the image to finish downloading."
   },
   "images.help.container": {
-    "ru": "Контейнер использует образ. Дождитесь его штатной остановки и очистки.",
-    "en": "A container is using this image. Wait for the container to shut down normally and cleanup to finish."
+    "ru": "Найдите контейнер на узле командой docker ps -a. Даже остановленный контейнер удерживает образ, пока его не удалят.",
+    "en": "Find the container with docker ps -a on the node. Even a stopped container keeps the image until the container is removed."
   },
   "images.help.reference": {
     "ru": "Ссылка на образ ещё используется. Обновите список после завершения заданий.",
@@ -12112,8 +12160,8 @@
     "en": "Check the parent image before deleting."
   },
   "images.help.external": {
-    "ru": "Попросите администратора проверить ссылки других приложений.",
-    "en": "Ask an administrator to check references from other applications."
+    "ru": "В Registry есть другие репозитории. Для очистки общих слоёв используйте средства обслуживания самого реестра.",
+    "en": "The registry hosts other repositories. Use the registry’s own maintenance tools to clean up shared layers."
   },
   "images.reason.session": {
     "ru": "Активная сессия",
@@ -12152,8 +12200,8 @@
     "en": "Required by a profile or job"
   },
   "images.reason.foreignAlias": {
-    "ru": "Есть ссылка другого приложения",
-    "en": "Referenced by another application"
+    "ru": "Дополнительная ссылка Docker",
+    "en": "Additional Docker reference"
   },
   "images.reason.protected": {
     "ru": "Защищён от удаления",
@@ -14436,8 +14484,8 @@
     "en": "Measured: {p0}"
   },
   "copy.NodeHealth.0b6f7acb": {
-    "ru": "{p0} потоков · {p1} доступно для сессий",
-    "en": "{p0} threads · {p1} available to sessions"
+    "ru": "Потоков — {p0} · До вычета резерва доступно {p1} CPU",
+    "en": "Threads: {p0} · {p1} CPUs before the system reserve"
   },
   "copy.NodeHealth.8513c807": {
     "ru": "{p0} доступно из {p1}",
@@ -15739,6 +15787,30 @@
     "ru": "Подтверждено заявок в очереди: {queued} из {total}. Проверьте остальные заявки в списке очереди.",
     "en": "Confirmed queued requests: {queued} of {total}. Check the queue for the remaining requests."
   },
+  "nodes.settings.load": {
+    "ru": "Нагрузка узла",
+    "en": "Node usage"
+  },
+  "nodes.settings.pauseHint": {
+    "ru": "Отключение сразу блокирует новые запуски. Текущие сессии продолжат работу.",
+    "en": "Disabling the node immediately blocks new sessions. Existing sessions keep running."
+  },
+  "nodes.settings.cpuWarning": {
+    "ru": "Если каждый слот использует весь лимит, потребуется {required} CPU. После резерва доступно {budget}.",
+    "en": "Using every slot at its limit would require {required} CPUs. After the system reserve, {budget} are available."
+  },
+  "nodes.settings.fitCpu": {
+    "ru": "Установить по {cpu} CPU на слот",
+    "en": "Set {cpu} CPUs per slot"
+  },
+  "nodes.settings.providerDown": {
+    "ru": "Агент на связи, но запуск эмуляторов недоступен.",
+    "en": "The agent is online, but it cannot start emulators."
+  },
+  "nodes.settings.profileCpu": {
+    "ru": "При запуске учитывается запрос каждого профиля. Профили с меньшим запросом могут работать одновременно.",
+    "en": "Each session uses the CPU requested by its profile. Profiles that request less can run together."
+  },
   "nodes.pool.states": {
     "ru": "Не в сети: {offline} · Отключено: {disabled} · Всего: {total}",
     "en": "Offline: {offline} · Disabled: {disabled} · Total: {total}"
@@ -15958,5 +16030,61 @@
   "display.densityValue": {
     "ru": "{dpi} dpi",
     "en": "{dpi} dpi"
+  },
+  "images.help.foreignAlias": {
+    "ru": "Снять тег можно в панели, если агент обновлён, у вас есть право на очистку и устранены остальные причины защиты.",
+    "en": "You can remove a tag in the panel with an updated agent and cleanup permission once other protection reasons are resolved."
+  },
+  "images.reason.sharedXorg": {
+    "ru": "Графический сервер Xorg",
+    "en": "Xorg display server"
+  },
+  "images.help.sharedXorg": {
+    "ru": "Контейнер Xorg использует этот образ Android для работы с графикой. Ферма защищает образ, даже когда эмуляторы выключены.",
+    "en": "The Xorg container uses this Android image for graphics. The farm protects the image even when all emulators are off."
+  },
+  "images.help.containerAlias": {
+    "ru": "Это ещё одно имя того же образа. Пока существует контейнер, снять тег в панели нельзя.",
+    "en": "This is another name for the same image. You cannot remove the tag in the panel while the container exists."
+  },
+  "images.intermediateCount": {
+    "ru": "Из них промежуточных образов без тегов — {p0}",
+    "en": "Includes {p0} untagged intermediate images"
+  },
+  "images.addedLayers": {
+    "ru": "Общий размер новых слоёв — {p0}. Сколько места освободится, зависит от того, какие слои использует Docker.",
+    "en": "These layers add {p0} to their parent images. Shared layers affect the space actually freed on disk."
+  },
+  "images.unconfirmedCount": {
+    "ru": "Удаление не подтверждено — {p0}",
+    "en": "Removal unconfirmed for {p0} images"
+  },
+  "images.reason.cacheChild": {
+    "ru": "Есть зависимые образы",
+    "en": "Other images depend on this image"
+  },
+  "images.help.cacheChild": {
+    "ru": "На этом узле проверьте указанные ID через docker image ls -a --no-trunc. Пока эти образы нужны, сохраните и их основу.",
+    "en": "Check these IDs on the node with docker image ls -a --no-trunc. Keep the parent as long as you need any of these images."
+  },
+  "images.tag.remove": {
+    "ru": "Снять тег",
+    "en": "Remove tag"
+  },
+  "images.tag.removed": {
+    "ru": "Тег снят",
+    "en": "Tag removed"
+  },
+  "images.tag.keep": {
+    "ru": "Образ в Registry сохранится. На этом узле останутся следующие ссылки.",
+    "en": "The registry image will be kept. These references will remain on this node."
+  },
+  "images.tag.last": {
+    "ru": "Это последняя ссылка на узле. Docker может удалить и саму локальную копию. Образ в Registry сохранится.",
+    "en": "This is the last reference on this node. Docker may also remove the local copy. The registry image will be kept."
+  },
+  "images.error.tagUnconfirmed": {
+    "ru": "Снятие тега не подтверждено. Обновите список на вкладке «Кэш узлов» перед повтором.",
+    "en": "Tag removal could not be confirmed. Refresh Node caches before trying again."
   }
 }

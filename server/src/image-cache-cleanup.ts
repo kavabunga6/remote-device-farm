@@ -12,16 +12,24 @@ export async function removeCacheBatch(
 ) {
   const started = performance.now();
   const result = { removed: [] as string[], failed: [] as string[] };
+  const retainedParents = new Set<string>();
   for (const [index, item] of items.entries()) {
     const refs = await references();
     attachCacheUses([item], refs);
     const elapsed = Math.floor(performance.now() - started);
     if (elapsed >= CACHE_CLEANUP_TIMEOUT_MS) throw new Error('image_cache_timeout');
-    if (item.blockers.length) {
+    if (item.blockers.length || retainedParents.has(item.id)) {
       result.failed.push(item.id);
+      // A late reference on a child also keeps its entire parent chain.
+      if (item.parentId) retainedParents.add(item.parentId);
     } else {
+      // Older providers forward only 'ids'. Never send that field alongside a
+      // constraint that could be silently dropped during a rolling upgrade.
+      const target = !item.tags.length && !item.digests.length ? { untaggedIds: [item.id] }
+        : item.removalRevision ? { approved: { id: item.id, revision: item.removalRevision } } : { ids: [item.id] };
       const { removed, failed } = await hub.command(hostId, hostId, 'image-cache-remove', {
-        ids: [item.id], protectedRefs: [...new Set(refs.map(ref => ref.image))],
+        ...target,
+        protectedRefs: [...new Set(refs.map(ref => ref.image))],
         timeoutMs: CACHE_CLEANUP_TIMEOUT_MS - elapsed,
       }, CACHE_CLEANUP_RPC_MS - elapsed);
       // A missing, foreign or duplicated ID is never confirmation.

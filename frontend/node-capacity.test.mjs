@@ -53,6 +53,57 @@ test('manual, disabled, offline, legacy cap and invalid draft values are explici
   assert.equal(previewNodeCapacity(host, { manualSlots: 99, slotMode: 'manual' }), null);
 });
 
+test('manual limits keep their slots and only suggest a safe, smaller whole CPU limit', () => {
+  for (const budget of [null, 0, 1, 2, 9, 15, 16, 22, 32, 63, 128, 4096]) {
+    for (const count of [0, 1, 2, 3, 5, 16, 31, 32, 33, 127, 128]) {
+      for (let cpu = 1; cpu <= 16; cpu++) {
+        const node = Object.freeze({ ...host, cpuBudget: budget, slotMode: 'manual', maxNodeSlots: 128 });
+        const draft = Object.freeze({ manualSlots: count, slotCpu: cpu });
+        const result = previewNodeCapacity(node, draft);
+        assert.equal(result.capacity, count);
+        if (budget === null || count * cpu <= budget) {
+          assert.equal(result.cpuShortfall, null);
+          continue;
+        }
+        const { required, budget: reported, perSlot } = result.cpuShortfall;
+        assert.equal(reported, budget);
+        assert.equal(required, count * cpu);
+        assert.ok(perSlot >= 0 && perSlot < cpu && Number.isInteger(perSlot));
+        assert.ok(perSlot * count <= budget && (perSlot + 1) * count > budget);
+        if (perSlot) assert.equal(previewNodeCapacity(node, { ...draft, slotCpu: perSlot }).cpuShortfall, null);
+      }
+    }
+  }
+  const legacy = { ...host, policySupported: false, reportedSlots: 1, cpuCores: 28 };
+  assert.equal(previewNodeCapacity(legacy, { slotMode: 'manual', manualSlots: 2, slotCpu: 12 }).cpuShortfall, null);
+  for (const invalid of [NaN, Infinity, -1, 1.5, 129]) {
+    assert.equal(previewNodeCapacity(host, { slotMode: 'manual', manualSlots: invalid }), null);
+  }
+});
+
+test('preview follows occupancy and provider changes during a sequence of edits and outages', () => {
+  const now = Date.parse('2026-01-02T03:04:05Z');
+  const node = { ...host, lastSeenAt: new Date(now).toISOString(), slotMode: 'manual' };
+  const draft = { manualSlots: 2 };
+  let seed = 12032;
+  const next = n => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) % n);
+  for (let step = 0; step < 1000; step++) {
+    switch (next(7)) {
+      case 0: node.disabled = !node.disabled; break;
+      case 1: node.activeSessions = next(6); break;
+      case 2: node.lastSeenAt = new Date(now - [0, 45000, 45001][next(3)]).toISOString(); break;
+      case 3: node.providers = [{ kind: next(2) ? 'emulator' : 'usb-android', status: 'unavailable' }]; break;
+      case 4: draft.manualSlots = next(10); break;
+      case 5: draft.slotMode = next(2) ? 'manual' : 'dynamic'; break;
+      case 6: node.providers = []; break;
+    }
+    const result = previewNodeCapacity(node, draft, now);
+    const blocked = node.disabled || Date.parse(node.lastSeenAt) < now - 45000 || node.providers?.[0]?.kind === 'emulator';
+    assert.equal(result.free, blocked ? 0 : Math.max(0, result.capacity - node.activeSessions), 'step ' + step);
+    if (result.dynamic) assert.equal(result.cpuShortfall, null);
+  }
+});
+
 test('profile fit uses container limits and ignores disabled profiles and guest limits', () => {
   const results = profilesExceedingSlot([
     { id: 'fits', cpu: 4, memoryMb: 4096, guestCores: 8, guestMemoryMb: 6000 },
@@ -69,6 +120,8 @@ test('heartbeat distinguishes absent, fresh and stale data without negative ages
   assert.equal(heartbeatAge(null, now).timestamp, null);
   assert.equal(heartbeatAge('invalid', now).timestamp, null);
   assert.equal(heartbeatAge(new Date(now - 5000).toISOString(), now).label, 'Ответил 5 с назад');
+  assert.equal(heartbeatAge(new Date(now - 45000).toISOString(), now).stale, false);
+  assert.equal(heartbeatAge(new Date(now - 45001).toISOString(), now).stale, true);
   assert.equal(heartbeatAge(new Date(now - 46000).toISOString(), now).stale, true);
   assert.equal(heartbeatAge(new Date(now + 5000).toISOString(), now).label, 'Ответ только что');
 });

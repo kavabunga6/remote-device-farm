@@ -232,8 +232,8 @@ export const hostsApi = {
     const result = await apiRequest<{ host: HostPayload; policyError: string | null }>('/admin/hosts/' + encodeURIComponent(id) + '/settings', { method: 'PATCH', body: jsonBody(settings) });
     return { host: hostFromPayload(result.host), policyError: result.policyError };
   },
-  async hostOccupants(id: string): Promise<NodeOccupant[]> {
-    const result = await apiRequest<{ occupants: NodeOccupant[] }>(`/admin/hosts/${encodeURIComponent(id)}/slots`);
+  async hostOccupants(id: string, signal?: AbortSignal): Promise<NodeOccupant[]> {
+    const result = await apiRequest<{ occupants: NodeOccupant[] }>(`/admin/hosts/${encodeURIComponent(id)}/slots`, { signal });
     return result.occupants;
   },
   async agentBundleInfo(): Promise<AgentBundleInfo> {

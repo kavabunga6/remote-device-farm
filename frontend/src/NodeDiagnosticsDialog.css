@@ -1,0 +1,93 @@
+/* Hardware pairs share rows, including when a model name or label wraps. */
+.modal.node-diagnostics {
+  width: min(60rem, 100%);
+  font-variant-numeric: tabular-nums;
+}
+.node-diagnostics-body {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 18px var(--node-gutter);
+}
+.node-diagnostics-body :is(p, dl, dt, dd) { margin: 0; min-width: 0; }
+.node-diagnostics-body > section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--ui-border);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.node-diagnostics-body > :is(.node-processor, .node-gpu-summary) {
+  grid-row: span 4;
+  grid-template-rows: subgrid;
+}
+.node-reading-heading, .node-storage-details {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px 12px;
+}
+.node-reading-heading span, .node-storage-details span:last-child { text-align: end; }
+.node-reading-heading span, .node-diagnostics-body small, .node-diagnostics-body dt, .node-storage-details {
+  font-size: .8125rem;
+  line-height: 1.45;
+  color: var(--ui-muted);
+}
+.node-diagnostics-body p { font-size: .9375rem; font-weight: 550; line-height: 1.4; }
+.node-reading-heading .node-gpu-status[data-ready=true] { color: var(--accent); }
+.node-reading-pair, .node-agent-readings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 4px 16px;
+}
+.node-reading-pair { align-content: start; }
+.node-reading-pair > div, .node-agent-readings > div {
+  display: grid;
+  min-width: 0;
+  grid-template-rows: subgrid;
+  grid-row: span 2;
+}
+.node-reading-pair dd, .node-reading-heading strong { font-size: 1rem; line-height: 1.4; font-weight: 650; }
+.node-gpu-stats { display: grid; align-content: start; gap: 10px; }
+.node-gpu-device + .node-gpu-device { border-top: 1px solid var(--ui-border); padding-top: 10px; }
+.node-storage-details { flex-wrap: wrap; }
+.node-storage-details span:first-child { color: var(--ui-text); }
+.node-agent-readings {
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 2fr);
+  padding: 12px 16px;
+  border-radius: 10px;
+  background: var(--ui-inset);
+  overflow-wrap: anywhere;
+}
+.node-agent-readings > div + div { border-inline-start: 1px solid var(--ui-border); padding-inline-start: 16px; }
+.node-agent-readings dd { font-size: .875rem; line-height: 1.4; font-weight: 550; }
+.node-agent-readings code { font: .8125rem/1.4 var(--font-mono); }
+.node-diagnostics-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  border-top: 1px solid var(--ui-border);
+  padding: 12px var(--node-gutter);
+}
+.node-diagnostics-actions :is(.text-button, .button) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding-block: 8px;
+  font-size: .875rem;
+  line-height: 1.4;
+}
+.node-diagnostics-actions .text-button { padding-inline: 0; }
+@media (max-height: 820px) {
+  .node-diagnostics-body { padding-block: 12px; gap: 10px; }
+  .node-diagnostics-body > section { padding: 12px 14px; gap: 8px; }
+}

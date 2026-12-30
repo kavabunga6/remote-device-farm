@@ -31,6 +31,33 @@ async function fixture(through: number) {
   return { db, pool };
 }
 
+test('cache tag guard upgrades version 74 without changing profiles or running sessions', async () => {
+  const { db, pool } = await fixture(74);
+  try {
+    const snapshot = async () => (await db.query('SELECT id,image,enabled FROM profiles ORDER BY id')).rows;
+    const profiles = await snapshot();
+    await migrate(pool);
+    await migrate(pool);
+    assert.deepEqual(await snapshot(), profiles);
+    assert.equal((await db.query('SELECT state FROM sessions WHERE id=$1', [SESSION])).rows[0]?.state, 'running');
+    const job = '55555555-5555-4555-8555-555555555555';
+    const target = 'team/qa:old';
+    const update = (name: string) => db.query("UPDATE profiles SET image=$1 WHERE id='android-30'", [name]);
+    await db.query("INSERT INTO image_cleanup_jobs(id,scope,state,payload) VALUES($1,'cache','queued',$2)",
+      [job, JSON.stringify({ action: 'untag', tag: target })]);
+    for (const phase of ['queued', 'running']) {
+      await db.query('UPDATE image_cleanup_jobs SET state=$1 WHERE id=$2', [phase, job]);
+      for (const name of [target, 'docker.io/' + target, 'index.docker.io/' + target, target + '@sha256:' + 'a'.repeat(64)]) {
+        await assert.rejects(update(name), /image_maintenance/);
+      }
+      await update('registry.example/' + target);
+      await update('team/qa:other');
+    }
+    await db.query("UPDATE image_cleanup_jobs SET state='failed' WHERE id=$1", [job]);
+    await update(target);
+  } finally { await db.close(); }
+});
+
 test('main version 30 upgrades storage snapshots and remains idempotent', async () => {
   const { db, pool } = await fixture(30);
   try {
@@ -70,7 +97,7 @@ test('legacy catalog 27 and lease/queue/options 29–31 upgrade without losing s
     const profile = (await db.query("SELECT * FROM profiles WHERE id='android-30'")).rows[0]!;
     assert.equal('image_status' in profile, false); assert.deepEqual(profile.container_env, {});
     const versions = (await db.query('SELECT version,applied_at FROM schema_migrations WHERE version>=27 ORDER BY version')).rows;
-    assert.deepEqual(versions.map(row => row.version), [27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 67, 68, 69, 70, 71, 72, 73, 74]);
+    assert.deepEqual(versions.map(row => row.version), [27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 67, 68, 69, 70, 71, 72, 73, 74, 75]);
     assert.equal(new Date(String(versions.find(row => row.version === 31)?.applied_at)).toISOString(), '2026-10-02T00:00:00.000Z');
     assert.equal(new Date(String(versions.find(row => row.version === 32)?.applied_at)).toISOString(), '2026-10-03T00:00:00.000Z');
   } finally { await db.close(); }
@@ -95,7 +122,7 @@ test('registered diagnostic migration upgrades existing service logs and remains
   try {
     await db.query("INSERT INTO service_logs(service,severity,code,host_id,session_id) VALUES('agent','info','session.starting','host',$1)", [SESSION]);
     await migrate(pool); await migrate(pool);
-    assert.equal((await db.query('SELECT max(version) AS version FROM schema_migrations')).rows[0]?.version, 74);
+    assert.equal((await db.query('SELECT max(version) AS version FROM schema_migrations')).rows[0]?.version, 75);
     assert.equal((await db.query('SELECT enabled FROM registration_settings')).rows[0]?.enabled, false);
     assert.deepEqual((await db.query('SELECT enabled,password FROM outbound_proxy_settings')).rows, [{ enabled: false, password: null }]);
     assert.equal((await db.query("SELECT message FROM service_logs WHERE code='session.starting'")).rows[0]?.message, '');

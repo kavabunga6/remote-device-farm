@@ -67,7 +67,8 @@ test('22 large images can take hours, with just one deadline for all rechecks an
   await f.control.cache.list();
   assert.deepEqual(f.reads.splice(0), [CACHE_LIST_DOCKER_MS, CACHE_LIST_DOCKER_MS]);
   assert.deepEqual(await f.control.removeCachedImages(f.ids, []), { removed: f.ids, failed: [] });
-  assert.equal(f.reads.length, 2 * (1 + f.ids.length));
+  // One initial inventory, then an inventory plus an all-images confirmation per ID.
+  assert.equal(f.reads.length, 2 + 3 * f.ids.length);
   assert.ok(f.reads.every(ms => ms >= 60_000 && ms < day));
   assert.deepEqual(f.deletes, f.ids.map((id, i) => ({ id, timeoutMs: day - i * step })));
   assert.equal(f.control.cacheCleanup, false);

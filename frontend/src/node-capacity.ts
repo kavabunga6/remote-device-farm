@@ -1,4 +1,4 @@
-import { hostState } from './host-availability';
+import { availableSlots, HOST_HEARTBEAT_MS } from './host-availability';
 import { t } from './i18n';
 import type { Host, NodeSettingsInput, Profile } from './api';
 
@@ -39,7 +39,7 @@ export function nodeSlotLimit(host: Host, dynamic: boolean) {
   return dynamic ? Math.min(maximum, boundedInteger(host.dynamicSlotLimit, 1, 128) ?? 32) : maximum;
 }
 
-export function previewNodeCapacity(host: Host, settings: Partial<NodeSettingsInput>) {
+export function previewNodeCapacity(host: Host, settings: Partial<NodeSettingsInput>, now = Date.now()) {
   // Mirrors desiredNodePolicy on the server. Use total allocatable capacity,
   // not the changing free memory figure; existing sessions are never evicted.
   const dynamic = (settings.slotMode ?? host.slotMode) === 'dynamic';
@@ -67,9 +67,15 @@ export function previewNodeCapacity(host: Host, settings: Partial<NodeSettingsIn
     slots = Math.min(slots, cap);
   }
   const disabled = settings.disabled ?? host.disabled;
-  return { slots: disabled ? 0 : slots, capacity: slots, cpuBudget, memoryBudgetMb,
+  // A manual slot is a ceiling. The broker charges actual profile CPU, so a
+  // full-load warning must never reduce the configured slot count.
+  const budget = !dynamic && slots > 0 ? emulatorCpu(host, 'manual')?.budget : undefined;
+  const cpuShortfall = budget != null && slots * slotCpu > budget
+    ? { required: slots * slotCpu, budget, perSlot: Math.floor(budget / slots) }
+    : null;
+  return { slots: disabled ? 0 : slots, capacity: slots, cpuBudget, memoryBudgetMb, cpuShortfall,
     cpuSlots, memorySlots, limit, dynamic, disabled,
-    free: hostState({ ...host, disabled }) === 'online' ? Math.max(0, slots - host.activeSessions) : 0 };
+    free: availableSlots({ ...host, disabled, maxSessions: slots }, now) };
 }
 
 export function profilesExceedingSlot(profiles: Profile[], slotCpu: number, slotMemoryMb: number) {
@@ -86,5 +92,5 @@ export function heartbeatAge(lastSeenAt: string | null | undefined, now = Date.n
   if (!Number.isFinite(timestamp)) return { label: t('ui.ff5511447db5'), stale: true, timestamp: null };
   const seconds = Math.max(0, Math.floor((now - timestamp) / 1000));
   const label = seconds < 60 ? t('copy.node-capacity.db46f868', { p0: seconds }) : seconds < 3600 ? t('copy.node-capacity.618d1529', { p0: Math.floor(seconds / 60) }) : seconds < 86400 ? t('copy.node-capacity.8221ea8c', { p0: Math.floor(seconds / 3600) }) : t('copy.node-capacity.b4a581de', { p0: Math.floor(seconds / 86400) });
-  return { label: seconds < 5 ? t('ui.5e8dcd6b1ed9') : t('node.respondedAgo', { p0: label }), stale: seconds > 45, timestamp };
+  return { label: seconds < 5 ? t('ui.5e8dcd6b1ed9') : t('node.respondedAgo', { p0: label }), stale: now - timestamp > HOST_HEARTBEAT_MS, timestamp };
 }

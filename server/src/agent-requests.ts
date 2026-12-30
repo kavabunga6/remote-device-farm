@@ -1,6 +1,6 @@
 import { uiMessage } from './messages.js';
 import { randomUUID } from 'node:crypto';
-import type WebSocket from 'ws';
+import WebSocket from 'ws';
 import type { StartupStage } from './startup-progress.js';
 
 // The broker is draining. The node can still be completing a durable start.
@@ -76,14 +76,20 @@ export class AgentRequests {
     return new Promise((resolve, reject) => {
       const fail = (error: Error) => this.take(id)?.reject(error);
       const timer = setTimeout(() => fail(new Error(uiMessage('agent.e73e28a04029', {}, 'en'))), timeoutMs);
-      const onAbort = signal && (() => fail(signal.reason));
+      const onAbort = signal && (() => {
+        fail(signal.reason);
+        if (meta.action === 'image-cache' && meta.ws.readyState === WebSocket.OPEN) {
+          // A disconnect cancels outstanding reads on the agent as well.
+          try { meta.ws.send(JSON.stringify({ type: 'cancel-image-cache', id }), () => {}); } catch { /* closed */ }
+        }
+      });
       const entry = { ...meta, resolve, reject, timer, signal, onAbort };
       this.entries.set(id, entry);
       // A synchronous send failure or pre-aborted signal must unwind both indexes.
       let session = this.bySession.get(meta.sessionId);
       if (!session) this.bySession.set(meta.sessionId, session = new Set());
       session.add(entry);
-      if (signal?.aborted) { onAbort!(); return; }
+      if (signal?.aborted) { fail(signal.reason); return; }
       if (onAbort) signal?.addEventListener('abort', onAbort, { once: true });
       try { send(id, fail); } catch (error) { fail(error instanceof Error ? error : new Error(String(error))); }
     });

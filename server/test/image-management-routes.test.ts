@@ -34,11 +34,21 @@ test('image management API enforces independent view, node, settings, cleanup an
     const cookie = async (id: string) => { const raw = newToken(); await query("INSERT INTO browser_sessions(id,user_id,token_hash,expires_at) VALUES($1,$2,$3,now()+interval '1 day')", [randomUUID(), id, tokenHash(raw)]); return 'rdf_session=' + raw; };
     const credential = await cookie(uid);
     const calls: string[] = [];
+    const entered = Promise.withResolvers<AbortSignal>();
+    let waitForDisconnect = false;
     const manager = {
       registryImages: async () => ({ supported: true, repository: 'registry/rdf-emulator', items: [], maintenance: false }),
       cache: async () => { calls.push('cache'); return { hostId: 'node', items: [] }; },
       policy: async () => defaultPolicy, savePolicy: async () => { calls.push('save'); return defaultPolicy; }, jobs: async () => [],
-      preview: async () => { calls.push('preview'); return { scope: 'cache', action: 'retention', items: [], token: 'test', blocked: false }; },
+      preview: async (_input: unknown, _actor: string, signal: AbortSignal) => {
+        calls.push('preview');
+        if (waitForDisconnect) {
+          entered.resolve(signal);
+          await once(signal, 'abort', { signal: AbortSignal.timeout(5000) });
+          signal.throwIfAborted();
+        }
+        return { scope: 'cache', action: 'retention', items: [], token: 'test', blocked: false };
+      },
       enqueue: async () => { calls.push('enqueue'); return { id: randomUUID(), state: 'queued' }; }
     } as unknown as ImageManagement;
     const app = express(); app.use(express.json());
@@ -60,7 +70,15 @@ test('image management API enforces independent view, node, settings, cleanup an
     assert.equal(calls.includes('cache'), false);
     assert.equal(calls.includes('enqueue'), false);
     const grant = async (permissions: string[]) => query('UPDATE access_roles SET permissions=$2 WHERE id=$1', [role, permissions]);
+    const untag = { scope: 'cache', action: 'untag', hostId: 'node', ids: ['sha256:' + 'a'.repeat(64)], tag: 'qa-tag:36' };
+    for (const permissions of [['images.view', 'nodes.view'], ['images.view', 'images.cleanup'], ['nodes.view', 'images.cleanup']]) {
+      await grant(permissions);
+      assert.equal((await request('/preview', 'POST', untag)).status, 403);
+      assert.equal((await request('/jobs', 'POST', { ...untag, token: 'test' })).status, 403);
+    }
     await grant(['images.view', 'nodes.view', 'images.cleanup']);
+    assert.equal((await request('/preview', 'POST', untag)).status, 200);
+    assert.equal((await request('/jobs', 'POST', { ...untag, token: 'test' })).status, 202);
     assert.equal((await request('/cache/node')).status, 200);
     assert.equal((await request('/jobs', 'POST', { scope: 'cache', action: 'retention', hostId: 'node', token: 'test' })).status, 202);
     assert.equal((await request('/jobs', 'POST', { scope: 'registry', action: 'delete' })).status, 403);
@@ -73,5 +91,18 @@ test('image management API enforces independent view, node, settings, cleanup an
     assert.equal((await request('/jobs', 'POST', { scope: 'registry', action: 'gc' })).status, 403);
     assert.equal((await request('/preview', 'POST', { scope: 'registry', action: 'delete', force: true })).status, 400);
     assert.equal((await request('/preview', 'POST', [])).status, 400);
+    await grant(['images.view', 'nodes.view', 'images.cleanup']);
+    waitForDisconnect = true;
+    const controller = new AbortController();
+    const pending = fetch('http://127.0.0.1:' + address.port + '/api/admin/image-management/preview', {
+      method: 'POST', headers: { Cookie: credential, 'Content-Type': 'application/json' },
+      body: JSON.stringify(untag), signal: controller.signal,
+    });
+    const read = await Promise.race([entered.promise, pending.then(() => assert.fail('preview must wait for disconnect'))]);
+    const stopped = once(read, 'abort', { signal: AbortSignal.timeout(5000) });
+    controller.abort();
+    await assert.rejects(pending, { name: 'AbortError' });
+    await stopped;
+    assert.equal(calls.at(-1), 'preview');
   } finally { if (server) await new Promise<void>(resolve => server!.close(() => resolve())); await db.close(); }
 });

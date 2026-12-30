@@ -35,16 +35,43 @@ Manage an external registry with the provider's tools. You can still manage loca
 
 Choose a node to review its local images. Remove individual copies, preview the retention rules or run cleanup on all connected nodes. You can process offline nodes when they reconnect.
 
+Select **Delete selected** to open **Cleanup progress**. The farm checks dependencies first. You can cancel this check without deleting anything. Review the plan before you confirm, as it can include untagged intermediate images.
+
+After you confirm, the window shows elapsed time and the number of images the agent has verified as removed. You can hide the window and reopen it with **Cleanup progress**. If the connection drops, the panel keeps the last known count and retries the status request. See **Cleanup history** for the result and any errors.
+
 The agent removes only images labeled `remote-device-farm.contract=emulator-v1`. Existing containers, profile references, the current catalog, queued requests and downloads protect images. An unrelated tag that shares the same local image ID protects it too. The agent leaves SDK and build caches and other applications' images intact. It never uses a system-wide Docker prune or force removal.
 
 If the node is preparing a session, pulling, building or verifying an image, cleanup waits. A removed local copy will be downloaded again if it is needed.
 
-Under **Usage**, expand the reasons for protection. Resolve each relevant dependency and refresh the list.
+Under **Usage**, select a protection reason or the shield at the end of the row. You can search by container role, name or ID. Resolve each relevant dependency and refresh the list.
+
+The first column identifies the Android package. **Usage** tells you what holds a local reference. Each NVIDIA emulator runs its own Xorg process inside its container. If **Xorg display server** appears as a separate protection reason, a standalone graphics container was created from the same image. It may belong to an older installation. Check for clients before scheduling maintenance.
 
 - **Current package build.** A catalog reference protects the cache even when no profile uses it. Publish the next version to release the old copy. If the entire farm no longer needs the current build, review the plan before removing it under **Registry**. Wait for cleanup to succeed and refresh **Node caches**.
 - **Linked profile.** Check the references in the row. Even a disabled profile can keep an image. Move that profile to a different version or delete the profile if it is obsolete.
 - **Saved device.** A stopped session may still need the exact build. Preserve the data first. Only the owner can delete the device under **My sessions**.
-- **Session, queue entry, transfer, build or container.** Finish the relevant operation and wait for normal cleanup. Removing a local copy affects only the node. Removing a publication affects the registry.
+- **Session, queue entry, transfer or build.** Finish the relevant operation and wait for normal cleanup.
+- **Docker container.** Match its name and ID on the selected node with `docker ps -a --no-trunc`. Even a stopped container holds a reference. The panel blocks image and tag removal while the container exists.
+- **Dependent images.** Look up the IDs on the node with `docker image ls -a --no-trunc`. Keep the parent if you still need any of its children. You can select unused copies together with their parent.
+- **Additional Docker reference.** You can remove a specific tag from the panel without signing in to the node. First make sure no other service needs that name.
+
+### Remove one local tag
+
+1. Open **Images → Node caches**, choose the node and select the shield on the image row.
+2. Select **Remove tag** next to the exact name you no longer need. Check the node, full image ID and the other names that will remain. If this is the last reference, Docker may also remove the local copy. The registry image is unaffected.
+3. Confirm **Remove tag**. Check **Cleanup history** for the tag and any removed image ID. If the copy is still cached, you can review it separately for cleanup.
+
+This action requires an updated server and agent, permission to view images and nodes, and permission to run cleanup. The button appears only for eligible tags with no other protection reasons. Retention policies cannot remove these extra names. Each confirmation can be used once. Open a new preview if the tag changes or ten minutes have passed. If the connection drops, refresh the cache and check the history before trying again.
+
+While the job is queued or running, the farm prevents profiles from adopting the selected tag. External tools can still change Docker tags independently. Pause any such updates to this name until the job finishes.
+
+### Why a similar image can appear after cleanup
+
+Different builds can share the same name and size. Compare the full IDs in **Cleanup history**. Docker usually hides an untagged parent until its last child is removed.
+
+Updated agents also report intermediate images. Expand the preview to verify their IDs before confirming. The limit of 100 images per job includes these parents. The farm keeps shared parents if any child is retained. Retention rules also check the age of intermediate images. Older agents may require another review after cleanup.
+
+An image's size includes its parent layers. When the parent size is known, the panel shows the difference next to the full size. The amount of disk space recovered depends on the layers Docker continues to use.
 
 The farm allows up to 24 hours to remove the selected copies from a node. Before each removal, the server checks whether any profiles or sessions now depend on the image. While Docker removes an image, the node rejects new launches. Other nodes remain available. Wait for cache cleanup to finish before starting registry maintenance.
 

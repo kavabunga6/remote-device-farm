@@ -14,6 +14,10 @@ export class DockerTransport {
     this.apiVersionPromise = null;
   }
 
+  get supportsImageManifests() {
+    return Number(this.apiPrefix?.match(/^\/v1\.(\d+)$/)?.[1]) >= 49;
+  }
+
   async request(method, path, body, options) {
     this.apiVersionPromise ??= this._request('GET', '/version').then((version) => {
       const match = /^1\.(\d+)$/.exec(String(version?.ApiVersion || ''));

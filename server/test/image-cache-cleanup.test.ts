@@ -11,7 +11,8 @@ test('generated cache batches share one day, checkpoint in order and stop before
   const next = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0);
   for (const count of [2, 22, 100]) for (const pastDeadline of [-1, 0, 1]) {
     const ids = Array.from({ length: count }, (_, n) => 'sha256:' + n.toString(16).padStart(64, '0'));
-    const items = ids.map(id => ({ id, tags: [], digests: [], sizeBytes: 128 * 1024 ** 3, package: null,
+    const items = ids.map((id, i) => ({ id, tags: i % 2 ? ['registry/rdf-emulator:current'] : [], digests: [],
+      ...(i % 2 && { removalRevision: id.slice(7) }), sizeBytes: 128 * 1024 ** 3, package: null,
       firstSeenAt: '2026-01-01T00:00:00Z', lastUsedAt: null, containers: [], blockers: [] }));
     const start = now;
     const offsets = [0, ...Array.from({ length: count - 2 }, () => next() % (day - 1)).sort((a, b) => a - b), day + pastDeadline];
@@ -32,7 +33,9 @@ test('generated cache batches share one day, checkpoint in order and stop before
         assert.equal(checks, sent.length + 1);
         assert.equal(written, sent.length);
         const id = ids[sent.length]!;
-        assert.deepEqual(params.ids, [id]);
+        assert.equal(params.ids, undefined);
+        assert.deepEqual(params.untaggedIds, sent.length % 2 ? undefined : [id]);
+        assert.deepEqual(params.approved, sent.length % 2 ? { id, revision: id.slice(7) } : undefined);
         assert.equal(params.timeoutMs, day - (now - start));
         assert.equal(timeoutMs, day - (now - start) + 120_000);
         sent.push(id);
@@ -45,4 +48,25 @@ test('generated cache batches share one day, checkpoint in order and stop before
     assert.deepEqual(sent, pastDeadline < 0 ? ids : ids.slice(0, -1));
     assert.equal(written, count - 1);
   }
+});
+
+test('a late profile reference keeps the child and all its ancestors but allows independent copies', async () => {
+  const ids = Array.from({ length: 5 }, (_, i) => 'sha256:' + String(i).repeat(64));
+  const items = ids.map((id, i) => ({
+    id, tags: [], digests: [], sizeBytes: 1024, package: 'system-images;android-36;default;x86_64',
+    ...(i < 3 ? { parentId: ids[i + 1]! } : {}), intermediate: i > 0 && i < 4,
+    firstSeenAt: '2026-01-01T00:00:00Z', lastUsedAt: null, containers: [], blockers: [],
+  }));
+  const sent: string[] = [];
+  const client = { query: async () => ({ rowCount: 1 }) } as unknown as PoolClient;
+  const result = await removeCacheBatch(client, {
+    async command(_host, _target, _action, params) {
+      assert.equal(params.ids, undefined);
+      const [id] = params.untaggedIds as [string];
+      sent.push(id);
+      return { removed: [id], failed: [] };
+    },
+  }, 'job', 'host', items, async () => [{ kind: 'profile', id: 'phone', name: 'Phone', image: 'registry/rdf-emulator@' + ids[0] }]);
+  assert.deepEqual(sent, [ids[4]]);
+  assert.deepEqual(result, { removed: sent, failed: ids.slice(0, 4) });
 });

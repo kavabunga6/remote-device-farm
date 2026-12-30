@@ -1,5 +1,6 @@
 import { CACHE_LIST_RPC_MS } from '../../shared/image-cleanup-timeouts.mjs';
 import { transaction } from './db.js';
+import { cacheTagRequest, executeCacheTag, previewCacheTag, tagConfirmation, tagJobId } from './image-cache-tag.js';
 import { removeCacheBatch } from './image-cache-cleanup.js';
 import { activeImageBuilds, imageJobHosts } from './image-job-hosts.js';
 import { rollbackImage, readRollbacks } from './image-rollback.js';
@@ -11,14 +12,15 @@ import { uiMessage } from './messages.js';
 import { IMAGE_REPOSITORY, readRegistrySettings } from './registry.js';
 import { RegistryMaintenanceClient, type RegistryMaintenance } from './image-maintenance-client.js';
 import { defaultPolicy, planToken, registryCandidates, validDigest, type CleanupPolicy, type ImageUse, type ManagedImage } from './image-retention.js';
-import { attachCacheUses, referencedChildren, registryItems, type CacheImage } from './image-inventory.js';
+import { cacheRemovalOrder, readCacheInventory } from './image-cache-plan.js';
+import { referencedChildren, registryItems, type CacheImage } from './image-inventory.js';
 import { recordAuditEvent } from './audit.js';
 import { recordServiceLog } from './service-log.js';
-import { assertStoredPermission } from './permissions.js';
+import { assertStoredPermission, roleForUser } from './permissions.js';
 type DB = Pick<PoolClient, 'query'>;
 export type { CacheImage } from './image-inventory.js';
 type Job = { id: string; scope: 'registry' | 'cache'; host_id: string | null; actor_id: string | null; automatic: boolean; state: string; stage: string; payload: Plan; result: unknown; error_code: string | null };
-export type Plan = { scope: 'registry' | 'cache'; action: 'delete' | 'retention' | 'gc'; hostId?: string; digests?: string[]; ids?: string[]; removeProfiles?: boolean; token: string; items: Array<ManagedImage | CacheImage>; blocked: boolean };
+export type Plan = { scope: 'registry' | 'cache'; action: 'delete' | 'retention' | 'gc' | 'untag'; tag?: string; hostId?: string; digests?: string[]; ids?: string[]; removeProfiles?: boolean; token: string; items: Array<ManagedImage | CacheImage>; blocked: boolean };
 const fail = (code: string, status = 409) => new ApiError(status, code, uiMessage('images.error.' + code));
 
 export class ImageManagement {
@@ -102,24 +104,39 @@ export class ImageManagement {
     if (pulling || starting) blockers.push('transfer');
     return [...new Set(blockers)];
   }
-  async cache(hostId: string, db: DB = this.pool) {
+  async cache(hostId: string, db: DB = this.pool, signal?: AbortSignal) {
+    const { name, items } = await this.cacheInventory(hostId, db, signal);
+    return { hostId, name, items };
+  }
+  private async cacheInventory(hostId: string, db: DB, signal?: AbortSignal) {
+    signal?.throwIfAborted();
     const host = (await db.query('SELECT id,coalesce(display_name,name) AS name FROM hosts WHERE id=$1 AND removed_at IS NULL', [hostId])).rows[0];
     if (!host) throw fail('not_found', 404); if (!this.hub.hasAgent(hostId)) throw fail('offline');
     const refs = await this.uses(db);
-    const reply = await this.hub.command(hostId, hostId, 'image-cache', { protectedRefs: [...new Set(refs.map(ref => ref.image))] }, CACHE_LIST_RPC_MS).catch(() => null);
-    if (!Array.isArray(reply?.items) || reply.items.length > 10000) throw fail('unavailable', 503);
-    const items = reply.items as CacheImage[];
-    if (items.some(item => !validDigest(item.id) || !Number.isSafeInteger(item.sizeBytes) || item.sizeBytes < 0
-      || !Number.isFinite(Date.parse(item.firstSeenAt)) || (item.lastUsedAt !== null && !Number.isFinite(Date.parse(item.lastUsedAt)))
-      || [item.blockers, item.tags, item.digests, item.containers].some(values => !Array.isArray(values) || values.length > 1000 || values.some(value => typeof value !== 'string' || value.length > 512))
-      || (item.package !== null && (typeof item.package !== 'string' || item.package.length > 512)))) throw fail('unavailable', 503);
-    if (new Set(items.map(item => item.id)).size !== items.length) throw fail('unavailable', 503);
-    attachCacheUses(items, refs);
-    return { hostId, name: String(host.name), items };
+    signal?.throwIfAborted();
+    const reply = await this.hub.command(hostId, hostId, 'image-cache', {
+      protectedRefs: [...new Set(refs.map(ref => ref.image))],
+    }, CACHE_LIST_RPC_MS, undefined, signal).catch(() => null);
+    signal?.throwIfAborted();
+    const inventory = readCacheInventory(reply, refs);
+    if (!inventory) throw fail('unavailable', 503);
+    return { name: String(host.name), ...inventory };
   }
-  async preview(input: Record<string, unknown>, db: DB = this.pool): Promise<Plan> {
-    if (Object.keys(input).some(key => !['scope', 'action', 'hostId', 'digests', 'ids', 'removeProfiles', 'token', 'items', 'blocked'].includes(key))) throw fail('invalid', 400);
-    if (!['registry', 'cache'].includes(String(input.scope)) || !['delete', 'retention', 'gc'].includes(String(input.action))) throw fail('invalid', 400);
+  async preview(input: Record<string, unknown>, actorId?: string, signal?: AbortSignal): Promise<Plan> {
+    const plan = await this.preparePlan(input, this.pool, signal);
+    if (plan.action !== 'untag') return plan;
+    if (!actorId) throw fail('invalid', 400);
+    return { ...plan, token: tagConfirmation(plan.token, actorId) };
+  }
+  private async preparePlan(input: Record<string, unknown>, db: DB, signal?: AbortSignal): Promise<Plan> {
+    if (Object.keys(input).some(key => !['scope', 'action', 'hostId', 'digests', 'ids', 'tag', 'removeProfiles', 'token', 'items', 'blocked'].includes(key))) throw fail('invalid', 400);
+    if (input.action === 'untag') {
+      const request = cacheTagRequest(input);
+      const data = await this.cacheInventory(request.hostId, db, signal);
+      return previewCacheTag(request, data.items);
+    }
+    if (input.tag !== undefined || typeof input.scope !== 'string' || typeof input.action !== 'string' ||
+      !['registry', 'cache'].includes(input.scope) || !['delete', 'retention', 'gc'].includes(input.action)) throw fail('invalid', 400);
     if (input.removeProfiles !== undefined && typeof input.removeProfiles !== 'boolean') throw fail('invalid', 400);
     const scope = input.scope as 'registry' | 'cache', action = input.action as Plan['action'], policy = await this.policy(db);
     if (input.removeProfiles === true && (scope !== 'registry' || action !== 'delete')) throw fail('invalid', 400);
@@ -144,7 +161,8 @@ export class ImageManagement {
       return { scope, action, digests, removeProfiles: input.removeProfiles === true, token, items, blocked: Boolean(blockers.length || items.some(item => item.blockers.length)) };
     }
     if (action === 'gc' || typeof input.hostId !== 'string' || input.hostId.length > 200) throw fail('invalid', 400);
-    const data = await this.cache(input.hostId, db);
+    const data = await this.cacheInventory(input.hostId, db, signal);
+    const olderThan = Date.now() - policy.cacheDays * 86400000;
     // Docker can reorder equally old images between preview, enqueue and execution.
     // Break ties before applying retention limits and include all safety inputs in the token.
     const inventory = data.items.slice().sort((a, b) => a.id.localeCompare(b.id));
@@ -154,7 +172,7 @@ export class ImageManagement {
       if (!Array.isArray(input.ids) || !input.ids.length || input.ids.length > 100 || input.ids.some(value => !validDigest(value))) throw fail('invalid', 400);
       ids = [...new Set(input.ids as string[])].sort();
     } else {
-      const expired = candidates.filter(item => Date.parse(item.lastUsedAt ?? item.firstSeenAt) < Date.now() - policy.cacheDays * 86400000);
+      const expired = candidates.filter(item => Date.parse(item.lastUsedAt ?? item.firstSeenAt) < olderThan);
       const selected = new Set(expired.map(item => item.id));
       let bytes = data.items.reduce((sum, item) => sum + item.sizeBytes, 0) - expired.reduce((sum, item) => sum + item.sizeBytes, 0);
       if (policy.cacheMaxGb) for (const item of [...candidates].sort((a, b) => (a.lastUsedAt ?? a.firstSeenAt).localeCompare(b.lastUsedAt ?? b.firstSeenAt))) {
@@ -163,20 +181,19 @@ export class ImageManagement {
       }
       ids = [...selected].slice(0, 100).sort();
     }
-    const selectedIds = new Set(ids);
-    const items = inventory.filter(item => selectedIds.has(item.id)).map(item => ({
-      ...item, tags: [...item.tags].sort(), digests: [...item.digests].sort(),
-      containers: [...item.containers].sort(), blockers: [...item.blockers].sort(),
-    }));
-    if (items.length !== ids.length) throw fail('not_found', 404);
+    const items = cacheRemovalOrder(inventory, data.intermediates, new Set(ids), action === 'retention' ? olderThan : undefined);
+    const plannedIds = items.filter(item => !item.intermediate).map(item => item.id).sort();
+    if (action === 'delete' && plannedIds.length !== ids.length) throw fail('not_found', 404);
+    ids = plannedIds;
     return { scope, action, hostId: input.hostId, ids, token: planToken(scope, { hostId: input.hostId, ids, items }), items, blocked: items.some(item => item.blockers.length > 0) };
   }
   async enqueue(input: Record<string, unknown>, actorId: string | null, automatic = false) {
-    const plan = await this.preview(input);
+    if (input.action === 'untag' && (automatic || !actorId)) throw fail('invalid', 400);
+    const plan = await this.preparePlan(input, this.pool);
     if (plan.blocked) throw fail('protected');
-    if (!automatic && input.token !== plan.token) throw fail('changed');
+    if (!automatic && plan.action !== 'untag' && input.token !== plan.token) throw fail('changed');
     if (plan.action !== 'gc' && !(plan.digests?.length || plan.ids?.length)) throw fail('empty');
-    const id = randomUUID();
+    const id = plan.action === 'untag' ? tagJobId(input.token, plan.token, actorId!) : randomUUID();
     try {
       await transaction(this.pool, async client => {
         // A queued registry job blocks launches farm-wide. Serialize admission
@@ -187,12 +204,29 @@ export class ImageManagement {
         await client.query('INSERT INTO image_cleanup_jobs(id,scope,host_id,actor_id,automatic,payload) VALUES($1,$2,$3,$4,$5,$6)',
           [id, plan.scope, plan.hostId ?? null, actorId, automatic, JSON.stringify(plan)]);
       });
-    } catch (error) { if ((error as { code?: string }).code === '23505') throw fail('busy'); throw error; }
+    } catch (error) {
+      const conflict = error as { code?: string; constraint?: string };
+      if (conflict.code === '23505') {
+        if (plan.action === 'untag' && conflict.constraint === 'image_cleanup_jobs_pkey') throw fail('changed');
+        throw fail('busy');
+      }
+      throw error;
+    }
     await recordAuditEvent(this.pool, { action: 'images.cleanup_requested', actor: actorId ? { id: actorId } as any : null, targetType: 'image_cleanup', targetId: id }).catch(() => { });
     await recordServiceLog(this.pool, { service: 'server', severity: 'info', code: 'image_cleanup.requested', hostId: plan.hostId, message: JSON.stringify({ jobId: id, scope: plan.scope, action: plan.action }) }).catch(() => { });
     void this.poll().catch(() => { }); return { id, state: 'queued' };
   }
-  async jobs() { return (await this.pool.query('SELECT id,scope,host_id AS "hostId",automatic,state,stage,result,error_code AS "errorCode",created_at AS "createdAt",updated_at AS "updatedAt" FROM image_cleanup_jobs ORDER BY created_at DESC LIMIT 100')).rows; }
+  async jobs(showTags = false) {
+    return (await this.pool.query(`SELECT id,scope,host_id AS "hostId",automatic,state,stage,result,error_code AS "errorCode",
+      created_at AS "createdAt",updated_at AS "updatedAt",
+      CASE WHEN scope='cache' AND payload->>'action'<>'untag' AND jsonb_typeof(payload->'items')='array'
+           THEN jsonb_array_length(payload->'items') END AS "totalItems",
+      CASE WHEN $1::boolean AND scope='cache' AND payload->>'action'='untag' THEN payload->>'tag' END AS tag
+      FROM image_cleanup_jobs
+      WHERE state IN ('queued', 'running') OR id IN (
+        SELECT id FROM image_cleanup_jobs ORDER BY created_at DESC, id DESC LIMIT 100
+      ) ORDER BY created_at DESC, id DESC`, [showTags])).rows;
+  }
   poll(): Promise<void> { if (this.flight) return this.flight; this.flight = this.tick().finally(() => { this.flight = null; }); return this.flight; }
   private async tick() {
     const client = await this.pool.connect();
@@ -209,14 +243,16 @@ export class ImageManagement {
     try {
       if (job.state === 'queued') {
         if (job.actor_id) await assertStoredPermission(client, job.actor_id, job.scope === 'registry' && job.payload.action === 'delete' ? 'images.delete' : 'images.cleanup');
-        let plan = await this.preview(job.payload as unknown as Record<string, unknown>, client);
+        if (job.payload.action === 'untag' && (job.automatic || !job.actor_id || job.scope !== 'cache'
+          || job.host_id !== job.payload.hostId)) throw fail('invalid', 400);
+        let plan = await this.preparePlan(job.payload as unknown as Record<string, unknown>, client);
         if (plan.blocked || (!job.automatic && plan.token !== job.payload.token)) throw fail('changed');
         if (job.scope === 'registry') {
           await client.query('BEGIN');
           try {
             await client.query("SET LOCAL lock_timeout='5s'");
             await client.query('LOCK TABLE profiles,virtual_devices,sessions,host_slots,queue_entries,emulator_images,image_prewarm_jobs IN SHARE ROW EXCLUSIVE MODE');
-            plan = await this.preview(job.payload as unknown as Record<string, unknown>, client);
+            plan = await this.preparePlan(job.payload as unknown as Record<string, unknown>, client);
             if (plan.blocked || (!job.automatic && plan.token !== job.payload.token)) throw fail('changed');
             await client.query("SELECT set_config('rdf.image_maintenance','on',true)");
             const settings = await readRegistrySettings(client), repository = settings.builtinAddress + '/' + IMAGE_REPOSITORY;
@@ -234,8 +270,14 @@ export class ImageManagement {
           await this.registry.submit(job.id, plan.digests ?? []);
           await this.log(job, 'submitted');
         } else {
-          await client.query("UPDATE image_cleanup_jobs SET state='running',stage='deleting',updated_at=now() WHERE id=$1", [job.id]);
-          const result = await removeCacheBatch(client, this.hub, job.id, job.host_id!, plan.items as CacheImage[], () => this.uses(client));
+          // Automatic retention is recalculated at execution time. Report the
+          // actual plan, including intermediate images, before the first removal.
+          await client.query(`UPDATE image_cleanup_jobs SET state='running',stage='deleting',updated_at=now(),
+            payload=CASE WHEN automatic THEN $2::jsonb ELSE payload END WHERE id=$1`,
+            [job.id, job.automatic ? JSON.stringify(plan) : null]);
+          const result = plan.action === 'untag'
+            ? await this.untag(client, job, plan)
+            : await removeCacheBatch(client, this.hub, job.id, job.host_id!, plan.items as CacheImage[], () => this.uses(client));
           const state = result.failed.length ? 'failed' : 'done';
           const error = result.failed.length ? 'partial' : undefined;
           await client.query("UPDATE image_cleanup_jobs SET state=$2,stage='done',result=$3,error_code=$4,updated_at=now() WHERE id=$1",
@@ -274,6 +316,16 @@ export class ImageManagement {
       await client.query("UPDATE image_cleanup_jobs SET state='failed',error_code=$2,updated_at=now() WHERE id=$1", [job.id, code]);
       await this.log(job, 'failed', error instanceof Error ? error.message : code);
     }
+  }
+  private async untag(client: PoolClient, job: Job, plan: Plan) {
+    // An inventory can take minutes. Recheck dependencies and the entire
+    // grant after it returns, just before sending a destructive command.
+    const refs = await this.uses(client);
+    const role = job.actor_id && await roleForUser(client, job.actor_id);
+    if (!role || !['images.view', 'images.cleanup', 'nodes.view'].every(key => role.permissions.includes(key))) {
+      throw new ApiError(403, 'permission_denied', uiMessage('roles.permissionDenied'));
+    }
+    return executeCacheTag(this.hub, job.host_id!, plan.items[0] as CacheImage, plan.tag!, refs);
   }
   private async log(job: Job, stage: string, error?: string) {
     await recordServiceLog(this.pool, { service: 'server', severity: error ? 'error' : 'info', code: 'image_cleanup.' + stage as `image_cleanup.${string}`, hostId: job.host_id ?? undefined, message: JSON.stringify({ jobId: job.id, scope: job.scope, ...(error ? { error } : {}) }) }).catch(() => { });

@@ -38,6 +38,13 @@ export function validateRegistryAuth(value) {
   return { username, password, serveraddress };
 }
 
+// A named local tag is a narrower selector than an image accepted for pulling.
+// A digest, bare image ID or implicit :latest must never select an untag target.
+export function isNamedImageTag(value) {
+  return typeof value === 'string' && value.length <= 384 && !value.includes('@')
+    && !value.includes('..') && !value.startsWith('sha256:') && imagePattern.test(value);
+}
+
 export function validateImage(image, allowedPrefixes = [], trustedPrefixes = []) {
   if (typeof image !== 'string' || image.length > 256 || !imagePattern.test(image) || image.includes('..')) {
     throw new Error(diagnostic('config.938fe9259c'));

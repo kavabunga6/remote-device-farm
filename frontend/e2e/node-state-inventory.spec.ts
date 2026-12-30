@@ -37,14 +37,15 @@ async function mockNodes(page: Page, includePhone = true, count = states.length,
 
 async function openDiagnostics(page: Page, card: Locator) {
   await card.getByRole('link', { name: /^Настройки узла:/ }).click();
-  const dialog = page.getByRole('dialog');
+  await page.getByRole('button', { name: 'Диагностика узла', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Диагностика узла', exact: true });
   await expect(dialog).toBeVisible();
-  await dialog.locator('.node-diagnostics summary').click();
-  await expect(dialog.locator('.node-diagnostics > details')).toHaveAttribute('open', '');
   return dialog;
 }
 
 async function closeNode(page: Page) {
+  await page.getByRole('dialog', { name: 'Диагностика узла' }).getByRole('button', { name: 'Закрыть' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Диагностика узла' }).waitFor();
   await page.getByRole('dialog').getByRole('button', { name: /^Закрыть/ }).first().click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
 }
@@ -168,7 +169,7 @@ for (const [scenario, theme, width, scale] of [['light', 'light', 1280, 1], ['da
       for (const state of states) {
         const card = cards.filter({ has: page.getByRole('link', { name: 'Настройки узла: ' + state.name, exact: true }) });
         const dialog = await openDiagnostics(page, card);
-        await expect(dialog.locator('.node-diagnostics')).toContainText(/32\s+потоков · 8\s+доступно для сессий/);
+        await expect(dialog.locator('.node-processor')).toContainText(/Потоков — 32 · До вычета резерва доступно 8 CPU/);
         const gpu = dialog.locator('.node-gpu-summary');
         await expect(gpu.locator('.node-gpu-status')).toHaveText(state.state === 'online' ? 'Доступен · CUDA' : state.state === 'disabled' ? 'Узел отключён' : 'Узел не в сети');
         const stats = gpu.locator('.node-gpu-stats');
@@ -282,6 +283,11 @@ test('compact GPU measurements keep separate devices and preserve zero values', 
   await expect(gpu.locator('.node-gpu-status')).toHaveText('Доступен · CUDA / GPU');
   const devices = gpu.locator('.node-gpu-device');
   await expect(devices).toHaveCount(2);
+  await expect(dialog.getByRole('link')).toBeInViewport({ ratio: 1 });
+  const firstValue = (await devices.first().locator('dd').first().boundingBox())!;
+  const cpuValue = (await dialog.locator('.node-processor dd').first().boundingBox())!;
+  expect(Math.abs(cpuValue.y - firstValue.y)).toBeLessThanOrEqual(1);
+  await dialog.screenshot({ path: '../.tmp-ui/node-settings/diagnostics-dialog-two-gpus.png', animations: 'disabled' });
   for (const [index, load, memory] of [[0, '0%', /0 из 16\s384 МБ/], [1, '67%', /33 из 16\s384 МБ/]] as const) {
     const device = devices.nth(index);
     await expect(device.locator('dt')).toHaveText(['Загрузка GPU #' + index, 'Видеопамять GPU #' + index]);
