@@ -1027,9 +1027,12 @@ test('Desk snaps a resized edge and commits the release position', async ({ page
   const releaseY = Math.round(releaseStart.y + releaseStart.height / 2);
   await page.mouse.move(releaseX, releaseY);
   const pointerEvents = await view.viewport.evaluateHandle(element => {
-    const events: { type: string; x: number }[] = [];
+    const events: { type: string; x: number; captured: boolean }[] = [];
     for (const type of ['pointermove', 'pointerup']) {
-      element.addEventListener(type, event => events.push({ type, x: (event as PointerEvent).clientX }), { capture: true });
+      element.addEventListener(type, event => {
+        const pointer = event as PointerEvent;
+        events.push({ type, x: pointer.clientX, captured: element.hasPointerCapture(pointer.pointerId) });
+      }, { capture: true });
     }
     return events;
   });
@@ -1037,12 +1040,16 @@ test('Desk snaps a resized edge and commits the release position', async ({ page
   const moveX = releaseX + edge + 32 - minimum.x;
   const endX = releaseX + edge + 14 - minimum.x;
   await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: releaseX, y: releaseY, button: 'left', buttons: 1, clickCount: 1 });
-  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: moveX, y: releaseY, buttons: 1 });
+  // Match Playwright's drag events. Chrome can drop pointer capture when CDP defaults button to "none".
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: moveX, y: releaseY, button: 'left', buttons: 1 });
   await expect.poll(() => bounds(widget)).toEqual({ ...initial, x: edge + 32, width: fixedRight - edge - 32 });
   // The final coordinate reaches the snap zone without another move event.
   await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: endX, y: releaseY, button: 'left', buttons: 0, clickCount: 1 });
   await cdp.detach();
-  expect(await pointerEvents.jsonValue()).toEqual([{ type: 'pointermove', x: moveX }, { type: 'pointerup', x: endX }]);
+  expect(await pointerEvents.jsonValue()).toEqual([
+    { type: 'pointermove', x: moveX, captured: true },
+    { type: 'pointerup', x: endX, captured: true },
+  ]);
   await pointerEvents.dispose();
   await expect.poll(() => bounds(widget)).toEqual(snapped);
   expect(await bounds(device)).toEqual(neighbor);
