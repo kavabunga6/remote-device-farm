@@ -712,7 +712,7 @@
     },
     {
       "component": "examples/appium",
-      "lockSha256": "bf75780c4302800260cfe4b4c2792027836a31a42cced96ed47c1d3f7b355c05",
+      "lockSha256": "72ab41bd79a596616fc61a4dc6e167c8f18138952d2e5f8310c5012acbc1a710",
       "packages": [
         {
           "name": "@appium/base-driver",
@@ -916,7 +916,7 @@
         },
         {
           "name": "@isaacs/nonrecursive-glob-match",
-          "version": "1.1.4",
+          "version": "1.1.14",
           "license": "BlueOak-1.0.0"
         },
         {
@@ -1826,7 +1826,7 @@
         },
         {
           "name": "minimatch",
-          "version": "11.0.15",
+          "version": "11.0.25",
           "license": "BlueOak-1.0.0"
         },
         {
